@@ -141,9 +141,21 @@ Enquanto aguarda os relatórios, o batch sonda as telas a cada 30 s. Reconhece m
 
 ## 9. Canais entre produtores (exceção, desligada por padrão)
 
+### Líder de frente (L1–L3)
+
+**L1 — despacho do Maestro:** a linha opcional `Equipe: <T1>, <T2>[, ...] | orçamento <n>` torna o destino Líder. O batch confere cada membro no `maestri list` e o Líder no degrau intermediário (Hydrogen medium/high, Argon, Sol, Sonnet); básico ou pesado gera seção NÃO ENVIADA com motivo. Conecta Líder↔cada membro pela função dos canais e registra em `.maestri/canais.log`; grava ou atualiza `.maestri/lideres.json` por nome do Líder: `{"id": "<ID>", "equipe": ["<T1>", "<T2>"], "orcamento": <n>, "criado": "<UTC ISO>"}`.
+
+O rodapé `LÍDER DE FRENTE` manda ler o código necessário; escrever `.maestri/despachos/<ID>-sub.md` no molde PACIF com `Tamanho:` e `Roteamento:` por fatia, só para a equipe e no menor degrau apto; executar `python <caminho absoluto do maestri_batch.py> .maestri/despachos/<ID>-sub.md` em background e esperar os avisos; validar cada fatia por comando ou teste sem reler diff linha a linha e reenviar correções como seções `<fatia>-C1` em nova versão do mesmo `.maestri/despachos/<ID>-sub.md`, à mesma equipe e dentro do orçamento; o Líder não usa Ciclo direto. Nunca git, recruit, connect ou modelo pesado; soma dos custos ≤ orçamento. Ao fim grave UM relatório ao Maestro com tabela fatia → terminal → custo → status; orçamento estourado ou impasse exige `STATUS: bloqueado`. O Maestro despacha a revisão cruzada final (família ≠ Líder e ≠ trabalhadores quando houver) e faz o commit.
+
+**L2 — sub-rodada:** se `You:` no `maestri list` não tem `maestro: true`, o batch exige entrada em `lideres.json` para esse nome e arquivo `<ID>-sub.md` com o ID da entrada. Cada seção só pode ter membro da equipe como destino; outro gera NÃO ENVIADO. `Equipe:` dentro da sub-rodada é proibida (NÃO ENVIADO). Cada seção fica no máximo no degrau intermediário: pesado gera `RETIDO (pesado)` mesmo com `Pesado:`. Some os custos acumulados na ordem das seções; a primeira que excede o orçamento e todas as seguintes ficam `RETIDO (orçamento): <soma>/<orçamento>`. As demais travas valem igualmente.
+
+**L3 — destravador do batch do Maestro:** pedido de shell do Líder para `python ...maestri_batch.py .maestri/despachos/<ID>-sub.md`, com caminho do script terminando em `scripts/maestri_batch.py`, só é aprovado se `lideres.json` tiver esse Líder com esse ID. Outro arquivo, outro terminal ou ausência da entrada é negado e logado; `maestri connect`, `recruit` e git de escrita vindos do Líder continuam negados.
+
+`Equipe:` não é Ciclo direto. A delegação por batch à equipe é a exceção específica de `Equipe:`; não amplia os canais de consulta abaixo nem autoriza o Líder a conectar terminais.
+
 Por padrão **produtor não fala com produtor**: tudo passa pelo Maestro. O canal é uma **exceção autorizada por despacho** para tirar uma dúvida pontual sem gastar o contexto do Maestro. O Maestro continua decidindo, integrando e é o único que commita; resposta de canal é só leitura e não muda escopo nem contrato.
 
-**Como liga:** o despacho traz a linha `Canais: <Par> (<motivo>)[, <Par2> (<motivo>)] | max <n>` (`max` padrão 2 perguntas por tarefa; `prompts.md` §0). Sem a linha, nada muda: rodapé e comportamento são os de hoje.
+**Como liga:** o despacho traz a linha `Canais: <Par> (<motivo>)[, <Par2> (<motivo>)] | max <n>` (`max` padrão 2 perguntas por tarefa; `prompts.md` §0). Sem essas linhas, aplicam-se os canais padrão; `Equipe:` autoriza somente a delegação específica de Líder acima.
 
 **Fatos confirmados (testes CAN-T1, T2, T2b):**
 - Sem `maestri connect "A" "B"`, `maestri ask` de produtor para produtor falha na hora (`No connection to 'X'. Connect terminals first in the canvas.`, exit 1): **a conexão é o controle de acesso**.
