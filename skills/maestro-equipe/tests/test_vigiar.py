@@ -101,6 +101,54 @@ class TestVigiar(unittest.TestCase):
             self.assertEqual(vigiar.vigiar(self.log, "VIG", timeout=0), 0)
         self.assertEqual(saida.getvalue(), alerta + fim)
 
+    def test_imprime_linha_de_sub_rodada_posterior_ao_inicio_da_rodada(self):
+        inicio = "07:00:00 R1 INICIO - -: 1 seções\n"
+        alerta = "07:00:02 R1-T2-sub PERMISSAO_PENDENTE Sol T1: curl x\n"
+        fim = "07:00:03 R1 FIM - -: pronto 1\n"
+        self.log.write_text(inicio + alerta + fim, encoding="utf-8")
+        with redirect_stdout(io.StringIO()) as saida:
+            self.assertEqual(vigiar.vigiar(self.log, "R1", timeout=0), 0)
+        self.assertEqual(saida.getvalue(), alerta + fim)
+
+    def test_fim_de_sub_rodada_nao_encerra_o_vigia(self):
+        inicio = "07:00:00 R1 INICIO - -: 1 seções\n"
+        inicio_sub = "07:00:01 R1-T2-sub INICIO - -: 1 seções\n"
+        fim_sub = "07:00:02 R1-T2-sub FIM - -: pronto 1\n"
+        self.log.write_text(inicio + inicio_sub + fim_sub, encoding="utf-8")
+        with redirect_stdout(io.StringIO()) as saida:
+            self.assertEqual(vigiar.vigiar(self.log, "R1", timeout=0), 2)
+        self.assertIn(fim_sub, saida.getvalue())
+        self.assertRegex(saida.getvalue(), r"R1 VIGIA_TIMEOUT - -: sem FIM em 0 min\n$")
+
+    def test_fim_da_rodada_principal_encerra_mesmo_com_sub_ativa(self):
+        inicio = "07:00:00 R1 INICIO - -: 1 seções\n"
+        alerta_sub = "07:00:02 R1-T2-sub ERRO Sol T1: falhou\n"
+        fim = "07:00:03 R1 FIM - -: bloqueado 1\n"
+        self.log.write_text(inicio + alerta_sub + fim, encoding="utf-8")
+        with redirect_stdout(io.StringIO()) as saida:
+            self.assertEqual(vigiar.vigiar(self.log, "R1", timeout=0), 0)
+        self.assertEqual(saida.getvalue(), alerta_sub + fim)
+
+    def test_nao_imprime_linhas_de_outra_rodada(self):
+        inicio = "07:00:00 R1 INICIO - -: 1 seções\n"
+        outra = "07:00:02 R9 ERRO Sol T9: outra rodada\n"
+        fim = "07:00:03 R1 FIM - -: pronto 1\n"
+        self.log.write_text(inicio + outra + fim, encoding="utf-8")
+        with redirect_stdout(io.StringIO()) as saida:
+            self.assertEqual(vigiar.vigiar(self.log, "R1", timeout=0), 0)
+        self.assertEqual(saida.getvalue(), fim)
+
+    def test_sub_rodada_de_outro_id_so_entra_apos_o_proprio_inicio(self):
+        inicio = "07:00:00 R1 INICIO - -: 1 seções\n"
+        antes = "07:00:01 T9-sub PERMISSAO_PENDENTE Sol T1: antes do INICIO\n"
+        inicio_sub = "07:00:02 T9-sub INICIO - -: 1 seções\n"
+        depois = "07:00:03 T9-sub ERRO Sol T1: depois do INICIO\n"
+        fim = "07:00:04 R1 FIM - -: pronto 1\n"
+        self.log.write_text(inicio + antes + inicio_sub + depois + fim, encoding="utf-8")
+        with redirect_stdout(io.StringIO()) as saida:
+            self.assertEqual(vigiar.vigiar(self.log, "R1", timeout=0), 0)
+        self.assertEqual(saida.getvalue(), depois + fim)
+
     def test_guarda_permite_o_comando_do_monitor(self):
         for ferramenta in ("Monitor", "Bash", "PowerShell"):
             with self.subTest(ferramenta=ferramenta):

@@ -89,7 +89,7 @@ class TestCanais(unittest.TestCase):
             batch.registrar_envios(raiz, 0, envios, canais={"Revisor": canal})
             linhas = (raiz / batch.LOG_DISTRIBUICAO).read_text(encoding="utf-8").splitlines()
             self.assertEqual(json.loads(linhas[0].split("\t")[9]), canal)
-            self.assertEqual(len(linhas[1].split("\t")), 9)
+            self.assertEqual(len(linhas[1].split("\t")), 10)
 
     def rodar_batch(self, raiz, *, previa=False, retornos=(), enviar_tudo=None, pools=(), destinos=None,
                    sondar_tela=None):

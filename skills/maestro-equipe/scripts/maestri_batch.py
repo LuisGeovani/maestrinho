@@ -36,6 +36,7 @@ import subprocess
 import sys
 import threading
 import time
+import unicodedata
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -48,7 +49,7 @@ from inventario import (
 
 LIMITE_JSON = 24000
 LIMIAR_EQUILIBRIO = 15
-LIMIAR_CUSTO = 300
+LIMIAR_CUSTO = 100
 PESOS_MODELO = {
     "luna": 1,
     "haiku": 1,
@@ -86,6 +87,14 @@ RE_MOTIVO_POOL = re.compile(r"^Motivo pool:\s*(\S.*)", re.I)
 RE_TAMANHO = re.compile(r"^Tamanho:\s*([PMG])(?:\s|$)", re.I)
 RE_INDIVISIVEL = re.compile(r"^Indivisível:\s*\S", re.I)
 RE_ROTEAMENTO = re.compile(r"^Roteamento:\s*(\S.*)", re.I)
+RE_PESADO = re.compile(
+    r"^Pesado:\s*(?P<categoria>N3 de risco|Conselho|escalada|MCP Lazy)\s+—\s*(?P<motivo>\S.*)$",
+    re.I,
+)
+RE_MOTIVO_DESCARTADO = re.compile(
+    r"\bdescartado:\s*(?!porque\b)[^\s|][^|]*?\bporque(?:\s*:\s*|\s+)(?P<motivo>[^\s|][^|]*)",
+    re.I,
+)
 RE_JUSTIFICATIVA_CUSTO = re.compile(
     r"\bdescartado:\s*(?!porque\b)[^\s|][^|]*?\bporque(?:\s*:\s*|\s+)[^\s|]",
     re.I,
@@ -884,6 +893,71 @@ def _caminhos_distintos(linhas):
     return caminhos
 
 
+def normalizar_texto(texto):
+    decomposicao = unicodedata.normalize("NFD", texto.casefold())
+    return "".join(caractere for caractere in decomposicao
+                   if unicodedata.category(caractere) != "Mn")
+
+
+def secao_e_revisao(secao):
+    papel = next((linha for linha in secao["linhas"]
+                  if re.match(r"^\s*Papel e limites:", linha, re.I)), "")
+    return bool(re.search(r"\brevisor(?:a)?\b", papel, re.I)
+                or re.search(r"-R(?:[0-9]+)?$", secao.get("id") or "", re.I))
+
+
+def contar_itens_acao(linhas):
+    inicio = next((i for i, linha in enumerate(linhas)
+                   if re.match(r"^\s*Ação:", linha, re.I)), None)
+    if inicio is None:
+        return 0
+    trecho = []
+    for linha in linhas[inicio:]:
+        if re.match(r"^\s*(?:Aceite e prova:|Pronto quando:|Valide com:)", linha, re.I):
+            break
+        trecho.append(linha)
+    return sum(bool(re.match(r"^\s*\d+[.)]\s", linha)) for linha in trecho)
+
+
+def classificar_degrau(roteamento):
+    if not roteamento:
+        return "intermediário"
+    texto = normalizar_texto(roteamento.split("|", 1)[0])
+    if re.search(r"\b(neon|opus|astra|fable)\b", texto):
+        return "pesado"
+    if re.search(r"\b(free|gratis|opencode|deepseek)\b", texto):
+        return "básico"
+    modelo = re.search(r"\b(luna|haiku|terra|flash|hydrogen)\b", texto)
+    if modelo:
+        effort = re.search(r"\b(low|medium|high|xhigh|max|ultra)\b", texto)
+        if modelo[1] != "hydrogen" or (effort and effort[1] == "low"):
+            return "básico"
+    return "intermediário"
+
+
+def modelo_roteamento(roteamento):
+    if not roteamento:
+        return ""
+    modelo = roteamento.split("|", 1)[0].strip()
+    return re.sub(r"\s+(?:low|medium|high|xhigh|max|ultra)\s*$", "", modelo, flags=re.I).strip()
+
+
+def modelo_roteamento_conhecido(roteamento):
+    if not roteamento:
+        return True
+    texto = normalizar_texto(modelo_roteamento(roteamento))
+    if re.search(r"\b(deepseek|free|gratis)\b", texto):
+        return True
+    return bool(re.search(r"\b(luna|terra|sol|astra|haiku|sonnet|opus|fable|hydrogen|argon|neon|flash)\b", texto))
+
+
+def tem_justificativa_pesado(linhas):
+    return any(
+        (match := RE_PESADO.fullmatch(linha.strip())) is not None and bool(match.group("motivo").strip())
+        for linha in linhas
+    )
+
+
 def _conta_da_formacao(linha, ferr_bruta):
     conta_col = linha.get("conta", "").strip()
     if conta_col:
@@ -999,7 +1073,7 @@ def familias_do_pool(nome, cota):
     return ()
 
 
-def avaliar_equilibrio(exe, formacao, secoes, pools, resumo_custos=None, contas=None):
+def avaliar_equilibrio(exe, formacao, secoes, pools, resumo_custos=None, contas=None, agentes_maestri=None):
     plano_claude = next((p["plano"].title() for p in pools
                          if p["via_claude"] == "Claude Code" and p["plano"]), "")
     medidores = dict.fromkeys(p["medidor"] for p in pools if p["provedor"].casefold() == "antigravity")
@@ -1040,6 +1114,7 @@ def avaliar_equilibrio(exe, formacao, secoes, pools, resumo_custos=None, contas=
                     "(considere M ou quebrar)"
                 )
         roteamento = next((m.group(1).strip() for linha in secao["linhas"] if (m := RE_ROTEAMENTO.match(linha))), None)
+        degrau = classificar_degrau(roteamento)
 
         if modelo_nome == "opencode grátis":
             custo = 0
@@ -1053,8 +1128,23 @@ def avaliar_equilibrio(exe, formacao, secoes, pools, resumo_custos=None, contas=
             custo = PESOS_MODELO[modelo_nome] * PESOS_EFFORT[effort_nome] * PESOS_TAMANHO[tamanho]
 
         if resumo_custos is not None:
-            resumo_custos[agente] = (ident, custo, tamanho)
+            resumo_custos[agente] = (ident, custo, tamanho, degrau)
 
+        campos = {nome.casefold(): valor for nome, valor in campos_do_despacho(secao)}
+        autor = campos.get("ciclo direto")
+        autor_campo = campos.get("autor")
+        if autor is None and "autor" in campos:
+            if secao_e_revisao(secao):
+                autor = autor_campo
+            else:
+                print(f"aviso: Autor: ignorado em {ident} (só vale em revisão)")
+        if autor and agentes_maestri is not None:
+            if autor not in agentes_maestri:
+                print(f"aviso: {agente} | {ident}: Autor {autor!r} não está no maestri list; ignorado")
+                autor = None
+            elif autor == agente:
+                print(f"aviso: {agente} | {ident}: Autor {autor!r} é o próprio destino; ignorado")
+                autor = None
         cota = por_pool.get(pool)
         uso = cota["uso_max"] if cota else None
         uso_pool = uso if cota and cota["estado"] == "ready" else None
@@ -1065,18 +1155,10 @@ def avaliar_equilibrio(exe, formacao, secoes, pools, resumo_custos=None, contas=
             quando = reset.astimezone().isoformat(timespec="minutes") if reset else "desconhecido"
             retencoes.append(f"RETIDO (veto): {agente} | {ident}: {pool} ({motivo_veto}) | reset {quando}")
             continue
-        if tamanho == "G" and not any(RE_INDIVISIVEL.match(linha) for linha in secao["linhas"]):
-            retencoes.append(
-                f"RETIDO (tamanho): {agente} | {ident}: Tamanho G. Divida a tarefa ou, para consulta "
-                "ou auditoria indivisível, declare 'Indivisível: <motivo>'."
-            )
-            continue
         retida = False
         if pool == "desconhecido":
             print(f"aviso: {agente} | {ident}: pool desconhecido")
         elif pool != "grátis" and (not cota or _pool_pago(pool, cota)):
-            campos = {nome.casefold(): valor for nome, valor in campos_do_despacho(secao)}
-            autor = campos.get("ciclo direto") or campos.get("autor")
             familia_autor = destino(autor)[0] if autor else None
             menor = next((p for p in elegiveis
                           if familia_autor not in familias_do_pool(nome_pool(p), p)), None)
@@ -1090,8 +1172,33 @@ def avaliar_equilibrio(exe, formacao, secoes, pools, resumo_custos=None, contas=
                     f"{nome_pool(menor)} {round(menor['uso_max'])}%; reencaminhe ou justifique com 'Motivo pool:'"
                 )
                 retida = True
+        if roteamento and not modelo_roteamento_conhecido(roteamento):
+            retencoes.append(
+                f"RETIDO (modelo desconhecido): {modelo_roteamento(roteamento)}; "
+                "cadastre peso e degrau em references/modelos.md e na lista do maestri_batch.py"
+            )
+            continue
+        if roteamento and degrau == "pesado" and not tem_justificativa_pesado(secao["linhas"]):
+            retencoes.append(
+                f"RETIDO (pesado): {modelo_roteamento(roteamento)} sem motivo; use o degrau intermediário "
+                "ou declare 'Pesado: <N3 de risco|Conselho|escalada|MCP Lazy> — <motivo>'"
+            )
+            continue
+        motivo_descartado = RE_MOTIVO_DESCARTADO.search(roteamento or "")
+        justificativa_valida = bool(roteamento and RE_JUSTIFICATIVA_CUSTO.search(roteamento))
+        if custo is not None and custo >= LIMIAR_CUSTO and justificativa_valida and motivo_descartado:
+            motivo_fraco = normalizar_texto(motivo_descartado.group("motivo"))
+            fracos = ("contexto", "mesmo terminal")
+            fortes = ("logica", "julgamento", "risco", "seguranca", "familia", "depura",
+                      "integra", "algoritmo", "concorr", "ambig")
+            if any(raiz in motivo_fraco for raiz in fracos) and not any(raiz in motivo_fraco for raiz in fortes):
+                retencoes.append(
+                    'RETIDO (custo): "contexto carregado" não justifica degrau acima; '
+                    "quebre a tarefa ou use o par mais barato"
+                )
+                retida = True
         if custo is not None and custo >= LIMIAR_CUSTO and (
-            not roteamento or not RE_JUSTIFICATIVA_CUSTO.search(roteamento)
+            not justificativa_valida
         ):
             par = f"{modelo_nome} {effort_nome}".strip()
             retencoes.append(
@@ -1099,9 +1206,23 @@ def avaliar_equilibrio(exe, formacao, secoes, pools, resumo_custos=None, contas=
                 "quebre/rebaixe ou justifique com 'Roteamento: ... descartado: <par> porque <motivo>'"
             )
             retida = True
+        indivisivel = any(RE_INDIVISIVEL.match(linha) for linha in secao["linhas"])
+        quantidade = contar_itens_acao(secao["linhas"])
+        if tamanho in ("M", "G") and quantidade >= 2 and not indivisivel:
+            retencoes.append(
+                f"RETIDO (quebra): {quantidade} itens numerados numa seção {tamanho}; "
+                "quebre em seções P no menor degrau apto ou declare 'Indivisível: <motivo>'"
+            )
+            continue
+        if tamanho == "G" and not indivisivel:
+            retencoes.append(
+                f"RETIDO (tamanho): {agente} | {ident}: Tamanho G. Divida a tarefa ou, para consulta "
+                "ou auditoria indivisível, declare 'Indivisível: <motivo>'."
+            )
+            continue
         if retida:
             continue
-        aceitas[agente] = (ident, familia, pool, motivo or "", custo, tamanho, uso_pool)
+        aceitas[agente] = (ident, familia, pool, motivo or "", custo, tamanho, uso_pool, degrau)
     return aceitas, retencoes
 
 
@@ -1115,10 +1236,16 @@ def imprimir_equilibrio(retencoes, distribuicao, custos=None):
     if custos:
         partes = []
         for agente, dados in custos.items():
-            custo, tamanho = (dados[1], dados[2]) if len(dados) == 3 else (dados[4], dados[5])
+            custo, tamanho = (dados[1], dados[2]) if len(dados) in (3, 4) else (dados[4], dados[5])
             partes.append(f"{agente} ({dados[0]}) {_texto_custo(custo, tamanho)}")
         if partes:
             print("Custo por seção: " + " · ".join(partes))
+        contagem = {"básico": 0, "intermediário": 0, "pesado": 0}
+        for dados in custos.values():
+            degrau = dados[3] if len(dados) == 4 else "intermediário"
+            if degrau in contagem:
+                contagem[degrau] += 1
+        print("Custo por degrau: " + " · ".join(f"{nome} {n}" for nome, n in contagem.items()))
     print("Distribuição do lote: " + formatar_distribuicao(dados[1] for dados in distribuicao))
 
 
@@ -1131,11 +1258,13 @@ def registrar_envios(pasta, inicio, envios, *, canais=None):
             for agente, dados in envios.items():
                 ident, familia, pool, motivo = dados[:4]
                 custo, tamanho, uso_pool = dados[4:7] if len(dados) >= 7 else (None, "", None)
+                degrau = dados[7] if len(dados) >= 8 else ""
                 custo_str = "" if custo is None else str(custo)
                 uso_str = "" if uso_pool is None else f"{uso_pool:g}"
                 campos = (data, ident, agente, familia, pool, motivo, custo_str, tamanho, uso_str)
                 if canais and agente in canais:
                     campos += (json.dumps(canais[agente], ensure_ascii=False),)
+                campos += (degrau,)
                 linha = "\t".join(c.replace("\t", " ").replace("\r", " ").replace("\n", " ") for c in campos)
                 log.write((linha + "\n").encode("utf-8"))
     except OSError as exc:
@@ -1418,6 +1547,7 @@ def despachar(args, raiz, alertas):
     contas = contas_list(listagem)
     aceitas, retencoes = avaliar_equilibrio(
         exe, formacao, secoes, pools, resumo_custos=custos_todas, contas=contas,
+        agentes_maestri=agentes_list(listagem),
     )
     secoes = [s for s in secoes if s["agente"] in aceitas]
     if not args.mostrar:

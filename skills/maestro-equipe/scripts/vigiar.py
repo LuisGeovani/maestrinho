@@ -1,4 +1,4 @@
-"""Imprime os alertas de uma rodada até o seu FIM."""
+"""Imprime os alertas de uma rodada e das suas sub-rodadas até o seu FIM."""
 
 import argparse
 import re
@@ -6,6 +6,16 @@ import sys
 import time
 from datetime import datetime
 from pathlib import Path
+
+TIPOS = "PERMISSAO_PENDENTE|OCIOSO_SEM_RELATORIO|PARADO|REINICIADO|ERRO|INICIO|FIM"
+
+
+def prefixo_da_rodada(rodada):
+    return re.compile(rf"^\d{{2}}:\d{{2}}:\d{{2}} {re.escape(rodada)} ({TIPOS}) ")
+
+
+def campos_da_linha():
+    return re.compile(rf"^\d{{2}}:\d{{2}}:\d{{2}} (\S+) ({TIPOS}) ")
 
 
 def posicao_inicial(caminho, prefixo):
@@ -30,26 +40,37 @@ def posicao_inicial(caminho, prefixo):
 
 def vigiar(caminho, rodada, timeout=60):
     limite = time.monotonic() + timeout * 60
-    tipos = "PERMISSAO_PENDENTE|OCIOSO_SEM_RELATORIO|PARADO|REINICIADO|ERRO|INICIO|FIM"
-    prefixo = re.compile(rf"^\d{{2}}:\d{{2}}:\d{{2}} {re.escape(rodada)} ({tipos}) ")
+    prefixo = prefixo_da_rodada(rodada)
+    linha = campos_da_linha()
     posicao = posicao_inicial(caminho, prefixo)
+    sub_rodadas = set()
     while True:
         try:
             with caminho.open("rb") as log:
                 tamanho = log.seek(0, 2)
                 if tamanho < posicao:
                     posicao = 0
+                    sub_rodadas.clear()
                 log.seek(posicao)
                 while posicao < tamanho:
                     bruta = log.readline(tamanho - posicao)
                     if not bruta.endswith(b"\n"):
                         break
                     posicao = log.tell()
-                    linha = bruta.decode("utf-8", "replace").rstrip("\r\n")
-                    if (evento := prefixo.match(linha)) and evento[1] != "INICIO":
-                        print(linha, flush=True)
-                        if evento[1] == "FIM":
-                            return 0
+                    texto = bruta.decode("utf-8", "replace").rstrip("\r\n")
+                    if not (evento := linha.match(texto)):
+                        continue
+                    nome, tipo = evento[1], evento[2]
+                    if tipo == "INICIO":
+                        # Sub-rodada só entra depois do último INICIO da rodada principal.
+                        if nome.endswith("-sub"):
+                            sub_rodadas.add(nome)
+                        continue
+                    if nome != rodada and not nome.startswith(rodada + "-") and nome not in sub_rodadas:
+                        continue
+                    print(texto, flush=True)
+                    if nome == rodada and tipo == "FIM":
+                        return 0
         except FileNotFoundError:
             posicao = 0
         restante = limite - time.monotonic()
