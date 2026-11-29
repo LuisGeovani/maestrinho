@@ -2,7 +2,7 @@
 
 Uso:
     python criar_papel.py "<Nome>" --projeto "<Projeto>" --raiz "<RAIZ>" --modelo "<Modelo>"
-        --effort <e> --familia <Claude|Gemini|GPT|aberto> --perfis "<Batedor,Volume,...>"
+        --familia <Claude|Gemini|GPT|aberto> --perfis "<Batedor,Volume,...>"
         [--pastas "..."] [--entrega "<pasta>"] [--ferramenta agy|codex|opencode] [--aplicar]
 
 Lê o próprio papeis.md (modelo de papel, linhas de perfil, bloco comum e bloco da ferramenta):
@@ -125,7 +125,6 @@ def montar(args, raiz_texto):
         "PROJETO": args.projeto,
         "RAIZ": raiz_texto,
         "MODELO": args.modelo,
-        "EFFORT": args.effort,
         "FAMILIA": FAMILIAS[args.familia.casefold()],
         "PERFIS": texto_perfis.rstrip("."),
         "PASTAS": barras_normais(args.pastas or PADRAO_PASTAS).rstrip("."),
@@ -212,7 +211,7 @@ def principal():
     ap.add_argument("--projeto", required=True)
     ap.add_argument("--raiz", required=True, help="caminho absoluto do projeto")
     ap.add_argument("--modelo", required=True, help='ex.: "Gemini 4 Hydrogen"')
-    ap.add_argument("--effort", required=True)
+    ap.add_argument("--effort", nargs="?", const="", default=None, help=argparse.SUPPRESS)
     ap.add_argument("--familia", required=True, help="Claude, Gemini, GPT ou aberto")
     ap.add_argument("--perfis", required=True, help='ex.: "Batedor,Volume" (nomes das linhas de perfil de papeis.md)')
     ap.add_argument("--pastas", help="pastas em que costuma trabalhar")
@@ -220,6 +219,8 @@ def principal():
     ap.add_argument("--ferramenta", choices=list(FERRAMENTAS))
     ap.add_argument("--aplicar", action="store_true", help="roda maestri role create/write")
     args = ap.parse_args()
+    if args.effort is not None:
+        raise Erro("--effort não é mais usado no papel: o effort é definido pelo Maestro em cada despacho")
     args.familia = args.familia.strip().casefold()
     if args.familia not in FAMILIAS:
         raise Erro("--familia deve ser Claude, Gemini, GPT ou aberto")

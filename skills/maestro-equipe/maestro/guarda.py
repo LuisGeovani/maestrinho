@@ -294,7 +294,7 @@ CASOS = [
     ("Bash", "git log -p -3", False),
     ("Bash", f'python "{SCRIPTS / "maestri_batch.py"}" - <<\'EOF\'\n### Prisma | T1\nrode npm run build; sed -i x\nEOF', True),
     ("Bash", f'python "{SCRIPTS / "cotas.py"}"', True),
-    ("Bash", f'python "{SCRIPTS / "criar_papel.py"}" "Faísca" --projeto P --raiz "C:/proj" --modelo M --effort high --familia Gemini --perfis Volume --aplicar', True),
+    ("Bash", f'python "{SCRIPTS / "criar_papel.py"}" "Faísca" --projeto P --raiz "C:/proj" --modelo M --familia Gemini --perfis Volume --aplicar', True),
     ("Bash", f'S="{SCRIPTS / "criar_papel.py"}"; python "$S" "Faísca" --projeto P', True),
     ("Bash", f'S="{SCRIPTS / "inventario.py"}"\npython "${{S}}"', True),
     ("Bash", 'S="src/x.py"; python "$S"', False),

@@ -27,8 +27,6 @@ class TestCriarPapel(unittest.TestCase):
                     str(raiz),
                     "--modelo",
                     "Gemini 4 Hydrogen",
-                    "--effort",
-                    "medium",
                     "--familia",
                     "Gemini",
                     "--perfis",
@@ -65,6 +63,35 @@ class TestCriarPapel(unittest.TestCase):
             self.assertIn("Se o plugin superpowers estiver disponível, use as skills de método", texto)
             self.assertIn("não use subagent-driven-development, dispatching-parallel-agents nem finishing-a-development-branch", texto)
             self.assertIn("nunca faça commit, merge, worktree ou PR por conta de uma skill: o despacho e o Maestro mandam.", texto)
+            self.assertIn("O effort de cada tarefa é definido pelo Maestro no despacho (linha `Roteamento:`)", texto)
+            self.assertNotIn("<EFFORT>", texto)
+
+    def test_rejeita_effort_com_erro_claro(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            proc = subprocess.run(
+                [
+                    sys.executable,
+                    str(SCRIPT),
+                    "Teste",
+                    "--projeto",
+                    "proj-teste",
+                    "--raiz",
+                    tmp,
+                    "--modelo",
+                    "Gemini 4 Hydrogen",
+                    "--effort",
+                    "medium",
+                    "--familia",
+                    "Gemini",
+                    "--perfis",
+                    "Volume",
+                ],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+            )
+            self.assertNotEqual(proc.returncode, 0)
+            self.assertIn("despacho", proc.stderr.lower())
 
 
 if __name__ == "__main__":

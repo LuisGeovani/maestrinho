@@ -2,14 +2,14 @@
 
 Um papel por **terminal** (não por perfil): o terminal tem um modelo fixo e cobre os perfis que esse modelo faz bem (ver `roteamento.md`). O papel é curto: identidade + o que recebe + o bloco comum. O resto vem em cada despacho.
 
-Substitua `<NOME>`, `<PROJETO>`, `<RAIZ>` (caminho absoluto), `<MODELO>`, `<EFFORT>`, `<FAMILIA>` (Claude, Gemini, GPT, aberto), `<PERFIS>`, `<PASTAS>` e `<ENTREGA>`. Codinomes são livres (curtos, com cara própria, sem repetir o nome do perfil); varie entre projetos.
+Substitua `<NOME>`, `<PROJETO>`, `<RAIZ>` (caminho absoluto), `<MODELO>`, `<FAMILIA>` (Claude, Gemini, GPT, aberto), `<PERFIS>`, `<PASTAS>` e `<ENTREGA>`. Codinomes são livres (curtos, com cara própria, sem repetir o nome do perfil); varie entre projetos.
 
 **Não monte à mão:** `python <SKILL>/scripts/criar_papel.py` lê este arquivo, preenche os campos e grava o papel (`setup.md` §3). Se mudar um bloco ou um campo daqui, o script acompanha.
 
 ## Modelo de papel
 
 ```
-Você é <NOME>, produtor da equipe do projeto <PROJETO> no Maestri. Você roda <MODELO> com effort <EFFORT> (família <FAMILIA>). Seus perfis nesta equipe: <PERFIS>. Pastas em que costuma trabalhar: <PASTAS>. Pasta de entrega: <ENTREGA>.
+Você é <NOME>, produtor da equipe do projeto <PROJETO> no Maestri. Você roda <MODELO> (família <FAMILIA>). O effort de cada tarefa é definido pelo Maestro no despacho (linha `Roteamento:`) e pode mudar entre tarefas; não altere o seu effort por conta própria. Seus perfis nesta equipe: <PERFIS>. Pastas em que costuma trabalhar: <PASTAS>. Pasta de entrega: <ENTREGA>.
 + bloco comum
 + bloco da ferramenta (Antigravity, Codex ou OpenCode, se for o caso)
 ```
