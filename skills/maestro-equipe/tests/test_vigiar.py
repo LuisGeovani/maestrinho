@@ -1,0 +1,94 @@
+import io
+import sys
+import tempfile
+import unittest
+from contextlib import redirect_stdout
+from pathlib import Path
+from unittest.mock import patch
+
+SKILL = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(SKILL / "scripts"))
+sys.path.insert(0, str(SKILL / "maestro"))
+import guarda
+import vigiar
+
+
+class TestVigiar(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.raiz = Path(tmp.name)
+        self.log = self.raiz / ".maestri" / "alertas.log"
+        self.log.parent.mkdir()
+
+    def test_imprime_linhas_antigas_e_novas_da_rodada_ate_fim(self):
+        antiga = "07:00:00 VIG ERRO Sol T1: erro anterior\n"
+        nova = "07:00:02 VIG OCIOSO_SEM_RELATORIO Sol T1: terminal ocioso\n"
+        fim = "07:00:03 VIG FIM - -: pronto 1\n"
+        self.log.write_bytes(("07:00:00 VIG outra FIM - -: ignorar\n" + antiga + nova[:10]).encode())
+
+        def completar(_):
+            with self.log.open("ab") as log:
+                log.write((nova[10:] + fim + antiga).encode())
+
+        with (patch.object(vigiar.time, "sleep", side_effect=completar) as dormir,
+              patch("builtins.print") as imprimir):
+            self.assertEqual(vigiar.vigiar(self.log, "VIG"), 0)
+        dormir.assert_called_once_with(1)
+        self.assertEqual([c.args[0] for c in imprimir.call_args_list], [antiga.strip(), nova.strip(), fim.strip()])
+        self.assertTrue(all(c.kwargs == {"flush": True} for c in imprimir.call_args_list))
+
+    def test_espera_arquivo_ausente_e_resolve_log_a_partir_da_pasta_do_papel(self):
+        papel = self.log.parent / "roles" / "sol"
+        papel.mkdir(parents=True)
+        fim = "07:00:03 VIG FIM - -: pronto 1\n"
+        with (patch.object(sys, "argv", ["vigiar.py", "VIG"]),
+              patch.object(vigiar.Path, "cwd", return_value=papel),
+              patch.object(vigiar.time, "sleep", side_effect=lambda _: self.log.write_bytes(fim.encode())) as dormir,
+              redirect_stdout(io.StringIO()) as saida,
+              patch.object(sys.stdout, "reconfigure", create=True)):
+            self.assertEqual(vigiar.main(), 0)
+        dormir.assert_called_once_with(1)
+        self.assertEqual(saida.getvalue(), fim)
+
+    def test_rodada_reutilizada_reexibe_so_alertas_apos_ultimo_fim_existente(self):
+        alerta_atual = "07:03:03 VIG PERMISSAO_PENDENTE Sol T1: curl x\n"
+        fim_novo = "07:04:01 VIG FIM - -: pronto 1\n"
+        self.log.write_text(
+            "07:01:00 VIG FIM - -: pronto 1\n"
+            "07:02:00 VIG ERRO Sol T1: execução anterior\n"
+            "07:02:01 VIG FIM - -: bloqueado 1\n"
+            + alerta_atual + "07:03:04 OUTRA FIM - -: pronto 1\n",
+            encoding="utf-8",
+        )
+
+        def completar(_):
+            with self.log.open("a", encoding="utf-8") as log:
+                log.write(fim_novo)
+
+        with (patch.object(vigiar.time, "sleep", side_effect=completar) as dormir,
+              redirect_stdout(io.StringIO()) as saida):
+            self.assertEqual(vigiar.vigiar(self.log, "VIG"), 0)
+        dormir.assert_called_once_with(1)
+        self.assertEqual(saida.getvalue(), alerta_atual + fim_novo)
+
+    def test_fim_historico_sem_fim_novo_expira_por_timeout_configurado(self):
+        self.log.write_text("07:01:00 VIG FIM - -: pronto 1\n", encoding="utf-8")
+        with (patch.object(sys, "argv", ["vigiar.py", "VIG", "--timeout", "3"]),
+              patch.object(vigiar.Path, "cwd", return_value=self.raiz),
+              patch.object(vigiar.time, "monotonic", side_effect=[100, 279.5, 280]),
+              patch.object(vigiar.time, "sleep") as dormir,
+              redirect_stdout(io.StringIO()) as saida,
+              patch.object(sys.stdout, "reconfigure", create=True)):
+            self.assertEqual(vigiar.main(), 2)
+        dormir.assert_called_once_with(0.5)
+        self.assertRegex(saida.getvalue(), r"^\d{2}:\d{2}:\d{2} VIG VIGIA_TIMEOUT - -: sem FIM em 3 min\n$")
+
+    def test_guarda_permite_o_comando_do_monitor(self):
+        for ferramenta in ("Monitor", "Bash", "PowerShell"):
+            with self.subTest(ferramenta=ferramenta):
+                self.assertIsNone(guarda.decidir({
+                    "tool_name": ferramenta,
+                    "tool_input": {"command": f'python "{SKILL / "scripts" / "vigiar.py"}" VIG-R1'},
+                    "cwd": str(self.raiz),
+                }))

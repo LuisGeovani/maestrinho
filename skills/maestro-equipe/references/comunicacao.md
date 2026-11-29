@@ -56,6 +56,16 @@ IDs: use um ID novo para cada rodada de correção (`R03-T1-C1`); continuação 
 ## 4. Esperar sem gastar
 
 - Depois de despachar: responda ao usuário em poucas linhas e **encerre o turno**. Sem polling, sem `sleep`, sem `maestri check` em loop.
+- **Alertas em tempo real (vigia):** o batch grava cada alerta na hora em `.maestri/alertas.log` (`<HH:MM:SS> <rodada> <TIPO> <terminal> <ID>: <detalhe>`, `<rodada>` = nome do arquivo de despacho sem extensão; stdin: `stdin-<hora>`). Logo depois de lançar o batch em background, no Claude Code arme a ferramenta **Monitor** com `python <SKILL>/scripts/vigiar.py <rodada> [--timeout <min>]` (timeout do Monitor 30 min; se expirar sem `FIM`, rearme). O vigia reexibe os alertas gravados depois do último `FIM` da rodada, acompanha os novos e termina ao ler um novo `FIM`. Sem novo `FIM`, emite `VIGIA_TIMEOUT` e sai com código 2 após o timeout próprio (padrão 60 min). Cada linha vira uma notificação. **Isso não é polling:** você não gasta turno até um alerta chegar. Sem alertas, espere a notificação do batch, como antes. Em ferramenta sem Monitor, leia `.maestri/alertas.log` quando receber qualquer aviso. Limiares do batch: `--ocioso-min` (padrão 2) e `--parado-min` (padrão 10).
+
+| Alerta (`alertas.log`) | Significa | Faça |
+|---|---|---|
+| `PERMISSAO_PENDENTE` | menu de permissão que o destravador não resolveu; repete a cada 5 min com "ainda pendente há N min" | `maestri check "<terminal>"` e decida pelo §6 |
+| `OCIOSO_SEM_RELATORIO` | prompt pronto e tela estável há ≥ `--ocioso-min` após o envio, sem relatório do ID | `maestri check` uma vez; reenvie o despacho ou peça o relatório |
+| `PARADO` | tela idêntica há ≥ `--parado-min`, sem relatório nem menu (possível travamento) | `maestri check`; se travado, `maestri recruit "<terminal>" --preset P --replace "<terminal>"` e reenvie |
+| `REINICIADO` / `ERRO` | os casos do batch, agora em tempo real | trate como na tabela abaixo |
+| `FIM` | última linha da rodada, com contagem `pronto/parcial/bloqueado/sem relatório` | o `vigiar.py` encerra; leia o resumo do batch |
+
 - Quando a notificação do background chegar, leia só o resumo do script. Casos:
 
 | O resumo diz | Faça |
@@ -102,6 +112,7 @@ Enquanto aguarda os relatórios, o batch sonda as telas a cada 30 s. Reconhece m
 
 ### Permissões no Antigravity (`agy`)
 
+- `PERMISSAO_PENDENTE` chega em tempo real pelo `vigiar.py` (§4); não espere o resumo final para destravar.
 - O `agy` pede permissão para quase tudo: ferramenta MCP, leitura/acesso a arquivo fora da pasta de papel e comandos fora do sandbox.
 - Não existe modo "aprovar tudo": `shift+tab` cicla apenas `auto → plan → default → accept-edits`.
 - Quando receber `PERMISSAO pendente`, o Maestro pode conferir o menu com `maestri check "<nome>"` e decidir o que aprovar no escopo:

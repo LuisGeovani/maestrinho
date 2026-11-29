@@ -3,6 +3,7 @@ import json
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
@@ -77,10 +78,11 @@ class TestCanais(unittest.TestCase):
             self.assertEqual(json.loads(linhas[0].split("\t")[9]), canal)
             self.assertEqual(len(linhas[1].split("\t")), 9)
 
-    def rodar_batch(self, raiz, *, previa=False, retornos=(), enviar_tudo=None, pools=(), destinos=None):
+    def rodar_batch(self, raiz, *, previa=False, retornos=(), enviar_tudo=None, pools=(), destinos=None,
+                   sondar_tela=None):
         despacho = raiz / "teste.md"
         nomes = ("Autor", "Fonte", "Revisor", "Outro")
-        argv = ["maestri_batch.py", str(despacho), "--raiz", str(raiz)]
+        argv = ["maestri_batch.py", str(despacho), "--raiz", str(raiz), "--espera", "0"]
         listagem = "Connected agents:\n" + "\n".join(f'  - name: "{nome}"' for nome in nomes)
         with (
             patch.object(sys, "argv", argv + (["--mostrar"] if previa else [])),
@@ -91,7 +93,7 @@ class TestCanais(unittest.TestCase):
                          side_effect=destinos),
             patch.object(batch, "avisar_criterios"),
             patch.object(batch, "esperar_pronto", return_value=None),
-            patch.object(batch, "sondar_tela", return_value=""),
+            patch.object(batch, "sondar_tela", return_value="", side_effect=sondar_tela),
             patch.object(batch.subprocess, "run", side_effect=retornos) as cli,
             patch.object(batch, "enviar_tudo", side_effect=enviar_tudo) as enviar,
             redirect_stdout(io.StringIO()) as saida,
@@ -112,6 +114,7 @@ class TestCanais(unittest.TestCase):
             self.assertIn("Outro (CAN-2): NÃO ENVIADO", saida)
             self.assertIn("CANAIS AUTORIZADOS: Autor (contrato) | max 2", saida)
             self.assertFalse((raiz / ".maestri" / "canais.log").exists())
+            self.assertFalse((raiz / ".maestri" / "alertas.log").exists())
             cli.assert_not_called()
             enviar.assert_not_called()
 
@@ -200,3 +203,55 @@ class TestCanais(unittest.TestCase):
                 self.assertIn("conexões criadas (permanecem no canvas; remova manualmente se quiser): Revisor ↔ Autor", saida)
                 self.assertEqual(cli.call_count, 2)
                 enviar.assert_not_called()
+
+    def test_alerta_durante_envio_bloqueado_e_fim_depois_do_resumo(self):
+        with tempfile.TemporaryDirectory() as pasta:
+            raiz = Path(pasta)
+            nomes = ("Revisor", "Outro", "Autor", "Fonte")
+            (raiz / "teste.md").write_text(
+                "".join(f"### {agente} | ID{i}\nTamanho: P\nExecute.\n" for i, agente in enumerate(nomes)),
+                encoding="utf-8",
+            )
+            log = raiz / ".maestri" / "alertas.log"
+            sondou = threading.Event()
+            primeira_sondagem = batch.vigiar_envio
+
+            def vigiar(exe, relatorios, desde, ferramentas, maestro, canais, alertas, terminou):
+                class PrimeiraSondagem:
+                    is_set = terminou.is_set
+
+                    def wait(self, segundos):
+                        if not sondou.is_set():
+                            sondou.set()
+                            return False
+                        return terminou.wait(segundos)
+
+                primeira_sondagem(exe, relatorios, desde, ferramentas, maestro, canais, alertas, PrimeiraSondagem())
+
+            observar = batch.Alertas.gravar
+            alerta_gravado = threading.Event()
+
+            def gravar(alertas, tipo, terminal, ident, detalhe):
+                if tipo == "FIM":
+                    self.assertIn("Distribuição do lote:", sys.stdout.getvalue())
+                observar(alertas, tipo, terminal, ident, detalhe)
+                if tipo == "PERMISSAO_PENDENTE":
+                    alerta_gravado.set()
+
+            def enviar_tudo(exe, prompts, timeout, *, relatorios, **kwargs):
+                self.assertTrue(alerta_gravado.wait(2))
+                self.assertIn("teste PERMISSAO_PENDENTE Revisor ID0:", log.read_text(encoding="utf-8"))
+                for agente, status in zip(nomes, ("pronto", "parcial", "bloqueado")):
+                    relatorios[agente][0].write_text(f"STATUS: {status}", encoding="utf-8")
+                return {agente: (None, None) for agente in prompts}
+
+            def tela(exe, agente):
+                return "Permission required\n1. Allow once\n2. Deny" if agente == "Revisor" else ""
+
+            with (patch.object(batch, "vigiar_envio", side_effect=vigiar),
+                  patch.object(batch.Alertas, "gravar", gravar)):
+                codigo, _, cli, _ = self.rodar_batch(raiz, enviar_tudo=enviar_tudo, sondar_tela=tela)
+            self.assertEqual(codigo, 1)
+            cli.assert_not_called()
+            self.assertEqual(log.read_text(encoding="utf-8").splitlines()[-1][9:],
+                             "teste FIM - -: pronto 1 | parcial 1 | bloqueado 1 | sem relatório 1")

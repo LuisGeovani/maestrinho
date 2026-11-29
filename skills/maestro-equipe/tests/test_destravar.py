@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import maestri_batch as batch
-from destravar import assinatura_banner, classificar_comando, pedido_permissao
+from destravar import assinatura_banner, classificar_comando, pedido_permissao, prompt_ocioso
 
 
 BANNER_CODEX = "╭─ >_ OpenAI Codex (v0.172.0) ─╮\n│ model: sol                  │\n╰─────────────────────────────╯\n› Ask Codex"
@@ -27,9 +27,10 @@ class TestDestravar(unittest.TestCase):
         self.raiz = Path(pasta.name)
         self.relatorio = self.raiz / "TESTE.md"
         self.log = self.raiz / "permissoes.log"
+        self.alertas = self.raiz / "alertas.log"
 
     def monitorar(self, telas, cli="agy", falha=None, *, banner_anterior=None, falha_reenvio=None,
-                  canais=None):
+                  canais=None, ocioso_min=2, parado_min=10):
         relogio = [0]
 
         def avancar(segundos):
@@ -37,6 +38,7 @@ class TestDestravar(unittest.TestCase):
 
         saida = io.StringIO()
         with (patch.object(batch.time, "time", side_effect=lambda: relogio[0]),
+              patch.object(batch.time, "monotonic", side_effect=lambda: relogio[0]),
               patch.object(batch.time, "sleep", side_effect=avancar),
               patch.object(batch, "tela", side_effect=telas),
               patch.object(batch.subprocess, "run", return_value=subprocess.CompletedProcess([], 0),
@@ -48,12 +50,16 @@ class TestDestravar(unittest.TestCase):
                 prompts={"Sol": "Despacho TESTE\nGrave o relatório."}, ferramentas={"Sol": cli}, log=self.log,
                 banners_anteriores={"Sol": banner_anterior},
                 maestro="Maestro", canais=canais,
+                alertas=batch.Alertas(self.alertas, "VIG-TESTE", ocioso_min, parado_min),
             )
         self.assertEqual(sem_relatorio, {"Sol"})
         return saida.getvalue(), raw, reenviar
 
     def ler_log(self):
         return [json.loads(linha) for linha in self.log.read_text(encoding="utf-8").splitlines()]
+
+    def ler_alertas(self):
+        return [linha[9:] for linha in self.alertas.read_text(encoding="utf-8").splitlines()]
 
     def test_agy_aprova_git_status_na_raiz_e_nega_push_uma_vez_por_pedido(self):
         status = "git -C ../../.. status --short"
@@ -70,7 +76,70 @@ class TestDestravar(unittest.TestCase):
         self.assertEqual([(r["terminal"], r["comando"], r["decisao"]) for r in registros],
                          [("Sol", status, "aprovado"), ("Sol", push, "negado")])
         self.assertTrue(all(r["hora"].endswith("+00:00") for r in registros))
+        self.assertFalse(self.alertas.exists())
         reenviar.assert_not_called()
+
+    def test_alerta_permissao_deduplica_menu_e_repete_a_cada_cinco_minutos(self):
+        tela = menu_agy("curl http://x")
+        novo_menu = tela.replace("3. Deny", "3. Cancel")
+        telas = [tela] * 21 + [novo_menu, novo_menu, "tela sem menu", novo_menu]
+        _, raw, _ = self.monitorar(telas)
+        raw.assert_not_called()
+        prefixo = "VIG-TESTE PERMISSAO_PENDENTE Sol TESTE: curl http://x"
+        self.assertEqual(self.ler_alertas(), [
+            prefixo, prefixo + " (ainda pendente há 5 min)",
+            prefixo + " (ainda pendente há 10 min)", prefixo, prefixo,
+        ])
+
+    def test_alerta_menu_de_ferramenta_desconhecida_sem_comando(self):
+        self.monitorar(["Permission required\n1. Allow once\n2. Deny"], cli=None)
+        self.assertEqual(self.ler_alertas(), [
+            "VIG-TESTE PERMISSAO_PENDENTE Sol TESTE: menu sem comando legível",
+        ])
+
+    def test_alertas_de_tela_estavel_com_prompt_ocioso_e_parado(self):
+        tela = BANNER_CODEX + "\ngpt-6.2-sol medium · 94% context left"
+        self.monitorar([tela] * 22, cli="codex", banner_anterior=assinatura_banner(tela, "codex"))
+        self.assertEqual(self.ler_alertas(), [
+            "VIG-TESTE OCIOSO_SEM_RELATORIO Sol TESTE: prompt pronto há 2 min",
+            "VIG-TESTE PARADO Sol TESTE: tela idêntica há 10 min",
+        ])
+
+    def test_prompt_ocioso_ignora_moldura_e_status_mas_procura_atividade_na_cauda(self):
+        # O banner de Codex vem da suíte, a tela ociosa do Claude é do Maestro
+        # e o spinner e rodapé do OpenCode vêm de CAN-T2. Os demais trechos são simulados.
+        telas_ociosas = {
+            "Antigravity": "╭────────────────╮\n│ > Ask anything │\n╰────────────────╯\nshift+tab",
+            "Claude Code": (
+                "✻ Worked for 38s · done 3:02 PM · 1 shell still running\n"
+                "────────────────────────────────────────────────────────── comunicacao-direta-entre-agentes ─\n"
+                "❯ \n─────────────────────────────────────────────────────────────────────────────────────────────\n"
+                "  ⏵⏵ auto mode on · 1 shell · ↓ to manage"
+            ),
+            "Codex": BANNER_CODEX + "\ngpt-6.2-sol medium · 94% context left",
+            "OpenCode": "┃ >\n┃ Build · DeepSeek V4.1 Flash Free OpenCode",
+        }
+        sinais = {
+            "Antigravity": "Thinking…\n",
+            "Claude Code": "✻ Fermenting…\n",
+            "Codex": "• Working (esc to interrupt)\n",
+            "OpenCode": "⠦ 1 thought\n",
+        }
+        for cli, tela in telas_ociosas.items():
+            with self.subTest(cli=cli):
+                self.assertTrue(prompt_ocioso(tela))
+                self.assertFalse(prompt_ocioso(sinais[cli] + tela))
+                self.assertFalse(prompt_ocioso(tela + "\nesc to interrupt"))
+        self.assertFalse(prompt_ocioso("› Ask Codex\n› comando ainda no compositor\nmodelo · idle"))
+        self.assertFalse(prompt_ocioso("┃ Build · DeepSeek V4.1 Flash Free OpenCode"))
+
+    def test_tela_ativa_estavel_so_alerta_parado_com_limiar_alterado(self):
+        self.monitorar(["• Working (esc to interrupt)"] * 6, cli="codex", parado_min=1)
+        self.assertEqual(self.ler_alertas(), ["VIG-TESTE PARADO Sol TESTE: tela idêntica há 1 min"])
+
+    def test_tela_mudando_reinicia_a_contagem_de_ociosidade(self):
+        self.monitorar(["A\n› Ask Codex", "B\n› Ask Codex", "B\n› Ask Codex"], ocioso_min=1)
+        self.assertFalse(self.alertas.exists())
 
     def test_comando_fora_das_listas_e_menu_desconhecido_ficam_pendentes(self):
         comandos = ["curl http://x", "git status"]
@@ -178,6 +247,10 @@ class TestDestravar(unittest.TestCase):
         self.assertEqual(original, "Despacho TESTE\nGrave o relatório.")
         self.assertIn("REINICIADO: Sol: reenviando o despacho uma vez", saida)
         self.assertIn("REINICIADO: Sol: novo banner; sem reenvio automático adicional", saida)
+        self.assertEqual(self.ler_alertas(), [
+            "VIG-TESTE REINICIADO Sol TESTE: reenviando o despacho uma vez",
+            "VIG-TESTE REINICIADO Sol TESTE: novo banner; sem reenvio automático adicional",
+        ])
 
     def test_banner_colapsado_atividade_e_banner_anterior_nao_disparam_reenvio(self):
         banner_colapsado = BANNER_CODEX.replace("› Ask Codex", "› [Pasted text +42 lines]\n› Ask Codex")
@@ -218,6 +291,7 @@ class TestDestravar(unittest.TestCase):
         reenviar.assert_called_once()
         self.assertIn("ERRO destravador: Sol: reenvio", saida)
         self.assertEqual(self.ler_log()[-1]["etapa"], "reenvio")
+        self.assertIn("VIG-TESTE ERRO Sol TESTE: reenvio: RuntimeError: forçada", self.ler_alertas())
 
     def test_excecao_em_um_terminal_nao_interrompe_o_outro(self):
         outro = self.raiz / "OUTRO.md"

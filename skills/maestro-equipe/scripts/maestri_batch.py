@@ -40,7 +40,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from cotas import LIMIAR_VETO, LOG_DISTRIBUICAO, formatar_distribuicao, ler_cotas, reset_veto
-from destravar import RE_ASK, assinatura_banner, banner_abertura, classificar_comando, pedido_permissao
+from destravar import RE_ASK, assinatura_banner, banner_abertura, classificar_comando, pedido_permissao, prompt_ocioso
 from inventario import (
     CLI_PRESET, MEDIDORES_GEMINI_CONHECIDOS, MODELO_PRESET,
     comando_da_formacao, comando_preset, ferramenta_e_pool, rodar,
@@ -300,6 +300,73 @@ def sondar_tela(exe, agente):
         return None
 
 
+class Alertas:
+    def __init__(self, caminho, rodada, ocioso_min, parado_min):
+        self.caminho, self.rodada = caminho, rodada
+        self.ocioso_min, self.parado_min = ocioso_min, parado_min
+        self.permissoes, self.telas = {}, {}
+        self.contagens = dict.fromkeys(("pronto", "parcial", "bloqueado", "sem relatório"), 0)
+
+    def gravar(self, tipo, terminal, ident, detalhe):
+        detalhe = " ".join(str(detalhe).splitlines())
+        linha = f"{datetime.now():%H:%M:%S} {self.rodada} {tipo} {terminal} {ident}: {detalhe}\n"
+        try:
+            self.caminho.parent.mkdir(parents=True, exist_ok=True)
+            with self.caminho.open("ab", buffering=0) as log:
+                log.write(linha.encode("utf-8"))
+        except OSError as exc:
+            print(f"aviso: não foi possível gravar {self.caminho}: {exc}", file=sys.stderr, flush=True)
+
+    def observar(self, terminal, ident, texto, pedido=None, pendente=False):
+        agora = time.monotonic()
+        if not texto or not texto.strip():
+            self.telas.pop(terminal, None)
+            return
+        if pedido:
+            self.telas.pop(terminal, None)
+            if pendente:
+                chave = pedido.menu or pedido.chave
+                anterior = self.permissoes.get(terminal)
+                detalhe = pedido.comando
+                if detalhe == "[comando não identificado]":
+                    detalhe = "menu sem comando legível"
+                if not anterior or anterior[0] != chave:
+                    self.permissoes[terminal] = chave, agora, agora
+                    self.gravar("PERMISSAO_PENDENTE", terminal, ident, detalhe)
+                elif agora - anterior[2] >= 300:
+                    self.permissoes[terminal] = chave, anterior[1], agora
+                    minutos = int((agora - anterior[1]) // 60)
+                    self.gravar("PERMISSAO_PENDENTE", terminal, ident,
+                                f"{detalhe} (ainda pendente há {minutos} min)")
+                return
+        self.permissoes.pop(terminal, None)
+        if pedido:
+            return
+        texto = texto.rstrip()
+        anterior = self.telas.get(terminal)
+        if not anterior or anterior[0] != texto:
+            self.telas[terminal] = texto, agora, set()
+        _, desde, emitidos = self.telas[terminal]
+        minutos = (agora - desde) / 60
+        if minutos >= self.ocioso_min and "OCIOSO_SEM_RELATORIO" not in emitidos and prompt_ocioso(texto):
+            emitidos.add("OCIOSO_SEM_RELATORIO")
+            self.gravar("OCIOSO_SEM_RELATORIO", terminal, ident, f"prompt pronto há {int(minutos)} min")
+        if minutos >= self.parado_min and "PARADO" not in emitidos:
+            emitidos.add("PARADO")
+            self.gravar("PARADO", terminal, ident, f"tela idêntica há {int(minutos)} min")
+
+    def contar(self, status):
+        if status in ("aprovado", "reprovado"):
+            status = "pronto"
+        if status in self.contagens and status != "sem relatório":
+            self.contagens[status] += 1
+            self.contagens["sem relatório"] -= 1
+
+    def fim(self):
+        detalhe = " | ".join(f"{status} {n}" for status, n in self.contagens.items())
+        self.gravar("FIM", "-", "-", detalhe)
+
+
 def tratar_permissao(exe, agente, pedido, log, *, maestro=None, pares=(), tarefa=None):
     decisao = classificar_comando(pedido.comando, maestro=maestro, pares=pares, tarefa=tarefa)
     tecla = {"aprovado": pedido.aprovar, "negado": pedido.negar}.get(decisao)
@@ -325,6 +392,7 @@ def tratar_permissao(exe, agente, pedido, log, *, maestro=None, pares=(), tarefa
         decisao = "pendente"
     comando = json.dumps(pedido.comando, ensure_ascii=False)[1:-1]
     print(f"PERMISSAO {decisao}: {agente}: {comando}", flush=True)
+    return decisao
 
 
 def registrar_erro_destravador(log, agente, etapa, exc, comando="[comando não identificado]"):
@@ -342,10 +410,10 @@ def registrar_erro_destravador(log, agente, etapa, exc, comando="[comando não i
 
 
 def esperar_terminar(exe, pendentes, desde, minutos, *, prompts, ferramentas, log, banners_anteriores=None,
-                     maestro=None, canais=None):
+                     maestro=None, canais=None, alertas=None):
     """Sonda o disco a cada 10 s e as telas a cada 30 s, com prazo comum."""
     limite = time.time() + minutos * 60
-    faltam, pedidos = dict(pendentes), {}
+    faltam, pedidos, decisoes = dict(pendentes), {}, {}
     banners, reenviados, falhas = dict(banners_anteriores or {}), set(), set()
     canais = canais or {}
     proxima_tela = time.time()
@@ -363,10 +431,15 @@ def esperar_terminar(exe, pendentes, desde, minutos, *, prompts, ferramentas, lo
             for agente, relatorio in faltam.items():
                 if agente in falhas:
                     continue
+                ident = relatorio[0].stem
                 etapa, pedido = "permissão", None
                 try:
                     texto = sondar_tela(exe, agente)
-                    if not texto or not texto.strip() or relatorio_novo(relatorio, desde):
+                    if relatorio_novo(relatorio, desde):
+                        continue
+                    if not texto or not texto.strip():
+                        if alertas:
+                            alertas.observar(agente, ident, None)
                         continue
                     cli = ferramentas.get(agente)
                     pedido = pedido_permissao(texto, cli)
@@ -380,15 +453,21 @@ def esperar_terminar(exe, pendentes, desde, minutos, *, prompts, ferramentas, lo
                     pedidos[agente] = chave
                     if pedido:
                         if chave != chave_anterior:
-                            tratar_permissao(exe, agente, pedido, log, maestro=maestro,
-                                             pares=canais.get(agente, ()), tarefa=relatorio[0].stem)
+                            decisoes[agente] = tratar_permissao(exe, agente, pedido, log, maestro=maestro,
+                                                                pares=canais.get(agente, ()), tarefa=ident)
+                        if alertas:
+                            alertas.observar(agente, ident, texto, pedido, decisoes[agente] == "pendente")
                         continue
+                    if alertas:
+                        alertas.observar(agente, ident, texto)
                     etapa = "reinício"
-                    if (not mudou or not banner or menciona_id(texto, relatorio[0].stem)
+                    if (not mudou or not banner or menciona_id(texto, ident)
                             or not banner_abertura(texto, cli) or relatorio_novo(relatorio, desde)):
                         continue
                     if agente in reenviados:
                         print(f"REINICIADO: {agente}: novo banner; sem reenvio automático adicional", flush=True)
+                        if alertas:
+                            alertas.gravar("REINICIADO", agente, ident, "novo banner; sem reenvio automático adicional")
                         continue
                     etapa = "reenvio"
                     aviso = ("Aviso do Maestro: seu terminal reiniciou. Retome este despacho e confira "
@@ -396,13 +475,19 @@ def esperar_terminar(exe, pendentes, desde, minutos, *, prompts, ferramentas, lo
                     prompt = prompts[agente]
                     reenviados.add(agente)
                     print(f"REINICIADO: {agente}: reenviando o despacho uma vez", flush=True)
+                    if alertas:
+                        alertas.gravar("REINICIADO", agente, ident, "reenviando o despacho uma vez")
                     _, erro = enviar_um(exe, agente, aviso + "\n\n" + prompt, timeout=5)
                     if erro:
                         print(f"aviso: reenvio para {agente}: {erro}", flush=True)
+                        if alertas:
+                            alertas.gravar("ERRO", agente, ident, f"reenvio: {erro}")
                 except Exception as exc:
                     falhas.add(agente)
                     comando = pedido.comando if pedido else "[comando não identificado]"
                     registrar_erro_destravador(log, agente, etapa, exc, comando)
+                    if alertas:
+                        alertas.gravar("ERRO", agente, ident, f"{etapa}: {type(exc).__name__}: {exc}")
         time.sleep(10)
     return set(faltam)
 
@@ -1181,6 +1266,34 @@ def enviar_tudo(exe, prompts, timeout, *, ids=None, relatorios=None, desde=0):
     return resultados
 
 
+def vigiar_envio(exe, relatorios, desde, ferramentas, maestro, canais, alertas, terminou):
+    # O CLI pode esperar pelo fim do turno dentro de ask --batch. Nesta fase só
+    # observamos: o destravador continua a agir depois de conferir a entrega.
+    faltam = dict(relatorios)
+    while faltam and not terminou.wait(30):
+        for agente, relatorio in list(faltam.items()):
+            if terminou.is_set():
+                return
+            ident = relatorio[0].stem
+            try:
+                if relatorio_novo(relatorio, desde):
+                    del faltam[agente]
+                    continue
+                texto = sondar_tela(exe, agente)
+                if terminou.is_set() or relatorio_novo(relatorio, desde):
+                    continue
+                pedido = pedido_permissao(texto, ferramentas.get(agente)) if texto else None
+                pendente = False
+                if pedido:
+                    decisao = classificar_comando(pedido.comando, maestro=maestro,
+                                                 pares=canais.get(agente, ()), tarefa=ident)
+                    pendente = not {"aprovado": pedido.aprovar, "negado": pedido.negar}.get(decisao)
+                alertas.observar(agente, ident, texto, pedido, pendente)
+            except Exception as exc:
+                del faltam[agente]
+                alertas.gravar("ERRO", agente, ident, f"sondagem durante envio: {type(exc).__name__}: {exc}")
+
+
 def main() -> int:
     sys.stdout.reconfigure(encoding="utf-8")
     ap = argparse.ArgumentParser()
@@ -1192,14 +1305,35 @@ def main() -> int:
     ap.add_argument("--linhas", type=int, default=8, help="linhas finais da tela quando não houve ask back")
     ap.add_argument("--timeout", type=int, default=45, help="minutos de espera por lote")
     ap.add_argument("--espera", type=int, default=30, help="minutos de espera pelo relatório de quem ainda não terminou")
+    ap.add_argument("--ocioso-min", type=int, default=2, help="minutos de prompt ocioso para alertar")
+    ap.add_argument("--parado-min", type=int, default=10, help="minutos de tela idêntica para alertar")
     args = ap.parse_args()
 
+    raiz = Path(args.raiz) if args.raiz else None
+    if raiz is None:
+        p = subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True)
+        raiz = Path(p.stdout.decode("utf-8", "replace").strip()) if p.returncode == 0 else Path.cwd()
+    raiz = raiz.resolve()
+    if args.mostrar:
+        return despachar(args, raiz, None)
+    rodada = f"stdin-{datetime.now():%H%M%S}" if args.arquivo == "-" else Path(args.arquivo).stem
+    alertas = Alertas(raiz / ".maestri" / "alertas.log", rodada, args.ocioso_min, args.parado_min)
+    try:
+        return despachar(args, raiz, alertas)
+    finally:
+        sys.stdout.flush()
+        alertas.fim()
+
+
+def despachar(args, raiz, alertas):
     if args.arquivo == "-":
         # binário: o texto utf-8 do pipe não passa pelo cp1252 do console no Windows
         texto = sys.stdin.buffer.read().decode("utf-8-sig", "replace")
     else:
         texto = Path(args.arquivo).read_text(encoding="utf-8-sig")
     comum, secoes = ler_despacho(texto)
+    if alertas:
+        alertas.contagens["sem relatório"] = len(secoes)
     if not secoes:
         print("ERRO: nenhuma seção '### Agente | ID' no despacho.")
         return 2
@@ -1222,11 +1356,6 @@ def main() -> int:
             print(f"ERRO: a seção de {s['agente']} está vazia.")
             return 2
 
-    raiz = Path(args.raiz) if args.raiz else None
-    if raiz is None:
-        p = subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True)
-        raiz = Path(p.stdout.decode("utf-8", "replace").strip()) if p.returncode == 0 else Path.cwd()
-    raiz = raiz.resolve()
     pasta = raiz / ".maestri" / "relatorios"
 
     exe = maestri_exe()
@@ -1310,6 +1439,7 @@ def main() -> int:
                     banners_anteriores[agente] = assinatura_banner(texto, ferramentas.get(agente))
             except Exception as exc:
                 registrar_erro_destravador(log_permissoes, agente, "tela anterior ao envio", exc)
+                alertas.gravar("ERRO", agente, ids[agente], f"tela anterior ao envio: {type(exc).__name__}: {exc}")
 
     threads = [threading.Thread(target=conferir, args=(a,)) for a in prompts]
     for t in threads:
@@ -1328,6 +1458,7 @@ def main() -> int:
         if motivo:
             bloqueios[agente] = motivo
             print(f"== {agente} ({ids[agente]}): NÃO ENVIADO, {motivo}")
+            alertas.gravar("ERRO", agente, ids[agente], motivo)
             prompts.pop(agente)
     if not prompts:
         resumir_conexoes_criadas(criadas)
@@ -1342,7 +1473,19 @@ def main() -> int:
             if anterior is not None:
                 print(f"aviso: {arquivo.name} já existia e será sobrescrito pelo produtor; prefira um ID novo por rodada")
     inicio = time.time()
-    resultados = enviar_tudo(exe, prompts, args.timeout * 60, ids=ids, relatorios=relatorios, desde=inicio)
+    canais_por_agente = {a: canal["pares"] for a, canal in canais.items()}
+    terminou = threading.Event()
+    vigia = None
+    if relatorios:
+        vigia = threading.Thread(target=vigiar_envio, args=(exe, relatorios, inicio, ferramentas, maestro,
+                                                           canais_por_agente, alertas, terminou))
+        vigia.start()
+    try:
+        resultados = enviar_tudo(exe, prompts, args.timeout * 60, ids=ids, relatorios=relatorios, desde=inicio)
+    finally:
+        terminou.set()
+        if vigia:
+            vigia.join()
 
     # Despacho que caiu durante a abertura do agente fica parado na caixa de entrada:
     # um Enter envia o texto que já está lá; depois espera o arquivo de relatório.
@@ -1355,6 +1498,7 @@ def main() -> int:
         p = subprocess.run([exe, "ask", a, "--raw", "\\r"], capture_output=True, stdin=subprocess.DEVNULL)
         if p.returncode != 0:
             enter_falhou.add(a)
+            alertas.gravar("ERRO", a, ids[a] or "-", f"envio de Enter: exit {p.returncode}")
 
     envios = {a: aceitas[a] for a, (_, erro) in resultados.items()
               if erro is None and a not in enter_falhou}
@@ -1375,7 +1519,7 @@ def main() -> int:
         sem_relatorio = esperar_terminar(exe, pendentes, inicio, args.espera, prompts=prompts,
                                          ferramentas=ferramentas, log=log_permissoes,
                                          banners_anteriores=banners_anteriores, maestro=maestro,
-                                         canais={a: canal["pares"] for a, canal in canais.items()})
+                                         canais=canais_por_agente, alertas=alertas)
         if sem_relatorio:
             print(f"aviso: sem relatório em {args.espera} min: {', '.join(sorted(sem_relatorio))}", flush=True)
 
@@ -1402,12 +1546,14 @@ def main() -> int:
                 falhou = falhou or estourou
         if err and err != CONFIRMACAO_PERDIDA:
             print(f"== {agente} ({ident}): ERRO {err}")
+            alertas.gravar("ERRO", agente, ident, err)
             falhou = True
             continue
         if relatorio_novo(relatorios.get(agente), inicio):
             conteudo = arq.read_text(encoding="utf-8-sig", errors="replace")
             achado = RE_STATUS.search(conteudo[:3000])
             status = achado.group(1).lower() if achado else "sem STATUS no arquivo"
+            alertas.contar(status)
             extra = resumo_veredito(conteudo)
             print(f"== {agente} ({ident}): {status}{extra} | relatório: {arq}")
             falhou = falhou or achado is None or status == "bloqueado"
@@ -1426,6 +1572,7 @@ def main() -> int:
             pendente = bool(achado or pedido_permissao(texto_out, ferramentas.get(agente)))
         except Exception as exc:
             registrar_erro_destravador(log_permissoes, agente, "permissão", exc)
+            alertas.gravar("ERRO", agente, ident, f"permissão: {type(exc).__name__}: {exc}")
             print(f"== {agente} ({ident}): PENDENTE, confira com maestri check \"{agente}\"")
             falhou = falhou or not args.sem_rodape
             continue

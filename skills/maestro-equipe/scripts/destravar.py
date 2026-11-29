@@ -44,6 +44,14 @@ RE_ATIVIDADE = re.compile(
     r"^\s*[•●⏺✻✽⏳]|^\s*(?:working|thinking|running|executing|worked for|tool call"
     r"|ran|searched|edited|executando|trabalhando)\b", re.I,
 )
+RE_ATIVIDADE_CAUDA = re.compile(
+    r"[\u2801-\u28ff]|esc\s+to\s+(?:interrupt|cancel)|ctrl\+c\s+to\s+(?:stop|interrupt)"
+    r"|^\[pasted text\b"
+    r"|^(?:[•●⏺✻✽✶✢⏳]\s*)?(?:working|thinking|running|executing|trabalhando|executando)\b"
+    r"|^[✻✽✶✢✳]\s+[^…]*?(?:…|\.{3})(?:\s|$)"
+    r"|^\d+\s+(?:thoughts?|commands?)\b",
+    re.I,
+)
 RE_RAIZ_GIT = re.compile(r"^git -C (?:\.\./\.\./\.\.|\.\.\\\.\.\\\.\.) ")
 RE_CONTROLE = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 RE_EXPRESSAO_SHELL = re.compile(r"[(){}]")
@@ -75,6 +83,7 @@ class Pedido:
     titulo: str
     aprovar: str | None = None
     negar: str | None = None
+    menu: tuple[str, ...] = ()
 
     @property
     def chave(self):
@@ -136,12 +145,14 @@ def pedido_permissao(texto, cli):
         else:
             shell = bool(not trecho and antes and RE_COMANDO_ROTULADO.fullmatch(antes[0])
                          or len(trecho) == 1 and RE_COMANDO.fullmatch(trecho[0]))
+        opcoes = tuple(item for item in depois if re.match(r"^\d+\. ", item))
+        menu = (linha, *candidatos, *opcoes)
         if conhecido and shell and len(candidatos) == 1 and len(menus) == 2:
             _, aprovar, _ = menus[0]
             _, _, negar = menus[1]
             if aprovar and negar and aprovar != negar:
-                return Pedido(comando, linha, aprovar, negar)
-        return Pedido(comando, linha)
+                return Pedido(comando, linha, aprovar, negar, menu)
+        return Pedido(comando, linha, menu=menu)
     return None
 
 
@@ -193,3 +204,11 @@ def banner_abertura(texto, cli):
     if any(RE_PROMPT_VAZIO.fullmatch(linha) for linha in linhas[-8:]):
         return assinatura_banner(texto, cli)
     return None
+
+
+def prompt_ocioso(texto):
+    cauda = [linha for linha in texto.splitlines() if linha.strip()][-8:]
+    if any(RE_ATIVIDADE_CAUDA.search(_linha(linha)) for linha in cauda):
+        return False
+    prompt = next((linha for linha in reversed(cauda) if re.match(r"^[\s│┃║╎]*[>›❯]", linha)), "")
+    return bool(RE_PROMPT_VAZIO.fullmatch(prompt.rstrip(" \t│┃║╎")))
