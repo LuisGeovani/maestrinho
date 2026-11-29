@@ -73,7 +73,7 @@ Escolha `modelo × effort` como **par** pelo tipo de dificuldade — não suba e
 | N3 de risco (concorrência, segurança, dinheiro, dados) | Neon high ↔ Astra medium/high ↔ Opus 5.5 medium/high (quando exige raciocínio difícil + julgamento/contexto amplo) | `xhigh` só em problema muito difícil com ganho real | Segunda visão ou escalada entre famílias (sempre com avaliação de custo) |
 | N4 / Conselho (decisão de arquitetura ou produto) | Uma voz por família (`Neon` + `Astra` + `Opus 5.5`) em `medium` ou `high` conforme avaliação do par | `high` só quando o problema exigir análise profunda multi-etapa; `xhigh` só com ganho real | `Fable` só em escalada extrema com avaliação de custo e folga |
 
-- **Effort fixo por terminal:** mude modelo ou effort **só entre tarefas** (no meio quebra o cache e o agente relê tudo). Mantenha pares deliberados em terminais fixos; `Hydrogen high` (leve, barato) e pesados em `high` (`Neon high`, `Astra high`, `Opus high`) entram sob demanda (`recruit --command ... --replace`) quando a avaliação justificar, e saem depois.
+- **Effort fixo por terminal:** mude modelo ou effort **só entre tarefas**. Trocar de modelo não reutiliza o cache anterior; trocar effort quebra o cache na maioria das ferramentas, com exceção do Claude Code 5.5 (preserva por padrão) e do Codex com GPT-6 compatíveis. Por decisão do usuário, mantenha effort fixo por terminal para simplificar e contabilizar custo por terminal; veja [Economia de cache](#economia-de-cache). Mantenha pares deliberados em terminais fixos; `Hydrogen high` (leve, barato) e pesados em `high` (`Neon high`, `Astra high`, `Opus high`) entram sob demanda (`recruit --command ... --replace`) quando a avaliação justificar, e saem depois.
 - **`max`/`ultra` quase nunca:** pensam demais e gastam mais. `xhigh` só com ganho real.
 - **Escreva sempre** as linhas `Tamanho:` e `Roteamento:` na seção de despacho (§4).
 
@@ -105,8 +105,16 @@ Se a parte restante falhar 2x (produtor bloqueado ou revisão reprovou duas veze
 
 - **Contexto do Maestro é o mais caro:** leia só o veredito e o `head` das saídas; nada de código ou diff; peça resumos curtos ao Batedor.
 - **Passe caminhos, não conteúdo:** o produtor lê os arquivos; resultados voltam por arquivo em `.maestri/relatorios/`.
-- **Afinidade de cache:** tarefas relacionadas no mesmo terminal, em sequência; `/clear` só ao mudar de assunto; nunca troque modelo ou effort no meio de uma tarefa.
+- **Afinidade de cache:** tarefas relacionadas no mesmo terminal, em sequência; veja Economia de cache abaixo; mantenha effort fixo por terminal.
 - **Lote coeso por degrau:** agrupe apenas itens coesos que pedem o mesmo degrau; quebre os demais por item. Contexto carregado sozinho não justifica degrau acima.
 - **Fatos confirmados no despacho** ("o endpoint X existe e foi testado"), para ninguém redescobrir.
 - **Ninguém é chamado por chamar:** toda tarefa tem entregável verificável; se uma etapa não muda a decisão, ela não existe.
 - **Barato não é economia se refaz:** tarefa difícil em modelo leve que falha 3x custa mais que acertar de primeira no modelo certo.
+
+### Economia de cache
+
+A afinidade de cache acima preserva prefixos: Claude Code e rotas suportadas de Codex, Gemini API e OpenCode têm cache automático, sujeito ao provedor e à autenticação. Antigravity com OAuth pessoal: cache não documentado; Gemini CLI com OAuth/Code Assist não cria cache. Portanto não presuma economia no Antigravity. [Claude](https://code.claude.com/docs/en/prompt-caching) · [OpenAI](https://developers.openai.com/api/docs/guides/prompt-caching) · [Gemini CLI](https://raw.githubusercontent.com/google-gemini/gemini-cli/main/docs/cli/token-caching.md) · [OpenCode](https://opencode.ai/docs/models)
+
+- Não reinicie terminal nem use `/clear` sem motivo: contexto de sessão nova precisa ser carregado novamente. Regenere papel e use `recruit --replace` apenas entre rodadas e quando necessário; trocar de modelo não reutiliza o cache anterior. No Claude Code 5.5, trocar effort preserva o cache por padrão; a formação mantém effort fixo por terminal por decisão do usuário. [Claude](https://code.claude.com/docs/en/prompt-caching)
+- Sequencie tarefas do mesmo assunto no mesmo terminal, sem pausa longa: na conversa principal da assinatura Claude dentro do plano, TTL de 1 h; em outras rotas os prazos variam, por exemplo 5 min ou 30 min, e não são garantia universal. Contexto fixo primeiro, dados variáveis da fatia no fim. [Claude](https://code.claude.com/docs/en/prompt-caching) · [OpenAI](https://developers.openai.com/api/docs/guides/prompt-caching) · [OpenCode](https://opencode.ai/docs/models)
+- Leitura em cache na API Claude custa geralmente 5–10% do preço de entrada, conforme modelo; GPT-6.2 Sol no Codex: 2,5 contra 50 créditos por milhão de tokens de entrada. Esses preços não definem por si o consumo da assinatura. Meça com `/usage` (Claude: “Prompt cache”), `/stats` (Gemini CLI) e `debug.turn_tokens` (OpenCode, por turno; separação de cache não confirmada). [Claude](https://platform.claude.com/docs/en/build-with-claude/prompt-caching) · [Codex](https://developers.openai.com/codex/pricing) · [Gemini CLI](https://raw.githubusercontent.com/google-gemini/gemini-cli/main/docs/cli/token-caching.md) · [OpenCode](https://opencode.ai/docs/cli/config)

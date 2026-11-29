@@ -78,8 +78,10 @@ Proponha, confirme e anote em `.maestri/equipe.md` (incluindo a coluna **Peso do
 
 ### Manutenção da formação
 
+**Cache:** regenere papéis e use `recruit --replace` só entre rodadas e quando necessário; reiniciar exige carregar de novo o contexto. Veja `roteamento.md` §6.
+
 - **Revisão a cada sessão:** compare `.maestri/equipe.md` (incluindo a coluna **Peso do par**) com a formação padrão; recrute o par que falta, reverta ou dispense terminais pesados em `high` abertos sob demanda em rodadas anteriores e corte o excesso (mais de um generalista no Claude Code ou dois terminais do mesmo par e função sem trabalho paralelo real).
-- **Por que manter terminal parado:** terminal ocioso não gasta tokens; manter pares deliberados com effort fixo evita trocar modelo ou effort no meio da conversa (quebra o cache) e deixa o par barato sempre à mão.
+- **Por que manter terminal parado:** terminal ocioso não gasta tokens; manter pares deliberados com effort fixo evita trocas de modelo ou effort no meio da conversa (o efeito no cache depende da ferramenta) e deixa o par barato sempre à mão.
 - **Ocioso não é sobra:** terminal básico parado por várias rodadas indica que o Maestro está pulando o degrau mínimo. Confira a linha "Despachos nas últimas 5 h por família" do `cotas.py`.
 - **Recurso exclusivo fica:** terminal com Chrome, SSH/LAN ou Portal conectado permanece mesmo ocioso; anote o recurso na coluna Perfis de `equipe.md`.
 - **Substituição temporária:** quando um pool bloqueia, troque o terminal afetado pelo modelo que falta na formação (ex.: Opus no Claude Code vira Astra no Codex), em vez de manter um generalista caro no Claude Pro; anote em `equipe.md` a data do reset e, nela, recrute de novo o terminal original.
