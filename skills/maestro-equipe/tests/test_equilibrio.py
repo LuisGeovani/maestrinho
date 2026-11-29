@@ -621,7 +621,11 @@ class TestEquilibrio(unittest.TestCase):
         pools = self.cotas_do_caso()
 
         # 1) Astra high M sem descartado -> RETIDO (custo 960 >= 100)
-        aceitas, retidas, avisos = self.avaliar("### Astra | A1\nTamanho: M\nValide com: pytest\n", pools)
+        aceitas, retidas, avisos = self.avaliar(
+            "### Astra | A1\nTamanho: M\nPesado: escalada — fixture de teste da trava de custo.\n"
+            "Valide com: pytest\n",
+            pools,
+        )
         self.assertEqual(aceitas, {})
         self.assertEqual(len(retidas), 1)
         self.assertIn("RETIDO (custo): Astra | A1", retidas[0])
@@ -694,6 +698,7 @@ class TestEquilibrio(unittest.TestCase):
         # 6) --mostrar exibe custo por seção e RETIDO (custo)
         self.despacho.write_text(
             "### Astra | A1\nTamanho: M\nValide com: pytest\n"
+            "Pesado: escalada — fixture de teste da trava de custo.\n"
             "### Hydrogen | H1\nTamanho: P\nOk.\n",
             encoding="utf-8",
         )
@@ -751,12 +756,18 @@ class TestEquilibrio(unittest.TestCase):
             ("Sugestao: use GPT-6.2 Astra high\n", ""),
         ]
         # 1) Modelo sem effort -> completa pelo rodapé (astra high M = 960 -> retido)
-        aceitas, retidas, _ = self.avaliar("### AstraSemEffort | E1\nTamanho: M\n", pools)
+        aceitas, retidas, _ = self.avaliar(
+            "### AstraSemEffort | E1\nTamanho: M\nPesado: escalada — fixture de teste da trava de custo.\n",
+            pools,
+        )
         self.assertEqual(aceitas, {})
         self.assertIn("RETIDO (custo): AstraSemEffort | E1", retidas[0])
 
         # 2) Effort sem modelo -> completa modelo do rodapé mantendo effort da formação (astra high M = 960)
-        aceitas, retidas, _ = self.avaliar("### SoEffort | E2\nTamanho: M\n", pools)
+        aceitas, retidas, _ = self.avaliar(
+            "### SoEffort | E2\nTamanho: M\nPesado: escalada — fixture de teste da trava de custo.\n",
+            pools,
+        )
         self.assertEqual(aceitas, {})
         self.assertIn("RETIDO (custo): SoEffort | E2", retidas[0])
 
@@ -785,8 +796,12 @@ class TestEquilibrio(unittest.TestCase):
                     encoding="utf-8",
                 )
                 self.preset.return_value = (f"Pronto.\n  {rodape}\n", "")
+                pesado = (
+                    "Pesado: escalada — fixture de teste da trava de custo.\n"
+                    if custo is not None and custo >= batch.LIMIAR_CUSTO else ""
+                )
                 aceitas, retidas, _ = self.avaliar(
-                    "### A | V1\nTamanho: M\nMotivo pool: teste do custo.\n", pools
+                    "### A | V1\nTamanho: M\nMotivo pool: teste do custo.\n" + pesado, pools
                 )
                 if custo >= batch.LIMIAR_CUSTO:
                     self.assertEqual(aceitas, {})
@@ -1032,7 +1047,8 @@ class TestEquilibrio(unittest.TestCase):
             "Roteamento: Sol medium | descartado: Luna high porque integra o teste.\n"
             "### SolLM | L1\nTamanho: M\nValide com: pytest\n"
             "Roteamento: Sol medium | descartado: Luna high porque integra o teste.\n"
-            "### AstraLM | A1\nTamanho: M\nValide com: pytest\n",
+            "### AstraLM | A1\nTamanho: M\nValide com: pytest\n"
+            "Pesado: escalada — fixture de teste da trava de custo.\n",
             pools,
         )
         # SolPadrao (85% vs lm 0%) -> RETIDO (equilíbrio); SolLM (0%) -> passa; AstraLM (0%, custo 960) -> RETIDO (custo)

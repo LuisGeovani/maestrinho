@@ -75,6 +75,16 @@ class TestTravasReg(unittest.TestCase):
         )
         self.assertIn("Luna", aceitas)
         self.assertEqual(retidas, [])
+
+    def test_quebra_encerra_ao_comecar_contexto_intencao_formato_ou_separador(self):
+        for marcador in ("Contexto:", "Intenção:", "Formato:", "---"):
+            with self.subTest(marcador=marcador):
+                aceitas, retidas, _ = self.avaliar(
+                    "### Luna | MARCADOR\nTamanho: M\nAção: uma tarefa simples\n"
+                    f"{marcador}\n1. contexto\n2. contexto adicional\n"
+                )
+                self.assertIn("Luna", aceitas)
+                self.assertFalse(any("RETIDO (quebra)" in linha for linha in retidas))
         aceitas, retidas, _ = self.avaliar(
             "### Luna | ACEITE\nTamanho: M\nAção: uma tarefa\nAceite e prova:\n1. a\n2. b\n"
         )
@@ -145,6 +155,18 @@ class TestTravasReg(unittest.TestCase):
             with self.subTest(texto=texto):
                 self.assertEqual(batch.classificar_degrau(texto), esperado)
 
+    def test_degrau_sem_roteamento_usa_modelo_e_effort_da_formacao(self):
+        for modelo, effort, esperado in (
+            ("luna", "high", "básico"),
+            ("hydrogen", "low", "básico"),
+            ("hydrogen", "medium", "intermediário"),
+            ("neon", "medium", "pesado"),
+            ("orchestrator", "medium", "pesado"),
+            ("opencode grátis", None, "básico"),
+        ):
+            with self.subTest(modelo=modelo, effort=effort):
+                self.assertEqual(batch.classificar_degrau(None, modelo, effort), esperado)
+
     def test_degrau_aparece_no_resumo_e_no_log_de_envios(self):
         saida = io.StringIO()
         with redirect_stdout(saida):
@@ -178,6 +200,21 @@ class TestTravasReg(unittest.TestCase):
         )
         self.assertNotIn("Rota", aceitas)
         self.assertIn("RETIDO (pesado): Neon sem motivo", retidas[0])
+
+    def test_pesado_sem_roteamento_usa_modelo_da_formacao(self):
+        aceitas, retidas, _ = self.avaliar(
+            "### Formação | C6-SEM-ROTA\nTamanho: P\n", modelo="neon", effort="medium"
+        )
+        self.assertNotIn("Formação", aceitas)
+        self.assertEqual(retidas[0].split(";")[0], "RETIDO (pesado): Neon sem motivo")
+        aceitas, retidas, _ = self.avaliar(
+            "### Formação | C6-COM-MOTIVO\nTamanho: P\n"
+            "Pesado: escalada — fixture de formação pesada\n",
+            modelo="neon",
+            effort="medium",
+        )
+        self.assertIn("Formação", aceitas)
+        self.assertEqual(retidas, [])
 
     def test_modelos_nao_pesados_nao_ativam_c6_e_desconhecido_atrasa(self):
         for modelo in ("Sonnet medium", "Sol medium", "Hydrogen medium"):

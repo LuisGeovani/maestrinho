@@ -913,17 +913,24 @@ def contar_itens_acao(linhas):
         return 0
     trecho = []
     for linha in linhas[inicio:]:
-        if re.match(r"^\s*(?:Aceite e prova:|Pronto quando:|Valide com:)", linha, re.I):
+        if re.match(
+            r"^\s*(?:Aceite e prova:|Pronto quando:|Valide com:|Contexto:|Intenção:|Formato:|---\s*$)",
+            linha,
+            re.I,
+        ):
             break
         trecho.append(linha)
     return sum(bool(re.match(r"^\s*\d+[.)]\s", linha)) for linha in trecho)
 
 
-def classificar_degrau(roteamento):
+def classificar_degrau(roteamento, modelo_nome=None, effort_nome=None):
     if not roteamento:
-        return "intermediário"
-    texto = normalizar_texto(roteamento.split("|", 1)[0])
-    if re.search(r"\b(neon|opus|astra|fable)\b", texto):
+        if not modelo_nome:
+            return "intermediário"
+        texto = normalizar_texto(f"{modelo_nome} {effort_nome or ''}")
+    else:
+        texto = normalizar_texto(roteamento.split("|", 1)[0])
+    if re.search(r"\b(neon|orchestrator|opus|astra|fable)\b", texto):
         return "pesado"
     if re.search(r"\b(free|gratis|opencode|deepseek)\b", texto):
         return "básico"
@@ -1114,7 +1121,7 @@ def avaliar_equilibrio(exe, formacao, secoes, pools, resumo_custos=None, contas=
                     "(considere M ou quebrar)"
                 )
         roteamento = next((m.group(1).strip() for linha in secao["linhas"] if (m := RE_ROTEAMENTO.match(linha))), None)
-        degrau = classificar_degrau(roteamento)
+        degrau = classificar_degrau(roteamento, modelo_nome, effort_nome)
 
         if modelo_nome == "opencode grátis":
             custo = 0
@@ -1178,9 +1185,12 @@ def avaliar_equilibrio(exe, formacao, secoes, pools, resumo_custos=None, contas=
                 "cadastre peso e degrau em references/modelos.md e na lista do maestri_batch.py"
             )
             continue
-        if roteamento and degrau == "pesado" and not tem_justificativa_pesado(secao["linhas"]):
+        modelo_pesado = modelo_roteamento(roteamento) if roteamento else (modelo_nome or "")
+        if not roteamento:
+            modelo_pesado = modelo_pesado.title()
+        if modelo_pesado and degrau == "pesado" and not tem_justificativa_pesado(secao["linhas"]):
             retencoes.append(
-                f"RETIDO (pesado): {modelo_roteamento(roteamento)} sem motivo; use o degrau intermediário "
+                f"RETIDO (pesado): {modelo_pesado} sem motivo; use o degrau intermediário "
                 "ou declare 'Pesado: <N3 de risco|Conselho|escalada|MCP Lazy> — <motivo>'"
             )
             continue

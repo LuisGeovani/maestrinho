@@ -155,7 +155,8 @@ class TestCanais(unittest.TestCase):
             raiz = Path(pasta)
             (raiz / "teste.md").write_text(
                 "### Revisor | CAN-EQ\nTamanho: M\nCanais: Autor (contrato)\n"
-                "### Outro | CAN-CUSTO\nTamanho: M\nCanais: Fonte (interface)\n", encoding="utf-8",
+                "### Outro | CAN-CUSTO\nTamanho: M\nPesado: escalada — fixture de teste da trava de custo.\n"
+                "Canais: Fonte (interface)\n", encoding="utf-8",
             )
             cota = {"estado": "ready", "via_claude": "", "provedor": "Codex",
                     "plano": "Plus", "veto_despacho": None}
