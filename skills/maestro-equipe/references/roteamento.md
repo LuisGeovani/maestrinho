@@ -111,6 +111,10 @@ Se a parte restante falhar 2x (produtor bloqueado ou revisão reprovou duas veze
 - **Ninguém é chamado por chamar:** toda tarefa tem entregável verificável; se uma etapa não muda a decisão, ela não existe.
 - **Barato não é economia se refaz:** tarefa difícil em modelo leve que falha 3x custa mais que acertar de primeira no modelo certo.
 
+### Economia de leitura com grafo
+
+Use Graphify como fonte padrão para orientar a leitura de código: consulte o grafo e abra os arquivos relevantes apontados, no escopo do despacho (`setup.md`, `fluxos.md`). No ensaio GRF-T5, o grafo usou cerca de 36% menos contexto (35,6 mil contra 55,5 mil tokens), sem abrir arquivos de código; foi uma única medição num projeto pequeno de 19 arquivos, não uma garantia geral.
+
 ### Economia de cache
 
 A afinidade de cache acima preserva prefixos: Claude Code e rotas suportadas de Codex, Gemini API e OpenCode têm cache automático, sujeito ao provedor e à autenticação. Antigravity com OAuth pessoal: cache não documentado; Gemini CLI com OAuth/Code Assist não cria cache. Portanto não presuma economia no Antigravity. [Claude](https://code.claude.com/docs/en/prompt-caching) · [OpenAI](https://developers.openai.com/api/docs/guides/prompt-caching) · [Gemini CLI](https://raw.githubusercontent.com/google-gemini/gemini-cli/main/docs/cli/token-caching.md) · [OpenCode](https://opencode.ai/docs/models)

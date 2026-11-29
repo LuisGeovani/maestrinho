@@ -15,6 +15,12 @@ Comandos de Maestro (`preset`, `role`, `recruit`...) respondendo "This terminal 
 
 Planos e cotas vêm do `inventario.py` e do `cotas.py`: não pergunte. Pergunte só o que não dá para descobrir e muda o trabalho, como regras de git de um repositório compartilhado (branch protegida, quem faz push). Modelos grátis que treinam com os dados (Big Pickle, Iceman, Flint, Inkling) ficam fora da equipe; os demais presets da skill estão aprovados.
 
+### Graphify: instalação e grafo local
+
+Faça backup das configurações e instruções existentes antes de instalar ou registrar integrações. Fixe a versão: `uv tool install graphifyy==0.9.123`; sem uv, `python -m pip install --user graphifyy==0.9.123`. Registre cada cliente com `graphify install --platform claude`, `graphify install --platform codex` e `graphify install --platform opencode`; no Antigravity use `graphify antigravity install`, que também cria arquivos em `.agents/` no projeto.
+
+Na raiz, para gerar ou atualizar somente código local, rode `graphify extract . --code-only` (AST local, sem chave de API; sem extração semântica) e depois `graphify cluster-only . --no-label` para gerar `graphify-out/graph.json` e `graphify-out/GRAPH_REPORT.md`. Não use extração semântica: ela pode enviar conteúdo ao modelo. Inclua `graphify-out/` no `.gitignore`. Após cada rodada com código integrado, despache ao Batedor a atualização por esses comandos; se o grafo faltar ou estiver desatualizado, registre a limitação e atualize antes de confiar nele.
+
 ## 2. Presets: um por modelo, nunca por projeto
 
 Presets são **globais** (valem em todos os workspaces). Não grave o caminho do projeto neles: o projeto vem do papel. Ao recrutar com `--role`, o agente abre em `<RAIZ>/.maestri/roles/<id>/`, então **`--add-dir ../../..` aponta para a raiz do projeto em qualquer projeto** (testado no Claude Code e no Antigravity).
