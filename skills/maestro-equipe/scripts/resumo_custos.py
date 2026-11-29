@@ -73,6 +73,8 @@ def _registro(campos, desde, rodada):
     if rodada and not ident.startswith(rodada):
         return None
     custo = _custo(campos[6]) if len(campos) > 6 else 0.0
+    if custo < 0:
+        return None
     return ident, terminal, familia, custo, _degrau(campos)
 
 
@@ -95,7 +97,7 @@ def resumir(caminho, desde=None, rodada=None):
                 degraus[degrau] += custo
                 familias[familia] = familias.get(familia, 0.0) + custo
                 terminais[terminal] = terminais.get(terminal, 0.0) + custo
-    except OSError:
+    except FileNotFoundError:
         return None
     return total, secoes, degraus, familias, terminais
 
@@ -117,7 +119,11 @@ def main():
     args = parser.parse_args()
     cwd = Path.cwd()
     raiz = next((p for p in (cwd, *cwd.parents) if (p / ".maestri").is_dir()), cwd)
-    resumo = resumir(raiz / ".maestri" / "distribuicao.log", args.desde, args.rodada)
+    try:
+        resumo = resumir(raiz / ".maestri" / "distribuicao.log", args.desde, args.rodada)
+    except OSError as erro:
+        print(f"Erro de leitura do arquivo de distribuição: {erro}", file=sys.stderr)
+        return 1
     if resumo is None:
         print(AUSENTE)
         return 0

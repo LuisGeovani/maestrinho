@@ -104,6 +104,34 @@ class TestResumoCustos(unittest.TestCase):
         self.assertEqual(resultado.stdout, "Arquivo de distribuição ausente.\n")
         self.assertEqual(resultado.stderr, "")
 
+    def test_outro_erro_de_leitura_retorna_codigo_um(self):
+        (self.raiz / ".maestri" / "distribuicao.log").mkdir()
+
+        resultado = self.executar()
+
+        self.assertEqual(resultado.returncode, 1)
+        self.assertEqual(resultado.stdout, "")
+        self.assertIn("Erro de leitura do arquivo de distribuição:", resultado.stderr)
+
+    def test_custo_negativo_malformado_e_ignorado(self):
+        self.gravar_log(
+            "2026-06-01T12:00:00Z\tOK\tLua\tGPT\tpool\tmotivo\t4\tP\t0\t{}\tbásico",
+            "2026-06-02T12:00:00Z\tNEG\tSol\tClaude\tpool\tmotivo\t-3\tP\t0\t{}\tintermediário",
+        )
+
+        resultado = self.executar()
+
+        self.assertEqual(resultado.returncode, 0, resultado.stderr)
+        self.assertEqual(
+            resultado.stdout.splitlines(),
+            [
+                "Total de custo: 4",
+                "Seções: 1",
+                "Por degrau: básico 4 · intermediário 0 · pesado 0 · sem degrau 0",
+                "Por família: GPT 4",
+                "Por terminal: Lua 4",
+            ],
+        )
 
 if __name__ == "__main__":
     unittest.main()
