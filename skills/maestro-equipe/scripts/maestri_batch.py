@@ -40,7 +40,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from cotas import LIMIAR_VETO, LOG_DISTRIBUICAO, formatar_distribuicao, ler_cotas, reset_veto
-from destravar import assinatura_banner, banner_abertura, classificar_comando, pedido_permissao
+from destravar import RE_ASK, assinatura_banner, banner_abertura, classificar_comando, pedido_permissao
 from inventario import (
     CLI_PRESET, MEDIDORES_GEMINI_CONHECIDOS, MODELO_PRESET,
     comando_da_formacao, comando_preset, ferramenta_e_pool, rodar,
@@ -130,6 +130,9 @@ RE_ARQUIVO_EXT = re.compile(
     re.I,
 )
 RE_SECAO = re.compile(r"^###\s+(.+?)\s*(?:\|\s*([A-Za-z0-9][\w.\-]*))?\s*$")
+RE_CAMPO_CANAL = re.compile(r"^[ \t]*(Canais|Ciclo direto):[ \t]*(.*)$", re.I)
+RE_PAR_CANAL = re.compile(r"\s*([^(),|]+?)\s*\(([^()]+)\)\s*(,|$)")
+RE_PERGUNTA_CANAL = re.compile(r"^## PERGUNTA [1-9][0-9]* \| .+ -> .+ \| .+$", re.M)
 RE_PERMISSAO = re.compile(
     r"(do you want to"
     r"|run this command"
@@ -297,8 +300,8 @@ def sondar_tela(exe, agente):
         return None
 
 
-def tratar_permissao(exe, agente, pedido, log):
-    decisao = classificar_comando(pedido.comando)
+def tratar_permissao(exe, agente, pedido, log, *, maestro=None, pares=(), tarefa=None):
+    decisao = classificar_comando(pedido.comando, maestro=maestro, pares=pares, tarefa=tarefa)
     tecla = {"aprovado": pedido.aprovar, "negado": pedido.negar}.get(decisao)
     if not tecla:
         decisao = "pendente"
@@ -338,11 +341,13 @@ def registrar_erro_destravador(log, agente, etapa, exc, comando="[comando não i
         print(f"aviso: falha ao registrar permissões em {log}: {erro_log}", flush=True)
 
 
-def esperar_terminar(exe, pendentes, desde, minutos, *, prompts, ferramentas, log, banners_anteriores=None):
+def esperar_terminar(exe, pendentes, desde, minutos, *, prompts, ferramentas, log, banners_anteriores=None,
+                     maestro=None, canais=None):
     """Sonda o disco a cada 10 s e as telas a cada 30 s, com prazo comum."""
     limite = time.time() + minutos * 60
     faltam, pedidos = dict(pendentes), {}
     banners, reenviados, falhas = dict(banners_anteriores or {}), set(), set()
+    canais = canais or {}
     proxima_tela = time.time()
     while faltam:
         for agente, relatorio in list(faltam.items()):
@@ -375,7 +380,8 @@ def esperar_terminar(exe, pendentes, desde, minutos, *, prompts, ferramentas, lo
                     pedidos[agente] = chave
                     if pedido:
                         if chave != chave_anterior:
-                            tratar_permissao(exe, agente, pedido, log)
+                            tratar_permissao(exe, agente, pedido, log, maestro=maestro,
+                                             pares=canais.get(agente, ()), tarefa=relatorio[0].stem)
                         continue
                     etapa = "reinício"
                     if (not mudou or not banner or menciona_id(texto, relatorio[0].stem)
@@ -434,6 +440,18 @@ def ler_list(exe, *, obrigatoria=True):
     return maestro, nomes, saida
 
 
+def agentes_list(texto):
+    """Extrai terminais da lista, que também inclui notas e portais."""
+    agentes, secao = set(), ""
+    for linha in texto.splitlines():
+        if re.match(r"^\S.*:\s*$", linha):
+            secao = linha.strip().rstrip(":").casefold()
+        elif secao == "connected agents":
+            if nome := re.search(r'name:\s*"([^"]+)"', linha):
+                agentes.add(nome[1])
+    return agentes
+
+
 def ler_despacho(texto):
     comum, secoes, atual = [], [], None
     for linha in texto.splitlines():
@@ -446,6 +464,139 @@ def ler_despacho(texto):
         else:
             atual["linhas"].append(linha)
     return "\n".join(comum).strip(), secoes
+
+
+def ler_canais(secao, agentes, maestro, *, sem_rodape=False):
+    campos = {}
+    cerca = None
+    for linha in secao["linhas"]:
+        marca = re.match(r"^\s*(`{3,}|~{3,})", linha)
+        if marca and (not cerca or marca[1].startswith(cerca)):
+            cerca = None if cerca else marca[1]
+            continue
+        campo = None if cerca else RE_CAMPO_CANAL.fullmatch(linha)
+        if campo:
+            chave = campo[1].casefold()
+            if chave in campos:
+                raise ValueError(f"{campo[1]} repetido")
+            campos[chave] = campo[2].strip()
+    if not campos:
+        return None
+    if "canais" not in campos:
+        raise ValueError("Ciclo direto exige Canais com o autor declarado")
+    if sem_rodape or not secao["id"]:
+        raise ValueError("Canais exige ID e rodapé de relatório")
+    lista, separador, limite = campos["canais"].partition("|")
+    if separador:
+        teto = re.fullmatch(r"\s*max\s+([1-9][0-9]*)\s*", limite, re.I)
+        if not teto:
+            raise ValueError("teto inválido em Canais (use | max <inteiro positivo>)")
+        maximo = int(teto[1])
+    else:
+        maximo = 2
+    lista = lista.strip()
+    pares = {}
+    while True:
+        item = RE_PAR_CANAL.match(lista)
+        if not item or not item[2].strip():
+            raise ValueError("Canais inválido (use Par (motivo)[, Par2 (motivo)] | max <n>)")
+        par, motivo = item[1].strip(), item[2].strip()
+        if par not in agentes or par in {secao["agente"], maestro}:
+            raise ValueError(f"par inválido em Canais: {par!r} (use outro produtor de maestri list)")
+        if par.startswith("-") or not RE_ASK.fullmatch(f'maestri ask "{par}" "pergunta"'):
+            raise ValueError(f"nome de par incompatível com o comando do canal: {par!r}")
+        if par in pares:
+            raise ValueError(f"par repetido em Canais: {par}")
+        pares[par] = motivo
+        if not item[3]:
+            break
+        lista = lista[item.end():]
+    autor = campos.get("ciclo direto")
+    if autor is not None:
+        papel = next((linha for linha in secao["linhas"]
+                      if re.match(r"^\s*Papel e limites:", linha, re.I)), "")
+        risco_baixo = re.search(r"\brisco\s*:?\s+baixo\b", papel, re.I) or any(
+            re.fullmatch(r"\s*Risco:\s*baixo\.?\s*", linha, re.I) for linha in secao["linhas"]
+        )
+        if (not re.search(r"\brevisor(?:a)?\b", papel, re.I)
+                or not re.search(r"\bN[12]\b", papel, re.I)
+                or re.search(r"\bN3\b|\brisco\s*:?\s+alto\b", papel, re.I)
+                or not risco_baixo):
+            raise ValueError("Ciclo direto exige despacho de revisor N1/N2 com risco baixo (-V1 mediado nos demais)")
+        if autor not in pares:
+            raise ValueError("o autor de Ciclo direto deve estar em Canais")
+    return {"pares": pares, "max": maximo, "ciclo_direto": autor}
+
+
+def rodape_canais(ident, agente, canal, raiz):
+    arquivo = f".maestri/conversas/{ident}.md"
+    pares = ", ".join(f"{par} ({motivo})" for par, motivo in canal["pares"].items())
+    linhas = [
+        "",
+        f"CANAIS AUTORIZADOS: {pares} | max {canal['max']} perguntas nesta tarefa.",
+        f"Na raiz {raiz}, crie .maestri/conversas se necessário e grave uma pergunta curta em {arquivo}. Use os blocos:",
+        f"## PERGUNTA <n> | {agente} -> <Par> | <hora>",
+        "## RESPOSTA <n> | <Par> | <hora>",
+        f'Execute maestri ask "<Par>" "{ident} pergunta: {arquivo}" com limite de 300 s.',
+        f'O par lê o arquivo, acrescenta a resposta no mesmo arquivo e responde no próprio turno com "{ident} respondido".',
+        "O par nunca usa outro maestri ask para responder nem faz perguntas de volta.",
+        "O canal é para consultas de leitura. É proibido pedir trabalho novo, mudar escopo ou contrato, "
+        "usar git, recrutar, conectar, compartilhar segredos ou falar com quem não está em Canais.",
+        "Se ultrapassar o teto, ficar sem resposta em 300 s, houver discordância após um ciclo "
+        "ou precisar mudar o escopo, escale ao Maestro com STATUS: bloqueado.",
+    ]
+    if autor := canal["ciclo_direto"]:
+        linhas.append(
+            f"Ciclo direto único com {autor}: envie os apontamentos no arquivo, dentro do teto do canal. "
+            f"O autor corrige a tarefa original como {ident}-C1 e responde no próprio turno. "
+            "Confira a correção antes de gravar o veredito ao Maestro."
+        )
+    linhas.append("")
+    return "\n".join(linhas)
+
+
+def contar_perguntas(raiz, ident):
+    try:
+        texto = (raiz / ".maestri" / "conversas" / f"{ident}.md").read_text(encoding="utf-8-sig")
+    except FileNotFoundError:
+        return 0
+    return len(RE_PERGUNTA_CANAL.findall(texto))
+
+
+def conectar_canais(exe, pasta, ident, agente, pares, criadas):
+    """Prepara os canais de uma seção e devolve o motivo se o envio precisar ser bloqueado."""
+    log = pasta / "canais.log"
+    try:
+        with log.open("ab", buffering=0) as saida:
+            for par in pares:
+                try:
+                    p = subprocess.run([exe, "connect", agente, par], capture_output=True,
+                                       stdin=subprocess.DEVNULL, timeout=10)
+                except (OSError, subprocess.TimeoutExpired) as exc:
+                    return f"connect {agente} ↔ {par}: {exc}"
+                retorno = p.stdout.decode("utf-8", "replace").strip()
+                if p.returncode != 0:
+                    motivo = p.stderr.decode("utf-8", "replace").strip() or retorno
+                    return f"connect {agente} ↔ {par}: exit {p.returncode}, {motivo!r}"
+                if retorno == f'Connected "{agente}" ↔ "{par}".':
+                    status = "criada"
+                    criadas.append((agente, par))
+                elif retorno == f'"{agente}" and "{par}" are already connected.':
+                    status = "existente"
+                else:
+                    return f"connect {agente} ↔ {par}: saída inesperada {retorno!r}"
+                registro = {"hora": datetime.now(timezone.utc).isoformat(), "id": ident,
+                            "de": agente, "para": par, "status": status}
+                saida.write((json.dumps(registro, ensure_ascii=False) + "\n").encode("utf-8"))
+    except OSError as exc:
+        return f"falha no registro em {log}: {exc}"
+    return None
+
+
+def resumir_conexoes_criadas(criadas):
+    if criadas:
+        pares = ", ".join(f"{de} ↔ {para}" for de, para in criadas)
+        print(f"conexões criadas (permanecem no canvas; remova manualmente se quiser): {pares}")
 
 
 def ferramenta(texto):
@@ -845,7 +996,7 @@ def imprimir_equilibrio(retencoes, distribuicao, custos=None):
     print("Distribuição do lote: " + formatar_distribuicao(dados[1] for dados in distribuicao))
 
 
-def registrar_envios(pasta, inicio, envios):
+def registrar_envios(pasta, inicio, envios, *, canais=None):
     if not envios:
         return
     data = datetime.fromtimestamp(inicio, timezone.utc).isoformat()
@@ -857,6 +1008,8 @@ def registrar_envios(pasta, inicio, envios):
                 custo_str = "" if custo is None else str(custo)
                 uso_str = "" if uso_pool is None else f"{uso_pool:g}"
                 campos = (data, ident, agente, familia, pool, motivo, custo_str, tamanho, uso_str)
+                if canais and agente in canais:
+                    campos += (json.dumps(canais[agente], ensure_ascii=False),)
                 linha = "\t".join(c.replace("\t", " ").replace("\r", " ").replace("\n", " ") for c in campos)
                 log.write((linha + "\n").encode("utf-8"))
     except OSError as exc:
@@ -1104,34 +1257,52 @@ def main() -> int:
             return 2
 
     ferramentas = {**ferramentas_formacao(raiz, formacao), **ferramentas_list(listagem)}
-    prompts, ids = {}, {}
+    prompts, ids, canais, bloqueios = {}, {}, {}, {}
+    agentes = agentes_list(listagem)
     for s in secoes:
         corpo = "\n".join(s["linhas"]).strip()
         if comum:
             corpo = comum + "\n\n" + corpo
         agente = s["agente"]
+        ids[agente] = s["id"]
+        try:
+            canal = ler_canais(s, agentes, maestro, sem_rodape=args.sem_rodape)
+        except ValueError as exc:
+            bloqueios[agente] = str(exc)
+            continue
         avisar_criterios(exe, agente, s["id"], corpo, ferramentas.get(agente), agente in conectados)
+        rodape = RODAPE
+        if canal:
+            canais[agente] = canal
+            corpo += "\n" + rodape_canais(s["id"], agente, canal, raiz)
+            rodape = rodape.replace(
+                "   PENDENCIAS:",
+                "   CONVERSAS: <n perguntas> em .maestri/conversas/{id}.md ou nenhuma (campo opcional).\n"
+                "   PENDENCIAS:",
+            )
         if not args.sem_rodape:
             arquivo = pasta / f"{s['id']}.md"
-            corpo += "\n" + RODAPE.format(arquivo=arquivo, id=s["id"], maestro=maestro)
+            corpo += "\n" + rodape.format(arquivo=arquivo, id=s["id"], maestro=maestro)
         prompts[s["agente"]] = corpo
-        ids[s["agente"]] = s["id"]
+
+    for agente, motivo in bloqueios.items():
+        print(f"== {agente} ({ids[agente] or '-'}): NÃO ENVIADO, {motivo}")
 
     if args.mostrar:
         for a, p in prompts.items():
             custo_txt = _texto_custo(aceitas[a][4], aceitas[a][5])
             print(f"===== {a} ({len(p)} caracteres | {custo_txt})\n{p}\n")
-        imprimir_equilibrio(retencoes, aceitas.values(), custos=custos_todas)
-        return 0
+        imprimir_equilibrio(retencoes, (aceitas[a] for a in prompts), custos=custos_todas)
+        return int(bool(bloqueios))
 
     pasta.mkdir(parents=True, exist_ok=True)
-    bloqueios, banners_anteriores = {}, {}
+    bloqueios_abertura, banners_anteriores = {}, {}
     log_permissoes = pasta.parent / "permissoes.log"
 
     def conferir(agente):
         motivo = esperar_pronto(exe, agente)
         if motivo:
-            bloqueios[agente] = motivo
+            bloqueios_abertura[agente] = motivo
         elif not args.sem_rodape:
             try:
                 texto = sondar_tela(exe, agente)
@@ -1145,10 +1316,21 @@ def main() -> int:
         t.start()
     for t in threads:
         t.join()
-    for agente, motivo in bloqueios.items():
+    bloqueios.update(bloqueios_abertura)
+    for agente, motivo in bloqueios_abertura.items():
         print(f"== {agente} ({ids[agente] or '-'}): NÃO ENVIADO, {motivo}")
         prompts.pop(agente)
+    criadas = []
+    for agente, canal in canais.items():
+        if agente not in prompts:
+            continue
+        motivo = conectar_canais(exe, pasta.parent, ids[agente], agente, canal["pares"], criadas)
+        if motivo:
+            bloqueios[agente] = motivo
+            print(f"== {agente} ({ids[agente]}): NÃO ENVIADO, {motivo}")
+            prompts.pop(agente)
     if not prompts:
+        resumir_conexoes_criadas(criadas)
         imprimir_equilibrio(retencoes, (), custos=custos_todas)
         return 1
     relatorios = {}
@@ -1176,7 +1358,7 @@ def main() -> int:
 
     envios = {a: aceitas[a] for a, (_, erro) in resultados.items()
               if erro is None and a not in enter_falhou}
-    registrar_envios(pasta.parent, inicio, envios)
+    registrar_envios(pasta.parent, inicio, envios, canais=canais)
 
     # Quem ainda não gravou relatório pode estar trabalhando em silêncio ou parado num pedido
     # de permissão: uma espera só, com prazo global de --espera, cobre todos os pendentes.
@@ -1192,13 +1374,14 @@ def main() -> int:
               " relatório a cada 10 s, tela a cada 30 s", flush=True)
         sem_relatorio = esperar_terminar(exe, pendentes, inicio, args.espera, prompts=prompts,
                                          ferramentas=ferramentas, log=log_permissoes,
-                                         banners_anteriores=banners_anteriores)
+                                         banners_anteriores=banners_anteriores, maestro=maestro,
+                                         canais={a: canal["pares"] for a, canal in canais.items()})
         if sem_relatorio:
             print(f"aviso: sem relatório em {args.espera} min: {', '.join(sorted(sem_relatorio))}", flush=True)
 
     confirmados_por_relatorio = {a: aceitas[a] for a, relatorio in relatorios.items()
                                  if a not in envios and relatorio_novo(relatorio, inicio)}
-    registrar_envios(pasta.parent, inicio, confirmados_por_relatorio)
+    registrar_envios(pasta.parent, inicio, confirmados_por_relatorio, canais=canais)
     envios.update(confirmados_por_relatorio)
     falhou = bool(bloqueios or retencoes)
     print(f"Maestro: {maestro} | relatórios em {pasta} | {round(time.time() - inicio)} s")
@@ -1206,6 +1389,17 @@ def main() -> int:
         out, err = resultados.get(agente, (None, "sem retorno"))
         ident = ids[agente] or "-"
         arq = pasta / f"{ident}.md"
+        if canal := canais.get(agente):
+            try:
+                total = contar_perguntas(raiz, ident)
+            except (OSError, UnicodeError) as exc:
+                print(f"== {agente} ({ident}): CANAL contagem indisponível ({exc})")
+                falhou = True
+            else:
+                estourou = total > canal["max"]
+                aviso = " | CANAL estourou teto" if estourou else ""
+                print(f"== {agente} ({ident}): CANAL {total}/{canal['max']} perguntas{aviso}")
+                falhou = falhou or estourou
         if err and err != CONFIRMACAO_PERDIDA:
             print(f"== {agente} ({ident}): ERRO {err}")
             falhou = True
@@ -1244,6 +1438,7 @@ def main() -> int:
             print(f"== {agente} ({ident}): terminou sem relatório; últimas linhas:")
             print("\n".join("   " + l[:200] for l in cauda))
         falhou = falhou or not args.sem_rodape
+    resumir_conexoes_criadas(criadas)
     imprimir_equilibrio(retencoes, envios.values(), custos=custos_todas)
     return 1 if falhou else 0
 

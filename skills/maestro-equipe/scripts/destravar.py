@@ -58,6 +58,15 @@ RE_PENDENTE = re.compile(
 ALLOW = tuple(re.compile(regra[len("command(regex:"):-1]) for regra in REGRAS_ALLOW)
 DENY = tuple(re.compile(regra[len("command(regex:"):-1]) for regra in REGRAS_DENY)
 RE_SEGURO = re.compile(SEG + "+")
+RE_MAESTRI = re.compile(
+    r"""\s*(?:&\s+)?(?:(?:[^\s"';&|]*[\\/])?maestri(?:\.exe)?"""
+    r"""|"[^"]*[\\/]maestri(?:\.exe)?"|'[^']*[\\/]maestri(?:\.exe)?'"""
+    r"""|["']maestri(?:\.exe)?["']|\$\{?env:MAESTRI_CLI\}?)(?:\s|$)""",
+    re.I,
+)
+# Dois argumentos literais, sem opções do CLI nem expansão ou escape de shell.
+ARG_MAESTRI = r"""[^"'“”‘’\\$\x60%;!^&|<>(){}\x00-\x1f\x7f-\x9f]"""
+RE_ASK = re.compile(rf'maestri(?:\.exe)? +ask +"({ARG_MAESTRI}+)" +"({ARG_MAESTRI}*)"', re.I)
 
 
 @dataclass(frozen=True)
@@ -136,9 +145,22 @@ def pedido_permissao(texto, cli):
     return None
 
 
-def classificar_comando(comando):
+def classificar_comando(comando, *, maestro=None, pares=(), tarefa=None):
     if comando.rstrip().endswith(("…", "...")):
         return "pendente"
+    if RE_MAESTRI.match(comando):
+        pedido = RE_ASK.fullmatch(comando)
+        if not pedido:
+            return "negado"
+        alvo, mensagem = pedido.groups()
+        if alvo.startswith("-"):
+            return "negado"
+        if alvo == maestro:
+            return "aprovado"
+        if (tarefa and alvo in pares
+                and mensagem == f"{tarefa} pergunta: .maestri/conversas/{tarefa}.md"):
+            return "aprovado"
+        return "negado"
     # O shell dos papéis parte de .maestri/roles/<id>. Só esta variante de -C
     # equivale ao git na raiz, sem liberar opções globais nem caminhos arbitrários.
     normalizado = RE_RAIZ_GIT.sub("git ", comando, count=1)

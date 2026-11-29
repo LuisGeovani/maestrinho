@@ -1,0 +1,202 @@
+import io
+import json
+import subprocess
+import sys
+import tempfile
+import unittest
+from contextlib import redirect_stdout
+from pathlib import Path
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+import maestri_batch as batch
+
+
+class TestCanais(unittest.TestCase):
+    def ler_canais(self, corpo):
+        _, secoes = batch.ler_despacho(f"### Revisor | CAN-1\n{corpo}")
+        return batch.ler_canais(secoes[0], {"Revisor", "Autor", "Fonte", "Maestro"}, "Maestro")
+
+    def test_canais_le_pares_motivos_e_teto_padrao(self):
+        canal = self.ler_canais("Canais: Autor (interface, versão), Fonte (contrato)")
+        self.assertEqual(canal, {
+            "pares": {"Autor": "interface, versão", "Fonte": "contrato"},
+            "max": 2, "ciclo_direto": None,
+        })
+        self.assertIsNone(self.ler_canais("Ação: conferir.\n```md\nCanais: Autor (interface)\n```"))
+
+    def test_canais_recusa_par_invalido_e_campo_malformado(self):
+        for linha in (
+            "Canais: Ausente (motivo)", "Canais: Revisor (motivo)", "Canais: Maestro (motivo)",
+            "Canais: Autor", "Canais: Autor ( )", "Canais: Autor (a),", "Canais: Autor (a) | max 0",
+            "Canais: Autor (a), Autor (b)", "Canais: Autor (a)\nCanais: Fonte (b)",
+        ):
+            with self.subTest(linha=linha), self.assertRaises(ValueError):
+                self.ler_canais(linha)
+
+    def test_list_distingue_agentes_de_outros_itens(self):
+        self.assertEqual(batch.agentes_list(
+            'You:\n  - name: "Maestro"\nConnected agents:\n  - name: "Autor", role: "Prisma"\n'
+            'Connected notes:\n  - name: "Nota"\nConnected portals:\n  - name: "Portal"\n'
+        ), {"Autor"})
+
+    def test_ciclo_direto_exige_revisor_de_baixo_risco_e_autor_autorizado(self):
+        declaracao = "Canais: Autor (apontamentos) | max 3\nCiclo direto: Autor\n"
+        canal = self.ler_canais(declaracao + "Papel e limites: Revisor, N2, risco baixo.")
+        self.assertEqual((canal["max"], canal["ciclo_direto"]), (3, "Autor"))
+        rodape = batch.rodape_canais("CAN-1", "Revisor", canal, Path.cwd())
+        self.assertIn("CAN-1-C1", rodape)
+        self.assertIn("CAN-1 pergunta: .maestri/conversas/CAN-1.md", rodape)
+        self.assertIn("300 s", rodape)
+        for papel in ("Revisor, N3, risco baixo", "Revisor, N2, risco alto", "Volume, N1, risco baixo"):
+            with self.subTest(papel=papel), self.assertRaises(ValueError):
+                self.ler_canais(declaracao + "Papel e limites: " + papel)
+        with self.assertRaises(ValueError):
+            self.ler_canais("Ciclo direto: Autor")
+        with self.assertRaises(ValueError):
+            self.ler_canais(declaracao.replace("Ciclo direto: Autor", "Ciclo direto: Fonte")
+                            + "Papel e limites: Revisor, N2, risco baixo.")
+
+    def test_contagem_e_log_de_distribuicao(self):
+        canal = self.ler_canais("Canais: Autor (contrato)")
+        with tempfile.TemporaryDirectory() as pasta:
+            raiz = Path(pasta)
+            self.assertEqual(batch.contar_perguntas(raiz, "CAN-1"), 0)
+            conversas = raiz / ".maestri" / "conversas"
+            conversas.mkdir(parents=True)
+            (conversas / "CAN-1.md").write_text(
+                "## PERGUNTA 1 | Revisor -> Autor | 10:00\n"
+                "## RESPOSTA 1 | Autor | 10:01\n"
+                "## PERGUNTA 2 | Revisor -> Autor | 10:02\n"
+                "## PERGUNTA 3 | Revisor -> Autor | 10:03\n", encoding="utf-8",
+            )
+            self.assertEqual(batch.contar_perguntas(raiz, "CAN-1"), 3)
+            envios = {"Revisor": ("CAN-1", "GPT", "desc", ""), "Outro": ("LEG", "GPT", "desc", "")}
+            batch.registrar_envios(raiz, 0, envios, canais={"Revisor": canal})
+            linhas = (raiz / batch.LOG_DISTRIBUICAO).read_text(encoding="utf-8").splitlines()
+            self.assertEqual(json.loads(linhas[0].split("\t")[9]), canal)
+            self.assertEqual(len(linhas[1].split("\t")), 9)
+
+    def rodar_batch(self, raiz, *, previa=False, retornos=(), enviar_tudo=None, pools=(), destinos=None):
+        despacho = raiz / "teste.md"
+        nomes = ("Autor", "Fonte", "Revisor", "Outro")
+        argv = ["maestri_batch.py", str(despacho), "--raiz", str(raiz)]
+        listagem = "Connected agents:\n" + "\n".join(f'  - name: "{nome}"' for nome in nomes)
+        with (
+            patch.object(sys, "argv", argv + (["--mostrar"] if previa else [])),
+            patch.object(batch, "maestri_exe", return_value="maestri"),
+            patch.object(batch, "ler_list", return_value=("Maestro", set(nomes), listagem)),
+            patch.object(batch, "ler_cotas", return_value=(pools, [])),
+            patch.object(batch, "destino_do_agente", return_value=("GPT", "desconhecido", None, None),
+                         side_effect=destinos),
+            patch.object(batch, "avisar_criterios"),
+            patch.object(batch, "esperar_pronto", return_value=None),
+            patch.object(batch, "sondar_tela", return_value=""),
+            patch.object(batch.subprocess, "run", side_effect=retornos) as cli,
+            patch.object(batch, "enviar_tudo", side_effect=enviar_tudo) as enviar,
+            redirect_stdout(io.StringIO()) as saida,
+            patch.object(sys.stdout, "reconfigure", create=True),
+        ):
+            codigo = batch.main()
+        return codigo, saida.getvalue(), cli, enviar
+
+    def test_batch_previa_mostra_canais_sem_conectar_e_rejeita_par_ausente(self):
+        with tempfile.TemporaryDirectory() as pasta:
+            raiz = Path(pasta)
+            (raiz / "teste.md").write_text(
+                "### Revisor | CAN-1\nCanais: Autor (contrato)\n"
+                "### Outro | CAN-2\nCanais: Ausente (dados)\n", encoding="utf-8",
+            )
+            codigo, saida, cli, enviar = self.rodar_batch(raiz, previa=True)
+            self.assertEqual(codigo, 1)
+            self.assertIn("Outro (CAN-2): NÃO ENVIADO", saida)
+            self.assertIn("CANAIS AUTORIZADOS: Autor (contrato) | max 2", saida)
+            self.assertFalse((raiz / ".maestri" / "canais.log").exists())
+            cli.assert_not_called()
+            enviar.assert_not_called()
+
+    def test_batch_retido_por_equilibrio_ou_custo_nao_conecta_nem_grava_log(self):
+        with tempfile.TemporaryDirectory() as pasta:
+            raiz = Path(pasta)
+            (raiz / "teste.md").write_text(
+                "### Revisor | CAN-EQ\nTamanho: M\nCanais: Autor (contrato)\n"
+                "### Outro | CAN-CUSTO\nTamanho: M\nCanais: Fonte (interface)\n", encoding="utf-8",
+            )
+            cota = {"estado": "ready", "via_claude": "", "provedor": "Codex",
+                    "plano": "Plus", "veto_despacho": None}
+            pools = [
+                dict(cota, medidor="Codex Principal", uso_max=40),
+                dict(cota, medidor="Codex Reserva", uso_max=5),
+            ]
+            destinos = [
+                ("GPT", "Codex Principal", "sol", "medium"),
+                ("GPT", "Codex Reserva", "astra", "medium"),
+            ]
+            codigo, saida, cli, enviar = self.rodar_batch(raiz, pools=pools, destinos=destinos)
+            self.assertEqual(codigo, 1)
+            self.assertIn("RETIDO (equilíbrio): Revisor | CAN-EQ:", saida)
+            self.assertIn("RETIDO (custo): Outro | CAN-CUSTO:", saida)
+            self.assertFalse((raiz / ".maestri" / "canais.log").exists())
+            cli.assert_not_called()
+            enviar.assert_not_called()
+
+    def test_batch_conecta_pares_antes_de_enviar_e_registra_os_dois_resultados(self):
+        with tempfile.TemporaryDirectory() as pasta:
+            raiz = Path(pasta)
+            (raiz / "teste.md").write_text(
+                "### Revisor | CAN-1\nCanais: Autor (contrato), Fonte (interface)\n"
+                "### Outro | LEG-1\nExecute a tarefa.\n", encoding="utf-8",
+            )
+            log = raiz / ".maestri" / "canais.log"
+
+            def enviar_tudo(exe, prompts, timeout, *, relatorios, **kwargs):
+                self.assertEqual(set(prompts), {"Revisor", "Outro"})
+                registros = [json.loads(linha) for linha in log.read_text(encoding="utf-8").splitlines()]
+                self.assertEqual([(r["id"], r["de"], r["para"], r["status"]) for r in registros], [
+                    ("CAN-1", "Revisor", "Autor", "criada"),
+                    ("CAN-1", "Revisor", "Fonte", "existente"),
+                ])
+                self.assertTrue(all(r["hora"].endswith("+00:00") for r in registros))
+                conversas = raiz / ".maestri" / "conversas"
+                conversas.mkdir()
+                (conversas / "CAN-1.md").write_text(
+                    "".join(f"## PERGUNTA {n} | Revisor -> Autor | 10:00\n" for n in range(1, 4)),
+                    encoding="utf-8",
+                )
+                for arq, _ in relatorios.values():
+                    arq.write_text("STATUS: pronto", encoding="utf-8")
+                return {agente: (None, None) for agente in prompts}
+
+            retornos = [
+                subprocess.CompletedProcess([], 0, 'Connected "Revisor" ↔ "Autor".\n'.encode(), b""),
+                subprocess.CompletedProcess([], 0, b'"Revisor" and "Fonte" are already connected.\n', b""),
+            ]
+            codigo, saida, cli, enviar = self.rodar_batch(raiz, retornos=retornos, enviar_tudo=enviar_tudo)
+            self.assertEqual(codigo, 1)  # O relatório registrou três perguntas para um teto de duas.
+            self.assertEqual([chamada.args[0] for chamada in cli.call_args_list], [
+                ["maestri", "connect", "Revisor", "Autor"], ["maestri", "connect", "Revisor", "Fonte"],
+            ])
+            self.assertIn("conexões criadas (permanecem no canvas; remova manualmente se quiser): Revisor ↔ Autor\n", saida)
+            self.assertIn("CANAL estourou teto", saida)
+            enviar.assert_called_once()
+
+    def test_batch_bloqueia_secao_quando_connect_falha_e_lista_ligacao_parcial(self):
+        casos = [
+            (subprocess.CompletedProcess([], 1, b"", b"rejected"), "exit 1, 'rejected'"),
+            (subprocess.CompletedProcess([], 0, b"unexpected", b""), "saída inesperada 'unexpected'"),
+            (subprocess.TimeoutExpired("maestri", 10), "timed out"),
+        ]
+        for falha, motivo in casos:
+            with self.subTest(motivo=motivo), tempfile.TemporaryDirectory() as pasta:
+                raiz = Path(pasta)
+                (raiz / "teste.md").write_text(
+                    "### Revisor | CAN-1\nCanais: Autor (contrato), Fonte (interface)\n", encoding="utf-8",
+                )
+                criado = subprocess.CompletedProcess([], 0, 'Connected "Revisor" ↔ "Autor".'.encode(), b"")
+                codigo, saida, cli, enviar = self.rodar_batch(raiz, retornos=[criado, falha])
+                self.assertEqual(codigo, 1)
+                self.assertIn("Revisor (CAN-1): NÃO ENVIADO", saida)
+                self.assertIn(motivo, saida)
+                self.assertIn("conexões criadas (permanecem no canvas; remova manualmente se quiser): Revisor ↔ Autor", saida)
+                self.assertEqual(cli.call_count, 2)
+                enviar.assert_not_called()

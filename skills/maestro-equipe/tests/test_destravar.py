@@ -28,7 +28,8 @@ class TestDestravar(unittest.TestCase):
         self.relatorio = self.raiz / "TESTE.md"
         self.log = self.raiz / "permissoes.log"
 
-    def monitorar(self, telas, cli="agy", falha=None, *, banner_anterior=None, falha_reenvio=None):
+    def monitorar(self, telas, cli="agy", falha=None, *, banner_anterior=None, falha_reenvio=None,
+                  canais=None):
         relogio = [0]
 
         def avancar(segundos):
@@ -46,6 +47,7 @@ class TestDestravar(unittest.TestCase):
                 "maestri", {"Sol": (self.relatorio, None)}, 0, len(telas) / 2,
                 prompts={"Sol": "Despacho TESTE\nGrave o relatório."}, ferramentas={"Sol": cli}, log=self.log,
                 banners_anteriores={"Sol": banner_anterior},
+                maestro="Maestro", canais=canais,
             )
         self.assertEqual(sem_relatorio, {"Sol"})
         return saida.getvalue(), raw, reenviar
@@ -112,18 +114,46 @@ class TestDestravar(unittest.TestCase):
                 self.assertIn("PERMISSAO pendente: Sol: git status", saida)
 
     def test_truncado_reticencias_fica_pendente_antes_do_allow_ou_deny(self):
-        truncados = ("git status …", "git status ...", "git push …")
-        saida, raw, _ = self.monitorar([menu_agy(comando) for comando in truncados])
+        truncados = (
+            "git status …", "git status ...", "git push …",
+            'maestri ask "Maestro" "TESTE pronto: …',
+            'maestri ask "Par" "TESTE pergunta: .maestri/conversas/...',
+        )
+        saida, raw, _ = self.monitorar([menu_agy(comando) for comando in truncados], canais={"Sol": {"Par"}})
         raw.assert_not_called()
-        self.assertEqual([r["decisao"] for r in self.ler_log()], ["pendente"] * 3)
+        self.assertEqual([r["decisao"] for r in self.ler_log()], ["pendente"] * len(truncados))
         for comando in truncados:
-            self.assertIn(f"PERMISSAO pendente: Sol: {comando}", saida)
+            exibido = json.dumps(comando, ensure_ascii=False)[1:-1]
+            self.assertIn(f"PERMISSAO pendente: Sol: {exibido}", saida)
 
     def test_nao_aprova_comando_quebrado_ou_com_expressao_de_shell(self):
         self.assertIsNone(pedido_permissao(menu_agy("git status\n  argumento truncado"), "agy").aprovar)
         self.assertEqual(classificar_comando("git status; git push"), "pendente")
         self.assertEqual(classificar_comando("git status (git push)"), "pendente")
         self.assertEqual(classificar_comando("git -C outra status"), "pendente")
+
+    def test_maestri_so_aprova_o_maestro_e_a_consulta_do_par_da_tarefa(self):
+        comandos = [
+            'maestri ask "Maestro" "TESTE pronto: .maestri/relatorios/TESTE.md"',
+            'maestri ask "Par" "TESTE pergunta: .maestri/conversas/TESTE.md"',
+            'maestri ask "Outro" "TESTE pergunta: .maestri/conversas/TESTE.md"',
+            'maestri ask "Par" "OUTRA pergunta: .maestri/conversas/OUTRA.md"',
+            'maestri ask "Par" "TESTE respondido"',
+            'maestri ask "Par" --raw "y"',
+            'maestri ask --batch "{}"',
+            'maestri connect "Sol" "Par"',
+            'maestri recruit "Par"',
+            'maestri band add "Banda" "Par"',
+            '& "C:\\bin\\maestri.exe" disconnect "Sol" "Par"',
+            'maestri ask "Maestro" "ok"; git push',
+        ]
+        _, raw, _ = self.monitorar([menu_agy(c) for c in comandos], canais={"Sol": {"Par"}})
+        decisoes = ["aprovado"] * 2 + ["negado"] * (len(comandos) - 2)
+        self.assertEqual([(r["comando"], r["decisao"]) for r in self.ler_log()],
+                         list(zip(comandos, decisoes)))
+        self.assertEqual([chamada.args[0][-1] for chamada in raw.call_args_list],
+                         ["1"] * 2 + ["3"] * (len(comandos) - 2))
+        self.assertEqual(classificar_comando(comandos[1], maestro="Maestro", tarefa="TESTE"), "negado")
 
     def test_falha_ao_enviar_tecla_fica_pendente_sem_repetir(self):
         tela = menu_agy("git status")
