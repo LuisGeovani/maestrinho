@@ -199,17 +199,30 @@ class TestSubRodada(unittest.TestCase):
             redirect_stdout(io.StringIO()) as saida,
             patch.object(sys.stdout, "reconfigure", create=True),
         ):
-            codigo = batch.main()
+            try:
+                codigo = batch.main()
+            except SystemExit as exc:
+                codigo = exc.code
         cli.assert_called_once_with(["maestri", "list"], capture_output=True, stdin=subprocess.DEVNULL)
         return codigo, saida.getvalue(), enviar
 
-    def test_sub_nega_terminal_sem_registro_mesmo_com_maestro_conectado_ou_argumento_maestro(self):
+    def test_sub_nega_terminal_sem_registro_mesmo_com_maestro_conectado(self):
         self.registros.unlink()
-        codigo, saida, enviar = self.rodar(
-            "### Autor | T1\nTamanho: P\n", flags=("--maestro", "Maestro"),
-        )
+        codigo, saida, enviar = self.rodar("### Autor | T1\nTamanho: P\n")
         self.assertEqual(codigo, 1)
         self.assertIn("NÃO ENVIADO, 'Lider' não está registrado em lideres.json", saida)
+        enviar.assert_not_called()
+
+    def test_argumento_maestro_exige_marca_maestro_true_em_you(self):
+        codigo, saida, enviar = self.rodar(
+            "### Lider | LID-1\nTamanho: P\n", maestro=False,
+            flags=("--maestro", "Lider"),
+        )
+        self.assertEqual(codigo, 2)
+        self.assertIn(
+            "não reconheci este terminal como Maestro no maestri list (falta maestro: true); confira com maestri list",
+            saida,
+        )
         enviar.assert_not_called()
 
     def test_sub_nega_nome_de_arquivo_diferente(self):

@@ -334,6 +334,19 @@ class TestDestravar(unittest.TestCase):
         self.assertIn("Outros arquivos só os que o despacho autoriza.", rodape)
 
 
+    def test_batch_principal_de_outro_arquivo_e_negado_e_registrado(self):
+        comando = "python skills/maestro-equipe/scripts/maestri_batch.py .maestri/despachos/CAN-R2.md"
+        saida, raw, reenviar = self.monitorar([menu_agy(comando), menu_agy(comando)])
+        self.assertEqual([chamada.args[0] for chamada in raw.call_args_list], [
+            ["maestri", "ask", "Sol", "--raw", "3"],
+        ])
+        reenviar.assert_not_called()
+        self.assertIn(f"PERMISSAO negado: Sol: {comando}", saida)
+        registro = self.ler_log()[-1]
+        self.assertEqual(registro["decisao"], "negado")
+        self.assertIn(comando, json.dumps(registro, ensure_ascii=False))
+
+
 class TestLiderDeFrente(unittest.TestCase):
     """L3: só o Líder registrado com o próprio ID dispara a sub-rodada."""
 
@@ -393,6 +406,12 @@ class TestLiderDeFrente(unittest.TestCase):
         # Fora do molde do Líder, vale a allowlist comum.
         self.assertEqual(self.classificar(self.comando("R1").replace("maestri_batch.py", "vigiar.py"), "Sol"),
                          "aprovado")
-        self.assertEqual(self.classificar(self.comando("R1", "tools/maestri_batch.py"), "Sol"), "pendente")
+        self.assertEqual(self.classificar(self.comando("R1", "tools/maestri_batch.py"), "Sol"), "negado")
         # O despacho principal do Maestro continua na allowlist, sem depender do Líder.
-        self.assertEqual(self.classificar(f"python {self.SCRIPT} .maestri/despachos/R1.md", "Sol"), "aprovado")
+        comando_principal = f"python {self.SCRIPT} .maestri/despachos/R1.md"
+        self.assertEqual(self.classificar(comando_principal, "Maestro"), "aprovado")
+        self.assertEqual(self.classificar(comando_principal, "Sol"), "negado")
+
+    def test_batch_principal_de_outro_arquivo_e_negado_e_registrado(self):
+        comando = f"python {self.SCRIPT} .maestri/despachos/CAN-R2.md"
+        self.assertEqual(self.classificar(comando, "Sol"), "negado")

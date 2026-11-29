@@ -83,6 +83,10 @@ RE_SUB_BATCH = re.compile(
     r""" +[.]maestri/despachos/([A-Za-z0-9][A-Za-z0-9_.-]*)-sub[.]md""",
     re.I,
 )
+RE_BATCH_INVOCATION = re.compile(
+    r"^\s*python(?:\.exe)?\s+.*(?<![\w.-])maestri_batch\.py\s+[^;&|<>]+\s*$",
+    re.I,
+)
 
 
 @dataclass(frozen=True)
@@ -217,6 +221,9 @@ def classificar_comando(comando, *, maestro=None, pares=(), tarefa=None, termina
             (caminho or "").replace("\\", "/").endswith("scripts/maestri_batch.py")
             for caminho in sub.groups()[:3]):
         return "aprovado" if lider_da_sub(terminal, sub[4], lideres) else "negado"
+    if ((not maestro or terminal != maestro) and RE_BATCH_INVOCATION.fullmatch(comando)
+            and not RE_CONTROLE.search(comando)):
+        return "negado"
     # O PowerShell também avalia agrupamentos sem o cifrão coberto por SEG.
     if (RE_SEGURO.fullmatch(comando) and not RE_EXPRESSAO_SHELL.search(comando)
             and any(regra.fullmatch(normalizado) for regra in ALLOW)):

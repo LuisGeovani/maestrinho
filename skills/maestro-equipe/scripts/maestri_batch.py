@@ -553,7 +553,14 @@ def maestro_na_listagem(texto):
             secao = linha.strip().rstrip(":").casefold()
         elif secao == "you" and re.match(r'^\s*-\s+name:\s*"', linha):
             campos = re.sub(r'"(?:\\.|[^"\\])*"', '""', linha)
-            return bool(re.search(r",\s*maestro:\s*true\s*(?:,|$)", campos))
+            eh_maestro = bool(re.search(r",\s*maestro:\s*true\s*(?:,|$)", campos))
+            if not eh_maestro and any(arg == "--maestro" or arg.startswith("--maestro=") for arg in sys.argv[1:]):
+                print("ERRO: não reconheci este terminal como Maestro no maestri list (falta maestro: true); confira com maestri list")
+                raise SystemExit(2)
+            return eh_maestro
+    if any(arg == "--maestro" or arg.startswith("--maestro=") for arg in sys.argv[1:]):
+        print("ERRO: não reconheci este terminal como Maestro no maestri list (falta maestro: true); confira com maestri list")
+        raise SystemExit(2)
     return False
 
 
