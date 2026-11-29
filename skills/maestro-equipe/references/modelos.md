@@ -14,7 +14,7 @@ Nomes e IDs mudam rápido. Antes de criar presets, confira com `python <skill>/s
 | Gemini | **Gemini 3.8 Flash** | triagem e classificação N0 de texto já convertido | agente de terminal, código e verificação de fonte/fato |
 | | **Hydrogen** | código e UI bem especificados em lote, lógica difícil em `high`, QA visual correto e barato, pesquisa ampla, comandos com aprovação | escopo vago e servidor MCP grande em modo Eager (corte por tamanho de schema) |
 | | **Argon** | tarefa longa, redação ou engenharia cuidadosa em `medium`, diff curto | N3 de risco alto |
-| | **Neon** | qualidade máxima da linha Gemini (peso 30): N3, diagnóstico amplo, edição via MCP (modo Lazy), revisão de diff e de texto, QA visual, multimodal | trivial, `high` sem motivo e `xhigh` sem ganho real |
+| | **Neon** | degrau pesado (peso 30): N3 de risco, Conselho, escalada ou MCP Lazy; exige `Pesado:` | trivial, `high` sem motivo e `xhigh` sem ganho real |
 | GPT | **Luna** | script, configuração e checagem N0–N1 com passos fechados e teste automático obrigatório | engenharia aberta, redação e verificação de fonte/fato |
 | | **Terra** | escrita rápida, resumo, conversão de formato e visão | código difícil |
 | | **Sol** | degrau médio GPT: código por especificação, revisão de diff e verificação com shell e prova bruta | tarefa sem critério de aceite e N0–N1 que cabem em Luna ou Terra |
@@ -24,11 +24,11 @@ Nomes e IDs mudam rápido. Antes de criar presets, confira com `python <skill>/s
 
 Os abertos são a quarta família para roteamento. O catálogo de OpenCode abaixo detalha as opções. O pool "Claude and GPT" do Antigravity atende Agy Sonnet e Agy Opus. Hydrogen e Neon usam "Gemini Models", Argon tem teto semanal próprio e os quatro GPT compartilham o medidor Codex. O Gemini 3.8 Flash tem medidor desconhecido até confirmação do vínculo no provedor. Só use a folga de "Gemini Models" para ele se esse vínculo for confirmado.
 
-A qualidade relativa de Argon × Neon e Argon × Sonnet segue sem medida `[incerto]`. **Custo, qualidade e cota nos modelos Gemini:** avalie sempre o par `modelo × effort` pelo custo por entrega (`roteamento.md`). **Hydrogen** (peso 15) entrega volume bem especificado (código/UI em lote, Batedor, QA visual, pesquisa) e lógica/depuração difícil em `high` pelo menor custo; **Argon** (peso 15, teto semanal próprio) fica para tarefa longa de cuidado em `medium` para preservar sua cota separada; **Neon** (peso 30, qualidade máxima da linha Gemini) entra quando o aceite pede julgamento/contexto amplo ou MCP Lazy (`medium` como base, `high` com motivo escrito). Veja a matriz e as regras de cota em `roteamento.md`.
+A qualidade relativa de Argon × Neon e Argon × Sonnet segue sem medida `[incerto]`. **Custo, qualidade e cota nos modelos Gemini:** avalie sempre o par `modelo × effort` pelo custo por entrega (`roteamento.md`). **Hydrogen** (peso 15) entrega volume bem especificado (código/UI em lote, Batedor, QA visual, pesquisa) e lógica/depuração difícil em `high` pelo menor custo; **Argon** (peso 15, teto semanal próprio) fica para tarefa longa de cuidado em `medium` para preservar sua cota separada; **Neon** (peso 30, qualidade máxima da linha Gemini) é degrau pesado e exige `Pesado:` nas categorias de `roteamento.md` §4c (`medium` como base, `high` com motivo escrito). Veja a matriz e as regras de cota em `roteamento.md`.
 
 ## Peso do par modelo × effort `[incerto]`
 
-Custo estimado por despacho: **`peso do modelo × effort × tamanho`** (valores `[incerto]` até medição real em `.maestri/distribuicao.log`). `high` em modelo leve (ex.: `Luna high` P = 4; `Hydrogen high` M = 180) costuma custar menos que subir degrau. No mínimo apto sem conflito basta `mínimo apto` em `Roteamento:`; `custo ≥ 300` ou alternativa real em conflito exige `descartado: <par> porque <motivo>` (`roteamento.md` §4).
+Custo estimado por despacho: **`peso do modelo × effort × tamanho`** (valores `[incerto]` até medição real em `.maestri/distribuicao.log`). `high` em modelo leve (ex.: `Luna high` P = 4; `Hydrogen high` M = 180) costuma custar menos que subir degrau. No mínimo apto sem conflito basta `mínimo apto` em `Roteamento:`; `custo ≥ 100` ou alternativa real em conflito exige `descartado: <par> porque <motivo>`; contexto ou mesmo terminal sem raiz de dificuldade real é motivo fraco (`roteamento.md` §4c).
 
 | Dimensão | Pesos `[incerto]` |
 |---|---|
@@ -57,9 +57,9 @@ IDs = `<modelo>-<effort>` (ex.: `gemini-4-neon-high`). Effort maior gasta mais c
 
 | Modelo | Bom em | Evite | Effort |
 |---|---|---|---|
-| **Gemini 4 Neon** (18/11/2026; $3/$15; 512K no agy) | o mais forte do plano Pro: implementação e refatoração difíceis, **diagnóstico** e **edição via MCP** de primeira (carrega ferramentas em modo Lazy; comprovado com 44 ferramentas do Canva + `curl`/Python), multimodal e documentos longos, **revisão** (menor fabricação medida, honestidade 99,2%), QA visual; Coding Agent Index 59 (Opus 5.5 max: 58); Terminal-Bench 4.1 65,2% | `high` sem motivo; tarefa simples em xhigh (pensa demais) | medium (padrão); high só quando pedir raciocínio difícil + julgamento/contexto amplo; xhigh só em problema muito difícil de vários passos |
+| **Gemini 4 Neon** (18/11/2026; $3/$15; 512K no agy) | o mais forte do plano Pro: implementação e refatoração difíceis, **diagnóstico** e **edição via MCP** de primeira (carrega ferramentas em modo Lazy; comprovado com 44 ferramentas do Canva + `curl`/Python), multimodal e documentos longos, **revisão** (menor fabricação medida, honestidade 99,2%) e QA visual apenas quando elegíveis com `Pesado:`; Coding Agent Index 59 (Opus 5.5 max: 58); Terminal-Bench 4.1 65,2% | `high` sem motivo; tarefa simples em xhigh (pensa demais) | medium (padrão); high só quando pedir raciocínio difícil + julgamento/contexto amplo; xhigh só em problema muito difícil de vários passos |
 | **Gemini 4 Hydrogen** ($1,50/$7,50) | o "burro de carga": volume de código bem especificado, UI em lotes por página/fluxo, **QA visual correto e barato**, lógica/depuração difícil em `high`, edições cirúrgicas (até 81% menos overreach), pesquisa web; TB 4.1 57%; ~2,5x mais rápido que o 3.8 Flash | tarefa vaga, sem escopo fechado; servidor MCP grande em modo Eager (corta ferramentas acima de ~10,5 KB) | low em Batedor/trivial; medium (padrão em código/UI); high em lógica/depuração difícil (mais barato que subir degrau) |
-| **Orchestrator (Neon)** `gemini-pro-orchestrator-neon` | features, bugs, refatoração e debug **multi-arquivo**: Neon planeja só-leitura e revisa, Hydrogen executa (na versão Carbon: −24% de cota) | design de sistemas, concorrência, migrações (use o modelo puro) | fixo |
+| **Orchestrator (Neon)** `gemini-pro-orchestrator-neon` | features, bugs, refatoração e debug **multi-arquivo**: Neon planeja só-leitura e revisa, Hydrogen executa; exige `Pesado:` (na versão Carbon: −24% de cota) | design de sistemas, concorrência, migrações (use o modelo puro) | fixo |
 | **Orchestrator (Argon)** `gemini-pro-orchestrator-argon` | o mesmo, com Argon planejando | — | fixo |
 | **Gemini 4 Argon** (30/09/2026) | **modelo principal de nível médio** da escada Gemini: tarefa longa e de redação/engenharia que pede mais cuidado que o Hydrogen, refatoração ampla, segunda voz Gemini com o Neon ocupado; AA 50, DeepSWE 77,9%, multimodal denso (LVBench 91,7%); **teto semanal próprio** (não gasta o pool Gemini principal) | N3 de risco alto (o Neon supera o Argon em qualidade `[incerto]`); volume trivial (gasta o teto à toa) | medium (padrão); high só se somar raciocínio difícil + contexto amplo; low em trivial |
 | **Gemini 3.8 Flash** | triagem e classificação N0 de texto já convertido; disponível em todos os planos | agente de terminal (TB 4.1 18%), código e verificação de fonte/fato | low/medium |
@@ -98,6 +98,8 @@ OpenCode v2 (`opencode`): modelo no formato `provider/model#variante`; na interf
 
 - Se o OpenCode enxergar `OPENAI_API_KEY` ou login ChatGPT, os modelos `openai/*` aparecem e **gastam a conta paga**: fixe um modelo `opencode/*-free` no `opencode.json` do terminal, a menos que a pessoa queira usar a API.
 - Na v2 o padrão de permissões é liberar tudo: ver `setup.md` (permissões do OpenCode).
+
+Ao cadastrar modelo novo, inclua-o também na lista do `maestri_batch.py` (degrau e se é pesado).
 
 ## Como atualizar este catálogo
 

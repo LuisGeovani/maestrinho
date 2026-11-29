@@ -11,6 +11,8 @@ Todo despacho segue o **molde PACIF** (**P**apel, **A**ção, **C**ontexto, **I*
 Tamanho: <P|M|G> (G só com linha `Indivisível: <motivo>` em consulta/auditoria indivisível; G de implementação: quebrar)
 Leitura ampla: <opcional — quando lê muito mas altera pouco>
 Roteamento: <modelo> <effort> | custo <n> | <mínimo apto | descartado: <par mais barato> porque <motivo>>
+Indivisível: <motivo> (M/G com 2+ itens numerados inseparáveis)
+Pesado: <N3 de risco|Conselho|escalada|MCP Lazy> — <motivo> (Neon, Opus, Astra, Fable)
 
 Papel e limites: <perfil nesta tarefa>, N<0-4>, <EDIÇÃO | SOMENTE LEITURA>. Raiz: <RAIZ> (branch <b>; não troque). Leitura: <arquivos/pastas exatos>. Escrita: <arquivos/pastas permitidos | só o relatório do rodapé>. Permissões: <por operação, ex.: git só diff; rodar suíte; sem instalar pacotes>. Não explore além das pastas listadas; mesmo erro 2x: pare e reporte bloqueado.
 Ação: <verbo + entrega concreta>.
@@ -24,7 +26,7 @@ Autor: <Terminal>                                            (opcional em revis�
 ```
 
 Regras do molde:
-1. **Cabeçalho:** `Tamanho: <P|M|G>` mede a alteração (G só com linha `Indivisível: <motivo>` em consulta/auditoria indivisível; G de implementação: quebrar; leitura ampla vai em linha própria). `Roteamento:` usa `mínimo apto` quando não há conflito, ou `descartado: <par mais barato> porque <motivo>` (obrigatório quando `custo ≥ 300` ou houver alternativa real em conflito).
+1. **Cabeçalho:** `Tamanho: <P|M|G>` mede a alteração (G só com linha `Indivisível: <motivo>` em consulta/auditoria indivisível; G de implementação: quebrar; leitura ampla vai em linha própria). `Roteamento:` usa `mínimo apto` quando não há conflito, ou `descartado: <par mais barato> porque <motivo>` (obrigatório quando `custo ≥ 100` ou houver alternativa real em conflito).
 2. **Leitura e Escrita sempre separadas** em todos os moldes. Nunca use uma lista única de escopo que impeça o produtor de ler arquivos de referência fora da lista de escrita. Em consulta/revisão, `Escrita: só o relatório do rodapé` e marque **SOMENTE LEITURA** no início (e no fim se o texto for longo).
 3. **Permissões por operação:** autorize o que o aceite pede em vez de proibir tudo e contradizer no critério (ex.: `git: só diff` em vez de "não faça git" + "cole `git diff`").
 4. **Checklist antes de enviar:**
