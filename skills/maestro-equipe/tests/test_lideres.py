@@ -1,5 +1,6 @@
 import io
 import json
+import os
 import re
 import subprocess
 import sys
@@ -375,6 +376,10 @@ class TestSubRodada(unittest.TestCase):
             (valido + "Equipe: Fonte, Pesado | orçamento 1\n", "negado"),
             ("Equipe: Fonte, Pesado | orçamento 1\n" + valido, "negado"),
         ]
+        arquivo.write_text(valido, encoding="utf-8")
+        raiz_relativa = Path(os.path.relpath(self.raiz, Path.cwd()))
+        autorizar_relativo = batch.autorizador_sub(raiz_relativa, {"Lider": registro}, destino, alertas)
+        self.assertTrue(autorizar_relativo("Lider", "LID-1", str(script)))
         with (patch.object(batch.subprocess, "run", return_value=subprocess.CompletedProcess([], 0)) as cli,
               redirect_stdout(io.StringIO())):
             for texto, esperado in casos:
@@ -390,6 +395,19 @@ class TestSubRodada(unittest.TestCase):
             self.assertEqual(cli.call_args.args[0][-1], "2")
         linha = alertas.caminho.read_text(encoding="utf-8")
         self.assertRegex(linha, r"^\d{2}:\d{2}:\d{2} LID-R1 PERMISSAO_PENDENTE Lider LID-1: lideres\.json alterado\n$")
+
+    def test_autorizador_sub_recusa_arquivo_symlink(self):
+        arquivo = self.maestri / "despachos" / "LID-1-sub.md"
+        arquivo.parent.mkdir()
+        arquivo.write_text("### Autor | T1\nTamanho: P\n", encoding="utf-8")
+        registro = {"id": "LID-1", "equipe": ["Autor"], "orcamento": 40}
+        self.registros.write_text(json.dumps({"Lider": registro}), encoding="utf-8")
+        autorizar = batch.autorizador_sub(
+            self.raiz.resolve(), {"Lider": registro}, lambda _: ("GPT", "Codex", "sol", "medium"), None,
+        )
+        with patch.object(Path, "is_symlink", autospec=True,
+                          side_effect=lambda caminho: caminho.name == "LID-1-sub.md"):
+            self.assertFalse(autorizar("Lider", "LID-1", str(Path(batch.__file__).resolve())))
 
 
 if __name__ == "__main__":

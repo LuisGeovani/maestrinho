@@ -1106,7 +1106,9 @@ def autorizador_sub(raiz, registros, destino, alertas):
 
         arquivo = raiz / ".maestri" / "despachos" / f"{ident}-sub.md"
         try:
-            if (raiz / script).resolve() != Path(__file__).resolve() or arquivo.resolve(strict=True) != arquivo:
+            if ((raiz / script).resolve() != Path(__file__).resolve()
+                    or arquivo.is_symlink()
+                    or arquivo.resolve(strict=True).parent != arquivo.parent.resolve()):
                 return False
             texto = arquivo.read_text(encoding="utf-8-sig")
         except (OSError, UnicodeError, ValueError, RuntimeError):

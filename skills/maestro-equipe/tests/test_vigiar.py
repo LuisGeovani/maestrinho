@@ -157,3 +157,18 @@ class TestVigiar(unittest.TestCase):
                     "tool_input": {"command": f'python "{SKILL / "scripts" / "vigiar.py"}" VIG-R1'},
                     "cwd": str(self.raiz),
                 }))
+
+    def test_guarda_libera_so_graph_report_dentro_de_graphify_out(self):
+        graphify = self.raiz / "projeto" / "graphify-out"
+        graphify.mkdir(parents=True)
+        relatorio = graphify / "GRAPH_REPORT.md"
+        relatorio.write_text("relatorio", encoding="utf-8")
+        ler = lambda caminho: guarda.decidir({
+            "tool_name": "Read", "tool_input": {"file_path": str(caminho)}, "cwd": str(self.raiz),
+        })
+        with patch.object(guarda, "_temporarios", return_value=[]):
+            self.assertIsNone(ler(relatorio))
+            self.assertIsNotNone(ler(graphify / "graph.json"))
+            self.assertIsNotNone(ler(graphify / "outra-coisa.md"))
+            self.assertIsNotNone(ler(graphify / "aninhado" / "GRAPH_REPORT.md"))
+            self.assertIsNotNone(ler(self.raiz / "projeto" / "GRAPH_REPORT.md"))

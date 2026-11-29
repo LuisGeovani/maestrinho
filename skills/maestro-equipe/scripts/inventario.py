@@ -11,6 +11,7 @@ Também avisa, uma linha por preset, dos presets com --add-dir/--dir de caminho 
 """
 import os
 import re
+import site
 import shutil
 import subprocess
 import sys
@@ -272,6 +273,45 @@ def presets_com_caminho_fixo(exe, plano_claude="", medidores_agy=()):
     return linhas
 
 
+def graphify_status(casa=None):
+    casa = Path(casa) if casa is not None else Path.home()
+    exe = shutil.which("graphify")
+    if not exe:
+        user_base = Path(site.USER_BASE)
+        scripts_dir = "Scripts" if os.name == "nt" else "bin"
+        bases = (user_base / f"Python{sys.version_info.major}{sys.version_info.minor}", user_base)
+        for nome in (("graphify.exe", "graphify.cmd", "graphify") if os.name == "nt" else ("graphify",)):
+            for base in bases:
+                candidato = base / scripts_dir / nome
+                if candidato.is_file():
+                    exe = str(candidato)
+                    break
+            if exe:
+                break
+    versao_graphify = versao(exe) if exe else "não instalado"
+
+    opencode = (casa / ".config" / "opencode" / "skills" / "graphify").is_dir() or (
+        casa / ".config" / "opencode" / "plugins" / "graphify.js"
+    ).is_file()
+    gemini = any((casa / rel / "skills" / "graphify").is_dir() for rel in (
+        Path(".gemini/config"), Path(".gemini/antigravity"), Path(".gemini"),
+    ))
+    estados = {
+        "claude": (casa / ".claude" / "skills" / "graphify").is_dir(),
+        "codex": (casa / ".codex" / "skills" / "graphify").is_dir(),
+        "opencode": opencode,
+        "antigravity": gemini,
+    }
+    linha = (
+        f"Graphify: {versao_graphify} | skill em claude/codex/opencode/antigravity: "
+        + "/".join("sim" if estados[nome] else "não" for nome in estados)
+    )
+    faltam = [nome for nome, presente in estados.items() if not presente]
+    if versao_graphify in ("?", "não instalado"):
+        faltam.insert(0, "graphify CLI")
+    return linha, faltam
+
+
 def main() -> int:
     sys.stdout.reconfigure(encoding="utf-8")
     rapido = "--rapido" in sys.argv
@@ -283,6 +323,10 @@ def main() -> int:
         exe = shutil.which(cmd)
         achados[cmd] = exe
         linhas.append(f"{rotulo}: {versao(exe) if exe else 'NÃO instalado'}")
+    graphify, faltam_graphify = graphify_status()
+    linhas.append(graphify)
+    if faltam_graphify:
+        linhas.append("Graphify: FALTA em " + ", ".join(faltam_graphify))
     linhas.append("== Modelos")
     if achados["claude"]:
         linhas.append("Claude Code: aliases fable, opus, sonnet, haiku (versões em references/modelos.md)")

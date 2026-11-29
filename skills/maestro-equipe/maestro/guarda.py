@@ -90,6 +90,8 @@ def leitura_permitida(caminho, cwd):
     if p is None:
         return False
     partes = [x.lower() for x in p.parts]
+    if "graphify-out" in partes:
+        return len(partes) >= 2 and partes[-2:] == ["graphify-out", "graph_report.md"]
     if ".maestri" in partes or p.name.lower() in ARQUIVOS_DE_AGENTE:
         return True
     if _dentro(p, SKILL) or any(_dentro(p, t) for t in _temporarios()) or _area_do_claude(p, partes):
