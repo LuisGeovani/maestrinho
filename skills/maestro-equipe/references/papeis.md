@@ -54,7 +54,7 @@ No Antigravity, o comando maestri ask de aviso está liberado nas regras do sett
 
 ```
 No Codex: não use computer use nem controle do computador em hipótese nenhuma; não rode /model. Se bater limite de cota, reporte bloqueado imediatamente.
-No Codex, só Sol recebe verificação de fonte ou fato. Para Luna, siga passos fechados e rode o teste automático do despacho.
+No Codex, Sol e Terra podem receber verificação de fonte ou fato; Terra deve entregar prova bruta (comando e saída, código HTTP e trecho literal) e, sem prova, registrar como pendente. Para Luna, siga passos fechados e rode o teste automático do despacho.
 ```
 
 ## Bloco do OpenCode
