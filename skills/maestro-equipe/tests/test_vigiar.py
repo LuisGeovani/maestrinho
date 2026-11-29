@@ -84,6 +84,23 @@ class TestVigiar(unittest.TestCase):
         dormir.assert_called_once_with(0.5)
         self.assertRegex(saida.getvalue(), r"^\d{2}:\d{2}:\d{2} VIG VIGIA_TIMEOUT - -: sem FIM em 3 min\n$")
 
+    def test_usa_o_primeiro_fim_apos_o_ultimo_inicio_da_rodada(self):
+        alerta = "07:03:02 VIG ERRO Sol T2: erro atual\n"
+        fim = "07:03:03 VIG FIM - -: sem relatório 1\n"
+        self.log.write_text(
+            "07:00:00 VIG INICIO - -: 1 seções\n"
+            "07:01:00 VIG ERRO Sol T1: erro anterior\n"
+            "07:02:00 VIG FIM - -: pronto 1\n"
+            "07:03:00 VIG INICIO - -: 1 seções\n"
+            "07:03:01 OUTRA INICIO - -: 2 seções\n"
+            "07:03:01 OUTRA FIM - -: pronto 2\n"
+            + alerta + fim + "07:04:00 VIG FIM - -: pronto 1\n",
+            encoding="utf-8",
+        )
+        with redirect_stdout(io.StringIO()) as saida:
+            self.assertEqual(vigiar.vigiar(self.log, "VIG", timeout=0), 0)
+        self.assertEqual(saida.getvalue(), alerta + fim)
+
     def test_guarda_permite_o_comando_do_monitor(self):
         for ferramenta in ("Monitor", "Bash", "PowerShell"):
             with self.subTest(ferramenta=ferramenta):

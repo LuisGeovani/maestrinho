@@ -1081,6 +1081,32 @@ class TestEquilibrio(unittest.TestCase):
         self.assertIn("===== SolLM", saida.getvalue())
         self.assertNotIn("RETIDO (equilíbrio)", saida.getvalue())
 
+    def test_revisao_ignora_todas_as_contas_e_o_pool_compartilhado_da_familia_do_autor(self):
+        pools = self.cotas_do_caso()
+        usos = {"Codex": 10, "Claude Pro": 41, "Gemini Models": 35,
+                "Gemini 4 Argon": 38, "Claude and GPT models": 2}
+        for p in pools:
+            if (nome := batch.nome_pool(p)) in usos:
+                p.update(uso_max=usos[nome], veto_despacho=None)
+        codex = next(p for p in pools if batch.nome_pool(p) == "Codex")
+        pools.append(dict(codex, provedor="lm", conta="lm", uso_max=0))
+        texto = "### Tocha | T1-R\nTamanho: P\n{}\n### Malho | T2-R\nTamanho: P\n{}\n"
+        aceitas, retidas, _ = self.avaliar(texto.format("", ""), pools)
+        self.assertEqual(aceitas, {})
+        self.assertEqual(sum("vs Codex (conta lm) 0%" in r for r in retidas), 2)
+
+        ciclo = ("Canais: Prumo (apontamentos)\nCiclo direto: Prumo\n"
+                 "Papel e limites: revisor, N1 de risco baixo")
+        aceitas, retidas, _ = self.avaliar(texto.format("Autor: Prumo", ciclo), pools)
+        self.assertEqual(retidas, [])
+        self.assertEqual(set(aceitas), {"Tocha", "Malho"})
+
+        next(p for p in pools if batch.nome_pool(p) == "Gemini Models")["uso_max"] = 26
+        aceitas, retidas, _ = self.avaliar(texto.format("Autor: Prumo", ciclo), pools)
+        self.assertEqual(set(aceitas), {"Malho"})
+        self.assertEqual(len(retidas), 1)
+        self.assertIn("Claude Pro 41% vs Gemini Models 26%", retidas[0])
+
 
 if __name__ == "__main__":
     unittest.main()

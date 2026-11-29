@@ -130,7 +130,7 @@ RE_ARQUIVO_EXT = re.compile(
     re.I,
 )
 RE_SECAO = re.compile(r"^###\s+(.+?)\s*(?:\|\s*([A-Za-z0-9][\w.\-]*))?\s*$")
-RE_CAMPO_CANAL = re.compile(r"^[ \t]*(Canais|Ciclo direto):[ \t]*(.*)$", re.I)
+RE_CAMPO_DESPACHO = re.compile(r"^[ \t]*(Canais|Ciclo direto|Autor):[ \t]*(.*)$", re.I)
 RE_PAR_CANAL = re.compile(r"\s*([^(),|]+?)\s*\(([^()]+)\)\s*(,|$)")
 RE_PERGUNTA_CANAL = re.compile(r"^## PERGUNTA [1-9][0-9]* \| .+ -> .+ \| .+$", re.M)
 RE_PERMISSAO = re.compile(
@@ -551,20 +551,27 @@ def ler_despacho(texto):
     return "\n".join(comum).strip(), secoes
 
 
-def ler_canais(secao, agentes, maestro, *, sem_rodape=False):
-    campos = {}
+def campos_do_despacho(secao):
     cerca = None
     for linha in secao["linhas"]:
         marca = re.match(r"^\s*(`{3,}|~{3,})", linha)
         if marca and (not cerca or marca[1].startswith(cerca)):
             cerca = None if cerca else marca[1]
             continue
-        campo = None if cerca else RE_CAMPO_CANAL.fullmatch(linha)
+        campo = None if cerca else RE_CAMPO_DESPACHO.fullmatch(linha)
         if campo:
-            chave = campo[1].casefold()
-            if chave in campos:
-                raise ValueError(f"{campo[1]} repetido")
-            campos[chave] = campo[2].strip()
+            yield campo[1], campo[2].strip()
+
+
+def ler_canais(secao, agentes, maestro, *, sem_rodape=False):
+    campos = {}
+    for nome, valor in campos_do_despacho(secao):
+        chave = nome.casefold()
+        if chave == "autor":
+            continue
+        if chave in campos:
+            raise ValueError(f"{nome} repetido")
+        campos[chave] = valor
     if not campos:
         return None
     if "canais" not in campos:
@@ -607,7 +614,12 @@ def ler_canais(secao, agentes, maestro, *, sem_rodape=False):
                 or not re.search(r"\bN[12]\b", papel, re.I)
                 or re.search(r"\bN3\b|\brisco\s*:?\s+alto\b", papel, re.I)
                 or not risco_baixo):
-            raise ValueError("Ciclo direto exige despacho de revisor N1/N2 com risco baixo (-V1 mediado nos demais)")
+            raise ValueError(
+                "Ciclo direto exige 'Papel e limites: revisor, N1 de risco baixo' ou "
+                "'Papel e limites: revisor, N2 de risco baixo'. Também aceita 'Risco: baixo' "
+                "em linha própria com revisor e N1/N2 em Papel e limites. "
+                "Nos demais casos, use -V1 mediado pelo Maestro"
+            )
         if autor not in pares:
             raise ValueError("o autor de Ciclo direto deve estar em Canais")
     return {"pares": pares, "max": maximo, "ciclo_direto": autor}
@@ -631,9 +643,10 @@ def rodape_canais(ident, agente, canal, raiz):
         "ou precisar mudar o escopo, escale ao Maestro com STATUS: bloqueado.",
     ]
     if autor := canal["ciclo_direto"]:
+        id_autor = re.sub(r"-R[0-9]*$", "", ident, flags=re.I)
         linhas.append(
             f"Ciclo direto único com {autor}: envie os apontamentos no arquivo, dentro do teto do canal. "
-            f"O autor corrige a tarefa original como {ident}-C1 e responde no próprio turno. "
+            f"O autor corrige a tarefa original como {id_autor}-C1 e responde no próprio turno. "
             "Confira a correção antes de gravar o veredito ao Maestro."
         )
     linhas.append("")
@@ -972,6 +985,20 @@ def _pool_pago(nome, cota):
             and cota["plano"].casefold() not in ("free", "grátis", "gratis"))
 
 
+def familias_do_pool(nome, cota):
+    if nome == "Claude and GPT models":
+        return ("Claude", "GPT")
+    if cota["via_claude"] == "Claude Code":
+        return ("Claude",)
+    if nome == "Codex" or nome.startswith("Codex (conta "):
+        return ("GPT",)
+    if nome in MEDIDORES_GEMINI_CONHECIDOS:
+        return ("Gemini",)
+    if cota["provedor"].casefold() == "antigravity":
+        return ("Gemini",)
+    return ()
+
+
 def avaliar_equilibrio(exe, formacao, secoes, pools, resumo_custos=None, contas=None):
     plano_claude = next((p["plano"].title() for p in pools
                          if p["via_claude"] == "Claude Code" and p["plano"]), "")
@@ -981,16 +1008,25 @@ def avaliar_equilibrio(exe, formacao, secoes, pools, resumo_custos=None, contas=
             medidores[medidor] = None
     por_pool = {nome_pool(p): p for p in pools}
     contas = contas or {}
-    menor = min((p for nome, p in por_pool.items() if p["estado"] == "ready" and p["uso_max"] is not None
-                 and p["uso_max"] < LIMIAR_VETO and not p["veto_despacho"] and _pool_pago(nome, p)),
-                key=lambda p: p["uso_max"], default=None)
+    elegiveis = sorted(
+        (p for nome, p in por_pool.items() if p["estado"] == "ready" and p["uso_max"] is not None
+         and p["uso_max"] < LIMIAR_VETO and not p["veto_despacho"] and _pool_pago(nome, p)),
+        key=lambda p: p["uso_max"],
+    )
+    destinos = {}
     comandos, telas, aceitas, retencoes = {}, {}, {}, []
+
+    def destino(agente):
+        if agente not in destinos:
+            destinos[agente] = destino_do_agente(
+                exe, formacao.get(agente, {}), plano_claude, medidores, comandos, telas,
+                agente, conta=contas.get(agente, ""), pools_por_nome=por_pool,
+            )
+        return destinos[agente]
+
     for secao in secoes:
         agente, ident = secao["agente"], secao["id"] or "-"
-        familia, pool, modelo_nome, effort_nome = destino_do_agente(
-            exe, formacao.get(agente, {}), plano_claude, medidores, comandos, telas,
-            agente, conta=contas.get(agente, ""), pools_por_nome=por_pool,
-        )
+        familia, pool, modelo_nome, effort_nome = destino(agente)
         motivo = next((m.group(1).strip() for linha in secao["linhas"] if (m := RE_MOTIVO_POOL.match(linha))), None)
         tamanho = next((m.group(1).upper() for linha in secao["linhas"] if (m := RE_TAMANHO.match(linha))), None)
         if tamanho is None:
@@ -1039,6 +1075,11 @@ def avaliar_equilibrio(exe, formacao, secoes, pools, resumo_custos=None, contas=
         if pool == "desconhecido":
             print(f"aviso: {agente} | {ident}: pool desconhecido")
         elif pool != "grátis" and (not cota or _pool_pago(pool, cota)):
+            campos = {nome.casefold(): valor for nome, valor in campos_do_despacho(secao)}
+            autor = campos.get("ciclo direto") or campos.get("autor")
+            familia_autor = destino(autor)[0] if autor else None
+            menor = next((p for p in elegiveis
+                          if familia_autor not in familias_do_pool(nome_pool(p), p)), None)
             if uso_pool is None:
                 print(f"aviso: {agente} | {ident}: {pool} sem leitura fresca ou verificável")
             elif menor is None:
@@ -1334,6 +1375,7 @@ def despachar(args, raiz, alertas):
     comum, secoes = ler_despacho(texto)
     if alertas:
         alertas.contagens["sem relatório"] = len(secoes)
+        alertas.gravar("INICIO", "-", "-", f"{len(secoes)} seções")
     if not secoes:
         print("ERRO: nenhuma seção '### Agente | ID' no despacho.")
         return 2

@@ -56,10 +56,11 @@ IDs: use um ID novo para cada rodada de correção (`R03-T1-C1`); continuação 
 ## 4. Esperar sem gastar
 
 - Depois de despachar: responda ao usuário em poucas linhas e **encerre o turno**. Sem polling, sem `sleep`, sem `maestri check` em loop.
-- **Alertas em tempo real (vigia):** o batch grava cada alerta na hora em `.maestri/alertas.log` (`<HH:MM:SS> <rodada> <TIPO> <terminal> <ID>: <detalhe>`, `<rodada>` = nome do arquivo de despacho sem extensão; stdin: `stdin-<hora>`). Logo depois de lançar o batch em background, no Claude Code arme a ferramenta **Monitor** com `python <SKILL>/scripts/vigiar.py <rodada> [--timeout <min>]` (timeout do Monitor 30 min; se expirar sem `FIM`, rearme). O vigia reexibe os alertas gravados depois do último `FIM` da rodada, acompanha os novos e termina ao ler um novo `FIM`. Sem novo `FIM`, emite `VIGIA_TIMEOUT` e sai com código 2 após o timeout próprio (padrão 60 min). Cada linha vira uma notificação. **Isso não é polling:** você não gasta turno até um alerta chegar. Sem alertas, espere a notificação do batch, como antes. Em ferramenta sem Monitor, leia `.maestri/alertas.log` quando receber qualquer aviso. Limiares do batch: `--ocioso-min` (padrão 2) e `--parado-min` (padrão 10).
+- **Alertas em tempo real (vigia):** o batch grava cada alerta na hora em `.maestri/alertas.log` (`<HH:MM:SS> <rodada> <TIPO> <terminal> <ID>: <detalhe>`, `<rodada>` = nome do arquivo de despacho sem extensão; stdin: `stdin-<hora>`). Logo depois de lançar o batch em background, no Claude Code arme a ferramenta **Monitor** com `python <SKILL>/scripts/vigiar.py <rodada> [--timeout <min>]` (timeout do Monitor 30 min; se expirar sem `FIM`, rearme). O vigia exibe os alertas a partir do último `INICIO` da rodada e encerra no primeiro `FIM` depois dele, mesmo que o batch já tenha terminado. Em logs sem `INICIO`, reexibe os alertas após o último `FIM` histórico e espera um novo `FIM`. Se o `FIM` esperado não chegar, emite `VIGIA_TIMEOUT` e sai com código 2 após o timeout próprio (padrão 60 min). Cada linha exibida vira uma notificação. Sem alertas, espere a notificação do batch, como antes. Em ferramenta sem Monitor, leia `.maestri/alertas.log` quando receber qualquer aviso. Limiares do batch: `--ocioso-min` (padrão 2) e `--parado-min` (padrão 10).
 
 | Alerta (`alertas.log`) | Significa | Faça |
 |---|---|---|
+| `INICIO` | início da execução do batch, com a contagem de seções | delimita a execução que o vigia acompanha |
 | `PERMISSAO_PENDENTE` | menu de permissão que o destravador não resolveu; repete a cada 5 min com "ainda pendente há N min" | `maestri check "<terminal>"` e decida pelo §6 |
 | `OCIOSO_SEM_RELATORIO` | prompt pronto e tela estável há ≥ `--ocioso-min` após o envio, sem relatório do ID | `maestri check` uma vez; reenvie o despacho ou peça o relatório |
 | `PARADO` | tela idêntica há ≥ `--parado-min`, sem relatório nem menu (possível travamento) | `maestri check`; se travado, `maestri recruit "<terminal>" --preset P --replace "<terminal>"` e reenvie |
@@ -72,7 +73,7 @@ IDs: use um ID novo para cada rodada de correção (`R03-T1-C1`); continuação 
 |---|---|
 | `pronto` / `parcial` (+ `veredito` em revisão) | leia o relatório (só o necessário para decidir) |
 | `bloqueado` | leia o motivo no relatório; produtor que recebeu despacho cortado ou vago reporta bloqueado: reenvie completo |
-| `RETIDO (equilíbrio)` | reencaminhe para um pool mais folgado ou justifique o destino em uma linha que começa com `Motivo pool:` |
+| `RETIDO (equilíbrio)` | reencaminhe para um pool mais folgado ou justifique o destino em `Motivo pool:`. Em revisão, `Autor: <Terminal>` ou `Ciclo direto: <Terminal>` exclui os pools da família do autor da comparação |
 | `RETIDO (custo)` | quebre a tarefa (se `Tamanho: G`), escolha um par modelo × effort mais barato, ou preencha na linha `Roteamento:` um campo entre `|` com texto não vazio depois de `descartado:` e depois de `porque` (`custo ≥ 300` exige justificativa) |
 | aviso: aprovei a confiança da pasta de papel | normal na 1ª vez de cada terminal Antigravity/Codex; nada a fazer |
 | NÃO ENVIADO, confiança de pasta fora de `.maestri/roles` | olhe com `maestri check`; aprove só se a pasta for do projeto e rode o despacho de novo só para ele |
@@ -154,7 +155,7 @@ Por padrão **produtor não fala com produtor**: tudo passa pelo Maestro. O cana
 
 **Proibido pelo canal:** pedir trabalho novo, mudar escopo ou contrato, git, recrutar, `connect`, segredos, e falar com quem não está na linha `Canais:`/`Ciclo direto:`.
 
-**Ciclo direto (só revisão):** com `Ciclo direto: <Autor>` no despacho do revisor, vale **1 ciclo**: o revisor manda os apontamentos ao autor pelo canal; o autor corrige como `<ID>-C1` e responde no turno; o revisor confere e **só então** grava o veredito ao Maestro. Só N1/N2 de risco baixo. N2 de risco alto e N3 seguem com `-V1` mediado pelo Maestro (`fluxos.md`).
+**Ciclo direto (só revisão):** com `Ciclo direto: <Autor>` no despacho do revisor, vale **1 ciclo**: o revisor manda os apontamentos ao autor pelo canal; o autor corrige como `<ID da tarefa do autor>-C1` (o batch retira o sufixo de revisão `-R` ou `-R<n>`) e responde no turno; o revisor confere e **só então** grava o veredito ao Maestro. Use `Papel e limites: revisor, N1 de risco baixo` ou `Papel e limites: revisor, N2 de risco baixo`. O batch também aceita `Risco: baixo` em linha própria com revisor e N1/N2 em `Papel e limites:`. N2 de risco alto e N3 seguem com `-V1` mediado pelo Maestro (`fluxos.md`).
 
 **Escala ao Maestro** (relatório `STATUS: bloqueado`, como hoje, com o motivo na primeira linha de PENDÊNCIAS): `CANAL estourou teto` (passou do `max`), `CANAL sem resposta` (300 s sem retorno), `ciclo direto sem acordo` (discordância após 1 ciclo) ou necessidade de mudar escopo. O produtor não insiste nem tenta outro caminho.
 

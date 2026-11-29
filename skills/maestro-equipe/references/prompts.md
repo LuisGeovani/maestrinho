@@ -19,7 +19,8 @@ Intenção: <quem usará a entrega e qual decisão precisa tomar>.
 Formato: <artefato, esquema, limite de linhas (ex.: até 25 linhas); em revisão: VEREDITO e orçamento de achados>.
 Aceite e prova: <por critério: entrada ou comando → resultado esperado → prova bruta>. Se faltar <insumo essencial>, <alternativa autorizada ou STATUS parcial/bloqueado e decisão pendente>.
 Canais: <Par> (<motivo>)[, <Par2> (<motivo>)] | max <n>      (opcional; padrão max 2; sem a linha não há canal)
-Ciclo direto: <Autor>                                        (opcional; só em despacho de revisor, N1/N2 de risco baixo)
+Ciclo direto: <Autor>                                        (opcional; use "Papel e limites: revisor, N1 de risco baixo" ou "Papel e limites: revisor, N2 de risco baixo"; também aceita "Risco: baixo" em linha própria com revisor e N1/N2 em Papel e limites)
+Autor: <Terminal>                                            (opcional em revisão; a trava de equilíbrio exclui os pools da família do autor; Ciclo direto também identifica o autor)
 ```
 
 Regras do molde:

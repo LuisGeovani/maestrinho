@@ -8,8 +8,8 @@ from datetime import datetime
 from pathlib import Path
 
 
-def posicao_apos_fim_historico(caminho, prefixo):
-    posicao = 0
+def posicao_inicial(caminho, prefixo):
+    inicio, fim = None, 0
     try:
         with caminho.open("rb") as log:
             limite = log.seek(0, 2)
@@ -19,18 +19,20 @@ def posicao_apos_fim_historico(caminho, prefixo):
                 if not bruta.endswith(b"\n"):
                     break
                 evento = prefixo.match(bruta.decode("utf-8", "replace"))
-                if evento and evento[1] == "FIM":
-                    posicao = log.tell()
+                if evento and evento[1] == "INICIO":
+                    inicio = log.tell()
+                elif evento and evento[1] == "FIM":
+                    fim = log.tell()
     except FileNotFoundError:
         pass
-    return posicao
+    return fim if inicio is None else inicio
 
 
 def vigiar(caminho, rodada, timeout=60):
     limite = time.monotonic() + timeout * 60
-    tipos = "PERMISSAO_PENDENTE|OCIOSO_SEM_RELATORIO|PARADO|REINICIADO|ERRO|FIM"
+    tipos = "PERMISSAO_PENDENTE|OCIOSO_SEM_RELATORIO|PARADO|REINICIADO|ERRO|INICIO|FIM"
     prefixo = re.compile(rf"^\d{{2}}:\d{{2}}:\d{{2}} {re.escape(rodada)} ({tipos}) ")
-    posicao = posicao_apos_fim_historico(caminho, prefixo)
+    posicao = posicao_inicial(caminho, prefixo)
     while True:
         try:
             with caminho.open("rb") as log:
@@ -44,7 +46,7 @@ def vigiar(caminho, rodada, timeout=60):
                         break
                     posicao = log.tell()
                     linha = bruta.decode("utf-8", "replace").rstrip("\r\n")
-                    if evento := prefixo.match(linha):
+                    if (evento := prefixo.match(linha)) and evento[1] != "INICIO":
                         print(linha, flush=True)
                         if evento[1] == "FIM":
                             return 0

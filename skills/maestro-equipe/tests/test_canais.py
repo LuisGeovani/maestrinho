@@ -11,6 +11,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import maestri_batch as batch
+import vigiar
 
 
 class TestCanais(unittest.TestCase):
@@ -25,6 +26,7 @@ class TestCanais(unittest.TestCase):
             "max": 2, "ciclo_direto": None,
         })
         self.assertIsNone(self.ler_canais("Ação: conferir.\n```md\nCanais: Autor (interface)\n```"))
+        self.assertIsNone(self.ler_canais("Autor: Fonte"))
 
     def test_canais_recusa_par_invalido_e_campo_malformado(self):
         for linha in (
@@ -49,6 +51,17 @@ class TestCanais(unittest.TestCase):
         self.assertIn("CAN-1-C1", rodape)
         self.assertIn("CAN-1 pergunta: .maestri/conversas/CAN-1.md", rodape)
         self.assertIn("300 s", rodape)
+        for sufixo in ("-R", "-R2"):
+            with self.subTest(sufixo=sufixo):
+                ident = f"CAN-1{sufixo}"
+                rodape = batch.rodape_canais(ident, "Revisor", canal, Path.cwd())
+                self.assertIn("corrige a tarefa original como CAN-1-C1", rodape)
+                self.assertIn(f"{ident} pergunta: .maestri/conversas/{ident}.md", rodape)
+        with self.assertRaisesRegex(ValueError, "Papel e limites: revisor, N1 de risco baixo"):
+            self.ler_canais(declaracao + "Papel e limites: Revisor, N1")
+        for papel in ("revisor, N1 de risco baixo", "revisora, N2\nRisco: baixo"):
+            with self.subTest(papel=papel):
+                self.assertEqual(self.ler_canais(declaracao + "Papel e limites: " + papel)["ciclo_direto"], "Autor")
         for papel in ("Revisor, N3, risco baixo", "Revisor, N2, risco alto", "Volume, N1, risco baixo"):
             with self.subTest(papel=papel), self.assertRaises(ValueError):
                 self.ler_canais(declaracao + "Papel e limites: " + papel)
@@ -117,6 +130,25 @@ class TestCanais(unittest.TestCase):
             self.assertFalse((raiz / ".maestri" / "alertas.log").exists())
             cli.assert_not_called()
             enviar.assert_not_called()
+
+    def test_vigia_encerra_quando_batch_ja_recusou_o_despacho(self):
+        with tempfile.TemporaryDirectory() as pasta:
+            raiz = Path(pasta)
+            (raiz / "teste.md").write_text(
+                "### Revisor | CAN-1\nCanais: Ausente (contrato)\n", encoding="utf-8",
+            )
+            codigo, saida, cli, enviar = self.rodar_batch(raiz)
+            self.assertEqual(codigo, 1)
+            self.assertIn("NÃO ENVIADO", saida)
+            cli.assert_not_called()
+            enviar.assert_not_called()
+            log = raiz / ".maestri" / "alertas.log"
+            linhas = log.read_text(encoding="utf-8").splitlines()
+            self.assertRegex(linhas[0], r"^\d{2}:\d{2}:\d{2} teste INICIO - -: 1 seções$")
+            self.assertEqual(len(linhas), 2)
+            with redirect_stdout(io.StringIO()) as monitor:
+                self.assertEqual(vigiar.vigiar(log, "teste", timeout=0), 0)
+            self.assertEqual(monitor.getvalue(), linhas[1] + "\n")
 
     def test_batch_retido_por_equilibrio_ou_custo_nao_conecta_nem_grava_log(self):
         with tempfile.TemporaryDirectory() as pasta:
