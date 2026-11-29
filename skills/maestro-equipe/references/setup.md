@@ -121,7 +121,7 @@ Depois de recrutar, para cada terminal:
 
 Trocar o agente ou o modelo de um terminal sem perder conexões: `maestri recruit "<Codinome>" --preset P --replace "<Codinome>"` (aceita `--command`). O processo reinicia sem o histórico da ferramenta: reenvie o contexto. Dispense quem ficou ocioso por muito tempo: `maestri dismiss "<Codinome>"` (apaga o nó; para trocar, use `--replace`).
 
-Não crie band sem o usuário pedir, e não conecte produtores entre si: tudo passa pelo Maestro (o revisor lê o relatório do autor pelo caminho do arquivo).
+Não crie band sem o usuário pedir, e não conecte produtores entre si: tudo passa pelo Maestro (exceto conexões feitas pelo batch para `Canais:`/`Ciclo direto:`, `comunicacao.md` §9; o revisor lê o relatório do autor pelo caminho do arquivo).
 
 ## 5. Antigravity (`agy`)
 

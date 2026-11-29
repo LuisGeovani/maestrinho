@@ -81,6 +81,19 @@ ARQUIVOS: <criados ou alterados>
 VALIDAÇÃO: <comandos rodados e resultado>
 PENDÊNCIAS: <o que ficou de fora ou precisa de decisão>
 VISÃO: <opcional: discordância ou risco real>
+CONVERSAS: <n perguntas> em .maestri/conversas/<ID>.md | nenhuma    (opcional; só quando o despacho autorizou `Canais:`/`Ciclo direto:`)
+```
+
+## Conversa entre produtores (`.maestri/conversas/<ID>.md`)
+
+Só existe com canal autorizado (`comunicacao.md` §9). Texto curto, só leitura: a resposta não muda escopo nem contrato. Um bloco por mensagem, numerado; o par responde no mesmo arquivo.
+
+```
+## PERGUNTA 1 | <de> -> <para> | <hora>
+<pergunta objetiva, com o caminho ou trecho em dúvida>
+
+## RESPOSTA 1 | <para> | <hora>
+<resposta curta; cite arquivo:linha ou contrato>
 ```
 
 ## Contexto do Batedor (`.maestri/contexto/<ID>.md`, até ~40 linhas)

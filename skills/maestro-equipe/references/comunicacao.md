@@ -71,6 +71,7 @@ IDs: use um ID novo para cada rodada de correção (`R03-T1-C1`); continuação 
 | `PERMISSAO pendente: <terminal>: <comando>` ou `PENDENTE, pedido de permissão` | confira a tela com `maestri check "Nome"` e decida conforme o §6. Se o envio da tecla ficou indeterminado, confirme o estado antes de tentar de novo |
 | `REINICIADO: <terminal>` | sem relatório novo, o batch reenvia o despacho original com aviso uma vez. Se outro banner de abertura aparecer após o terminal voltar a trabalhar ou mudar de versão, confira a tela e o progresso antes de reencaminhar |
 | terminou sem relatório (tela mostra outra coisa, ex.: comando do usuário) | o despacho se perdeu: confira com `git status` que nada mudou e reenvie |
+| `CANAL estourou teto` / `CANAL sem resposta` / `ciclo direto sem acordo` (relatório `bloqueado`, §9) | o produtor escalou: leia o motivo e a conversa em `.maestri/conversas/<ID>.md`; responda você mesmo, ajuste o despacho (nova linha `Canais:`) ou decida entre as visões. Não reabra o canal sem novo despacho |
 | ERRO / sem resposta em N min | `maestri check "Nome"`; se travou, `maestri recruit "Nome" --preset P --replace "Nome"` e reenvie |
 
 - Avisos que chegam enquanto você está ocupado ficam na fila e entram como mensagens novas.
@@ -120,3 +121,30 @@ Enquanto aguarda os relatórios, o batch sonda as telas a cada 30 s. Reconhece m
 - Agente em floor ou workspace descarregado é acordado pelo `ask`; se disser que ainda está iniciando, o script reenvia uma vez.
 - Terminal que voltou ao shell depois de uma atualização da ferramenta: `maestri recruit "Nome" --preset P --replace "Nome"` (mantém papel, conexões e posição; o histórico se perde, então reenvie o contexto).
 - O classificador do modo automático do Claude Code pode bloquear `recruit --replace`, `git commit` ou `push` do Maestro: explique ao usuário e peça que ele aprove ou rode.
+
+## 9. Canais entre produtores (exceção, desligada por padrão)
+
+Por padrão **produtor não fala com produtor**: tudo passa pelo Maestro. O canal é uma **exceção autorizada por despacho** para tirar uma dúvida pontual sem gastar o contexto do Maestro. O Maestro continua decidindo, integrando e é o único que commita; resposta de canal é só leitura e não muda escopo nem contrato.
+
+**Como liga:** o despacho traz a linha `Canais: <Par> (<motivo>)[, <Par2> (<motivo>)] | max <n>` (`max` padrão 2 perguntas por tarefa; `prompts.md` §0). Sem a linha, nada muda: rodapé e comportamento são os de hoje.
+
+**Fatos confirmados (testes CAN-T1, T2, T2b):**
+- Sem `maestri connect "A" "B"`, `maestri ask` de produtor para produtor falha na hora (`No connection to 'X'. Connect terminals first in the canvas.`, exit 1): **a conexão é o controle de acesso**.
+- Com conexão, `maestri ask "Par" "texto"` **bloqueia** até o par responder (par ocioso: ~9 s; par ocupado: ~123 s).
+- Par ocupado: a mensagem **fica na fila** e é entregue depois do comando ou turno atual; não interrompe nem se perde.
+- Se o par responde com outro `maestri ask` em vez de responder no turno, a resposta chega ao solicitante como prompt novo: **comportamento a evitar**.
+
+**Protocolo (consulta):**
+1. O solicitante grava a pergunta em `.maestri/conversas/<ID>.md` (modelo em `documentos.md`) e roda, com limite de **300 s**: `maestri ask "<Par>" "<ID> pergunta: .maestri/conversas/<ID>.md"` (sem aspas internas nem barras invertidas).
+2. O par lê o arquivo, grava a resposta no **mesmo arquivo** e **responde no próprio turno** com uma linha curta (`<ID> respondido`). **Nunca** responde com outro `maestri ask`.
+3. O solicitante lê a resposta no arquivo e segue a tarefa.
+
+**Direção única:** quem consome pergunta ao dono (contrato, fato mapeado); o dono nunca pergunta de volta.
+
+**Proibido pelo canal:** pedir trabalho novo, mudar escopo ou contrato, git, recrutar, `connect`, segredos, e falar com quem não está na linha `Canais:`/`Ciclo direto:`.
+
+**Ciclo direto (só revisão):** com `Ciclo direto: <Autor>` no despacho do revisor, vale **1 ciclo**: o revisor manda os apontamentos ao autor pelo canal; o autor corrige como `<ID>-C1` e responde no turno; o revisor confere e **só então** grava o veredito ao Maestro. Só N1/N2 de risco baixo. N2 de risco alto e N3 seguem com `-V1` mediado pelo Maestro (`fluxos.md`).
+
+**Escala ao Maestro** (relatório `STATUS: bloqueado`, como hoje, com o motivo na primeira linha de PENDÊNCIAS): `CANAL estourou teto` (passou do `max`), `CANAL sem resposta` (300 s sem retorno), `ciclo direto sem acordo` (discordância após 1 ciclo) ou necessidade de mudar escopo. O produtor não insiste nem tenta outro caminho.
+
+**Conexão pelo batch:** o `maestri_batch.py` deve conectar **só os pares declarados** em `Canais:` e `Ciclo direto:` antes do envio e, ao fim do lote, desfazer as conexões que ele mesmo criou (se o CLI tiver comando para isso); o Maestro não conecta por fora. O relatório do produtor registra o uso na seção `CONVERSAS` (`documentos.md`).

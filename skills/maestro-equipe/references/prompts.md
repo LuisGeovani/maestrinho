@@ -18,6 +18,8 @@ Contexto: <insumos acessíveis, fatos confirmados de relatório — nunca palpit
 Intenção: <quem usará a entrega e qual decisão precisa tomar>.
 Formato: <artefato, esquema, limite de linhas (ex.: até 25 linhas); em revisão: VEREDITO e orçamento de achados>.
 Aceite e prova: <por critério: entrada ou comando → resultado esperado → prova bruta>. Se faltar <insumo essencial>, <alternativa autorizada ou STATUS parcial/bloqueado e decisão pendente>.
+Canais: <Par> (<motivo>)[, <Par2> (<motivo>)] | max <n>      (opcional; padrão max 2; sem a linha não há canal)
+Ciclo direto: <Autor>                                        (opcional; só em despacho de revisor, N1/N2 de risco baixo)
 ```
 
 Regras do molde:
@@ -27,7 +29,8 @@ Regras do molde:
 4. **Checklist antes de enviar:**
    - **O produtor consegue obter cada prova com os acessos e dados listados?** Se a resposta for não ou incerta, anexe a entrada literal no `Contexto:` ou troque o responsável pela coleta.
    - **Teste do colega sem contexto (Anthropic):** um colega competente, só com o papel e este despacho, entregaria de primeira?
-5. **Exemplos de entrada→saída (condicionais):** omita em tarefas claras. Inclua **somente quando o aceite for ambíguo** — e, nesses casos, dê **um caso que deve passar e um que deve ser recusado** (fronteira), separados do material principal.
+5. **Canais (exceção, desligada por padrão; `comunicacao.md` §9):** `Canais:` e `Ciclo direto:` ficam em linhas próprias da seção e só entram quando o Maestro autoriza. Cada par citado precisa de motivo concreto (a dúvida que só ele responde). Sem as linhas, o despacho e o rodapé são os de sempre. `Ciclo direto:` nunca em N2 de risco alto nem N3.
+6. **Exemplos de entrada→saída (condicionais):** omita em tarefas claras. Inclua **somente quando o aceite for ambíguo** — e, nesses casos, dê **um caso que deve passar e um que deve ser recusado** (fronteira), separados do material principal.
 
 **Exemplo real curto** (baseado em `.maestri/despachos/AUD-R10.md`):
 
