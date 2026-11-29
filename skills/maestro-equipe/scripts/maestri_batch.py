@@ -376,8 +376,9 @@ class Alertas:
         self.gravar("FIM", "-", "-", detalhe)
 
 
-def tratar_permissao(exe, agente, pedido, log, *, maestro=None, pares=(), tarefa=None):
-    decisao = classificar_comando(pedido.comando, maestro=maestro, pares=pares, tarefa=tarefa, terminal=agente)
+def tratar_permissao(exe, agente, pedido, log, *, maestro=None, pares=(), tarefa=None, autorizar_sub=None):
+    decisao = classificar_comando(pedido.comando, maestro=maestro, pares=pares, tarefa=tarefa, terminal=agente,
+                                 autorizar_sub=autorizar_sub)
     tecla = {"aprovado": pedido.aprovar, "negado": pedido.negar}.get(decisao)
     if not tecla:
         decisao = "pendente"
@@ -419,7 +420,7 @@ def registrar_erro_destravador(log, agente, etapa, exc, comando="[comando não i
 
 
 def esperar_terminar(exe, pendentes, desde, minutos, *, prompts, ferramentas, log, banners_anteriores=None,
-                     maestro=None, canais=None, alertas=None):
+                     maestro=None, canais=None, alertas=None, autorizar_sub=None):
     """Sonda o disco a cada 10 s e as telas a cada 30 s, com prazo comum."""
     limite = time.time() + minutos * 60
     faltam, pedidos, decisoes = dict(pendentes), {}, {}
@@ -463,7 +464,8 @@ def esperar_terminar(exe, pendentes, desde, minutos, *, prompts, ferramentas, lo
                     if pedido:
                         if chave != chave_anterior:
                             decisoes[agente] = tratar_permissao(exe, agente, pedido, log, maestro=maestro,
-                                                                pares=canais.get(agente, ()), tarefa=ident)
+                                                                pares=canais.get(agente, ()), tarefa=ident,
+                                                                autorizar_sub=autorizar_sub)
                         if alertas:
                             alertas.observar(agente, ident, texto, pedido, decisoes[agente] == "pendente")
                         continue
@@ -690,7 +692,7 @@ def rodape_lider(ident, equipe, raiz):
         f"Grave {arquivo} no molde PACIF, com Tamanho: e Roteamento: por fatia; "
         "despache somente para: " + membros + ".",
         "Escolha para cada fatia o menor degrau apto.",
-        f"Rode python {script} {arquivo} em background e espere os avisos.",
+        f'Rode python "{script}" {arquivo} em background e espere os avisos.',
         "Valide cada fatia com comando ou teste; não releia o diff linha a linha. Use Ciclo direto para corrigir.",
         "Nunca use git, recruit, connect ou modelo pesado. Mantenha o custo total em "
         f"até {equipe['orcamento']}.",
@@ -712,14 +714,7 @@ def registrar_lideres(raiz, registros):
                 return f"{caminho} deve conter um objeto JSON"
         else:
             conteudo = {}
-        instante = datetime.now(timezone.utc).isoformat()
-        for lider, dados in registros.items():
-            conteudo[lider] = {
-                "id": dados["id"],
-                "equipe": dados["membros"],
-                "orcamento": dados["orcamento"],
-                "criado": instante,
-            }
+        conteudo.update(registros)
         caminho.parent.mkdir(parents=True, exist_ok=True)
         caminho.write_text(json.dumps(conteudo, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     except (OSError, UnicodeError, json.JSONDecodeError) as exc:
@@ -1054,6 +1049,73 @@ def classificar_degrau(roteamento, modelo_nome=None, effort_nome=None):
     return "intermediário"
 
 
+def custo_e_degrau(secao, modelo, effort):
+    linhas = secao["linhas"]
+    tamanho = next((m[1].upper() for linha in linhas if (m := RE_TAMANHO.match(linha))), None)
+    roteamento = next((m[1].strip() for linha in linhas if (m := RE_ROTEAMENTO.match(linha))), None)
+    degrau = classificar_degrau(roteamento, modelo, effort)
+    custo = None
+    if modelo == "opencode grátis":
+        custo = 0
+    elif modelo is not None and effort is not None:
+        custo = PESOS_MODELO[modelo] * PESOS_EFFORT[effort] * PESOS_TAMANHO[tamanho or "M"]
+    return tamanho, roteamento, degrau, custo
+
+
+def contem_equipe(secao):
+    return any(nome.casefold() == "equipe" for nome, _ in campos_do_despacho(secao))
+
+
+def validar_conteudo_sub(texto, registro, destino):
+    comum, secoes = ler_despacho(texto)
+    if not secoes or contem_equipe({"linhas": comum.splitlines()}):
+        return False
+    soma = 0
+    for secao in secoes:
+        agente = secao["agente"]
+        if agente not in registro["equipe"] or contem_equipe(secao):
+            return False
+        _, _, modelo, effort = destino(agente)
+        _, _, degrau, custo = custo_e_degrau(secao, modelo, effort)
+        if custo is None or degrau == "pesado" or classificar_degrau(None, modelo, effort) == "pesado":
+            return False
+        soma += custo
+        if soma > registro["orcamento"]:
+            return False
+    return True
+
+
+def autorizador_sub(raiz, registros, destino, alertas):
+    alertados = set()
+
+    def autorizar(agente, ident, script):
+        registro = registros.get(agente)
+        if not registro or registro["id"] != ident:
+            return False
+        caminho = raiz / ".maestri" / "lideres.json"
+        try:
+            disco = json.loads(caminho.read_text(encoding="utf-8-sig"))
+            entrada = disco.get(agente) if isinstance(disco, dict) else None
+        except (OSError, UnicodeError, json.JSONDecodeError):
+            entrada = None
+        if not isinstance(entrada, dict) or entrada != registro or type(entrada["orcamento"]) is not int:
+            if alertas and agente not in alertados:
+                alertas.gravar("PERMISSAO_PENDENTE", agente, ident, "lideres.json alterado")
+                alertados.add(agente)
+            return False
+
+        arquivo = raiz / ".maestri" / "despachos" / f"{ident}-sub.md"
+        try:
+            if (raiz / script).resolve() != Path(__file__).resolve() or arquivo.resolve(strict=True) != arquivo:
+                return False
+            texto = arquivo.read_text(encoding="utf-8-sig")
+        except (OSError, UnicodeError, ValueError, RuntimeError):
+            return False
+        return validar_conteudo_sub(texto, registro, destino)
+
+    return autorizar
+
+
 def modelo_roteamento(roteamento):
     if not roteamento:
         return ""
@@ -1223,7 +1285,7 @@ def avaliar_equilibrio(exe, formacao, secoes, pools, resumo_custos=None, contas=
         agente, ident = secao["agente"], secao["id"] or "-"
         familia, pool, modelo_nome, effort_nome = destino(agente)
         motivo = next((m.group(1).strip() for linha in secao["linhas"] if (m := RE_MOTIVO_POOL.match(linha))), None)
-        tamanho = next((m.group(1).upper() for linha in secao["linhas"] if (m := RE_TAMANHO.match(linha))), None)
+        tamanho, roteamento, degrau, custo = custo_e_degrau(secao, modelo_nome, effort_nome)
         if tamanho is None:
             tamanho = "M"
             print(f"aviso: {agente} | {ident}: sem 'Tamanho: P|M|G' (usando M)")
@@ -1234,19 +1296,10 @@ def avaliar_equilibrio(exe, formacao, secoes, pools, resumo_custos=None, contas=
                     f"aviso: {agente} | {ident}: Tamanho: P com {len(caminhos)} caminhos distintos no corpo "
                     "(considere M ou quebrar)"
                 )
-        roteamento = next((m.group(1).strip() for linha in secao["linhas"] if (m := RE_ROTEAMENTO.match(linha))), None)
-        degrau = classificar_degrau(roteamento, modelo_nome, effort_nome)
-
-        if modelo_nome == "opencode grátis":
-            custo = 0
-        elif modelo_nome is None:
+        if modelo_nome is None:
             print(f"aviso: {agente} | {ident}: modelo não identificado (sem trava de custo)")
-            custo = None
-        elif effort_nome is None:
+        elif custo is None:
             print(f"aviso: {agente} | {ident}: effort não identificado para {modelo_nome} (sem trava de custo)")
-            custo = None
-        else:
-            custo = PESOS_MODELO[modelo_nome] * PESOS_EFFORT[effort_nome] * PESOS_TAMANHO[tamanho]
 
         if resumo_custos is not None:
             resumo_custos[agente] = (ident, custo, tamanho, degrau)
@@ -1573,7 +1626,7 @@ def enviar_tudo(exe, prompts, timeout, *, ids=None, relatorios=None, desde=0):
     return resultados
 
 
-def vigiar_envio(exe, relatorios, desde, ferramentas, maestro, canais, alertas, terminou):
+def vigiar_envio(exe, relatorios, desde, ferramentas, maestro, canais, alertas, terminou, *, autorizar_sub=None):
     # O CLI pode esperar pelo fim do turno dentro de ask --batch. Nesta fase só
     # observamos: o destravador continua a agir depois de conferir a entrega.
     faltam = dict(relatorios)
@@ -1593,7 +1646,8 @@ def vigiar_envio(exe, relatorios, desde, ferramentas, maestro, canais, alertas, 
                 pendente = False
                 if pedido:
                     decisao = classificar_comando(pedido.comando, maestro=maestro,
-                                                 pares=canais.get(agente, ()), tarefa=ident, terminal=agente)
+                                                 pares=canais.get(agente, ()), tarefa=ident, terminal=agente,
+                                                 autorizar_sub=autorizar_sub)
                     pendente = not {"aprovado": pedido.aprovar, "negado": pedido.negar}.get(decisao)
                 alertas.observar(agente, ident, texto, pedido, pendente)
             except Exception as exc:
@@ -1696,17 +1750,22 @@ def despachar(args, raiz, alertas):
     plano_claude = next((p["plano"].title() for p in pools
                          if p["via_claude"] == "Claude Code" and p["plano"]), "")
     medidores = dict.fromkeys(p["medidor"] for p in pools if p["provedor"].casefold() == "antigravity")
-    comandos_lider, telas_lider = {}, {}
+    comandos_lider = {}
     por_pool = {nome_pool(p): p for p in pools}
-    equipe_no_contexto = orcamento_sub is not None and any(
-        nome.casefold() == "equipe" for nome, _ in campos_do_despacho({"linhas": comum.splitlines()})
-    )
+    equipe_no_contexto = orcamento_sub is not None and contem_equipe({"linhas": comum.splitlines()})
+
+    def destino_lider(nome):
+        return destino_do_agente(
+            exe, formacao.get(nome, {}), plano_claude, medidores, comandos_lider, {},
+            nome, conta=contas.get(nome, ""), pools_por_nome=por_pool,
+        )
+
     for s in secoes:
         nome = s["agente"]
         if orcamento_sub is not None:
             if nome not in membros_sub:
                 bloqueios[nome] = "destino fora da equipe do Líder"
-            elif equipe_no_contexto or any(n.casefold() == "equipe" for n, _ in campos_do_despacho(s)):
+            elif equipe_no_contexto or contem_equipe(s):
                 bloqueios[nome] = "Equipe: não é permitida em sub-rodada"
             continue
         try:
@@ -1716,10 +1775,7 @@ def despachar(args, raiz, alertas):
             continue
         if equipe is None:
             continue
-        _, _, modelo, effort = destino_do_agente(
-            exe, formacao.get(nome, {}), plano_claude, medidores, comandos_lider, telas_lider,
-            nome, conta=contas.get(nome, ""), pools_por_nome=por_pool,
-        )
+        _, _, modelo, effort = destino_lider(nome)
         roteamento = next((m.group(1).strip() for linha in s["linhas"]
                            if (m := RE_ROTEAMENTO.match(linha))), None)
         degrau = classificar_degrau(roteamento, modelo, effort)
@@ -1818,6 +1874,7 @@ def despachar(args, raiz, alertas):
             alertas.gravar("ERRO", agente, ids[agente], motivo)
             prompts.pop(agente)
     registros_lideres = {}
+    criado = datetime.now(timezone.utc).isoformat()
     for agente, equipe in equipes.items():
         if agente not in prompts:
             continue
@@ -1828,7 +1885,8 @@ def despachar(args, raiz, alertas):
             alertas.gravar("ERRO", agente, ids[agente], motivo)
             prompts.pop(agente)
             continue
-        registros_lideres[agente] = {"id": ids[agente], **equipe}
+        registros_lideres[agente] = {"id": ids[agente], "equipe": equipe["membros"],
+                                    "orcamento": equipe["orcamento"], "criado": criado}
     erro_lideres = registrar_lideres(raiz, registros_lideres)
     if erro_lideres:
         for agente in registros_lideres:
@@ -1836,6 +1894,7 @@ def despachar(args, raiz, alertas):
             print(f"== {agente} ({ids[agente]}): NÃO ENVIADO, {erro_lideres}")
             alertas.gravar("ERRO", agente, ids[agente], erro_lideres)
             prompts.pop(agente, None)
+        registros_lideres.clear()
     if not prompts:
         resumir_conexoes_criadas(criadas)
         imprimir_equilibrio(retencoes, (), custos=custos_todas)
@@ -1850,11 +1909,13 @@ def despachar(args, raiz, alertas):
                 print(f"aviso: {arquivo.name} já existia e será sobrescrito pelo produtor; prefira um ID novo por rodada")
     inicio = time.time()
     canais_por_agente = {a: canal["pares"] for a, canal in canais.items()}
+    autorizar_sub = autorizador_sub(raiz, registros_lideres, destino_lider, alertas)
     terminou = threading.Event()
     vigia = None
     if relatorios:
         vigia = threading.Thread(target=vigiar_envio, args=(exe, relatorios, inicio, ferramentas, maestro,
-                                                           canais_por_agente, alertas, terminou))
+                                                           canais_por_agente, alertas, terminou),
+                                 kwargs={"autorizar_sub": autorizar_sub})
         vigia.start()
     try:
         resultados = enviar_tudo(exe, prompts, args.timeout * 60, ids=ids, relatorios=relatorios, desde=inicio)
@@ -1895,7 +1956,7 @@ def despachar(args, raiz, alertas):
         sem_relatorio = esperar_terminar(exe, pendentes, inicio, args.espera, prompts=prompts,
                                          ferramentas=ferramentas, log=log_permissoes,
                                          banners_anteriores=banners_anteriores, maestro=maestro,
-                                         canais=canais_por_agente, alertas=alertas)
+                                         canais=canais_por_agente, alertas=alertas, autorizar_sub=autorizar_sub)
         if sem_relatorio:
             print(f"aviso: sem relatório em {args.espera} min: {', '.join(sorted(sem_relatorio))}", flush=True)
 

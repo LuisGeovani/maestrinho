@@ -103,6 +103,42 @@ class TestLideres(unittest.TestCase):
             self.assertIn("Ausente", saida.getvalue())
             self.assertFalse((raiz / ".maestri" / "lideres.json").exists())
 
+    def test_batch_entrega_ao_destravador_o_registro_que_criou(self):
+        with tempfile.TemporaryDirectory() as pasta:
+            raiz = Path(pasta).resolve()
+            (raiz / "teste.md").write_text(
+                "### Lider | LID-1\nTamanho: P\nEquipe: Autor, Fonte | orçamento 40\n",
+                encoding="utf-8",
+            )
+            sub = raiz / ".maestri" / "despachos" / "LID-1-sub.md"
+            script = Path(batch.__file__).resolve()
+
+            def enviar_tudo(exe, lote, timeout, **kwargs):
+                sub.parent.mkdir()
+                sub.write_text("### Autor | T1\nTamanho: P\n", encoding="utf-8")
+                return {"Lider": ("ok", None)}
+
+            def esperar(exe, pendentes, desde, minutos, *, autorizar_sub, **kwargs):
+                self.assertTrue(autorizar_sub("Lider", "LID-1", str(script)))
+                caminho = raiz / ".maestri" / "lideres.json"
+                dados = json.loads(caminho.read_text(encoding="utf-8"))
+                dados["Lider"]["orcamento"] = 80
+                caminho.write_text(json.dumps(dados), encoding="utf-8")
+                self.assertFalse(autorizar_sub("Lider", "LID-1", str(script)))
+                pendentes["Lider"][0].write_text("STATUS: pronto\n", encoding="utf-8")
+                return set()
+
+            conexoes = [
+                subprocess.CompletedProcess([], 0, f'Connected "Lider" ↔ "{nome}".\n'.encode(), b"")
+                for nome in ("Autor", "Fonte")
+            ]
+            with patch.object(batch, "esperar_terminar", side_effect=esperar) as espera:
+                codigo, saida, _, _ = self.rodar(raiz, conectar=conexoes, enviar=enviar_tudo)
+            self.assertEqual(codigo, 0, saida)
+            espera.assert_called_once()
+            log = (raiz / ".maestri" / "alertas.log").read_text(encoding="utf-8")
+            self.assertIn(" teste PERMISSAO_PENDENTE Lider LID-1: lideres.json alterado\n", log)
+
     def test_lideres_basico_e_pesado_nao_sao_enviados(self):
         for modelo, esperado in (("Neon medium", "pesado"), ("Luna high", "básico")):
             with self.subTest(modelo=modelo), tempfile.TemporaryDirectory() as pasta:
@@ -290,14 +326,13 @@ class TestSubRodada(unittest.TestCase):
         enviar.assert_not_called()
 
     def test_duas_sondagens_passam_o_terminal_do_lider_ao_destravador(self):
-        comando = "python skills/maestro-equipe/scripts/maestri_batch.py .maestri/despachos/LID-1-sub.md"
+        comando = f'python "{Path(batch.__file__).resolve()}" .maestri/despachos/LID-1-sub.md'
         pedido = destravar.Pedido(comando, "Permission required", aprovar="1")
         terminou = Mock()
         terminou.wait.side_effect = [False, True]
         terminou.is_set.return_value = False
         alertas = Mock()
         with (
-            patch.object(destravar, "carregar_lideres", return_value=json.loads(self.registros.read_text())),
             patch.object(batch, "classificar_comando", wraps=destravar.classificar_comando) as classificar,
             patch.object(batch.subprocess, "run", return_value=subprocess.CompletedProcess([], 0)) as cli,
             patch.object(batch, "sondar_tela", return_value="menu"),
@@ -306,12 +341,55 @@ class TestSubRodada(unittest.TestCase):
         ):
             self.assertEqual(batch.tratar_permissao(
                 "maestri", "Lider", pedido, self.maestri / "permissoes.log", maestro="Maestro", tarefa="LID-1",
+                autorizar_sub=lambda terminal, ident, script: (terminal, ident) == ("Lider", "LID-1"),
             ), "aprovado")
             batch.vigiar_envio("maestri", {"Lider": (self.raiz / "LID-1.md", None)}, 0,
-                               {}, "Maestro", {}, alertas, terminou)
+                               {}, "Maestro", {}, alertas, terminou,
+                               autorizar_sub=lambda terminal, ident, script: (terminal, ident) == ("Lider", "LID-1"))
         self.assertEqual([c.kwargs["terminal"] for c in classificar.call_args_list], ["Lider", "Lider"])
         self.assertEqual(cli.call_args.args[0], ["maestri", "ask", "Lider", "--raw", "1"])
         alertas.observar.assert_called_once_with("Lider", "LID-1", "menu", pedido, False)
+
+    def test_autorizacao_do_maestro_valida_o_sub_e_recusa_registro_adulterado(self):
+        arquivo = self.maestri / "despachos" / "LID-1-sub.md"
+        arquivo.parent.mkdir()
+        registro = {"id": "LID-1", "equipe": ["Autor", "Fonte", "Pesado"], "orcamento": 40}
+        self.registros.write_text(json.dumps({"Lider": registro}), encoding="utf-8")
+        alertas = batch.Alertas(self.maestri / "alertas.log", "LID-R1", 2, 10)
+        modelos = {"Autor": "sol", "Fonte": "hydrogen", "Pesado": "astra"}
+
+        def destino(agente):
+            return "GPT", "Codex", modelos.get(agente), "medium"
+
+        autorizar = batch.autorizador_sub(self.raiz.resolve(), {"Lider": registro}, destino, alertas)
+        script = Path(batch.__file__).resolve()
+        pedido = destravar.Pedido(f'python "{script}" .maestri/despachos/LID-1-sub.md',
+                                  "Permission required", aprovar="1", negar="2")
+        log = self.maestri / "permissoes.log"
+        valido = "### Autor | T1\nTamanho: P\n"
+        casos = [
+            (valido, "aprovado"),
+            ("### Fora | T1\nTamanho: P\n", "negado"),
+            (valido + "### Fonte | T2\nTamanho: P\n", "negado"),
+            ("### Pesado | T1\nTamanho: P\nRoteamento: Sol low\nPesado: Conselho — exemplo.\n", "negado"),
+            (valido + "Equipe: Fonte, Pesado | orçamento 1\n", "negado"),
+            ("Equipe: Fonte, Pesado | orçamento 1\n" + valido, "negado"),
+        ]
+        with (patch.object(batch.subprocess, "run", return_value=subprocess.CompletedProcess([], 0)) as cli,
+              redirect_stdout(io.StringIO())):
+            for texto, esperado in casos:
+                with self.subTest(texto=texto):
+                    arquivo.write_text(texto, encoding="utf-8")
+                    self.assertEqual(batch.tratar_permissao(
+                        "maestri", "Lider", pedido, log, autorizar_sub=autorizar,
+                    ), esperado)
+                    self.assertEqual(cli.call_args.args[0][-1], "1" if esperado == "aprovado" else "2")
+            arquivo.write_text(valido + "### Fonte | T2\nTamanho: P\n", encoding="utf-8")
+            self.registros.write_text(json.dumps({"Lider": dict(registro, orcamento=100)}), encoding="utf-8")
+            self.assertEqual(batch.tratar_permissao("maestri", "Lider", pedido, log, autorizar_sub=autorizar), "negado")
+            self.assertEqual(cli.call_args.args[0][-1], "2")
+        linha = alertas.caminho.read_text(encoding="utf-8")
+        self.assertRegex(linha, r"^\d{2}:\d{2}:\d{2} LID-R1 PERMISSAO_PENDENTE Lider LID-1: lideres\.json alterado\n$")
 
 
 if __name__ == "__main__":

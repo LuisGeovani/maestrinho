@@ -251,7 +251,7 @@ class TestCanais(unittest.TestCase):
             sondou = threading.Event()
             primeira_sondagem = batch.vigiar_envio
 
-            def vigiar(exe, relatorios, desde, ferramentas, maestro, canais, alertas, terminou):
+            def vigiar(exe, relatorios, desde, ferramentas, maestro, canais, alertas, terminou, **kwargs):
                 class PrimeiraSondagem:
                     is_set = terminou.is_set
 
@@ -261,7 +261,8 @@ class TestCanais(unittest.TestCase):
                             return False
                         return terminou.wait(segundos)
 
-                primeira_sondagem(exe, relatorios, desde, ferramentas, maestro, canais, alertas, PrimeiraSondagem())
+                primeira_sondagem(exe, relatorios, desde, ferramentas, maestro, canais, alertas, PrimeiraSondagem(),
+                                   **kwargs)
 
             observar = batch.Alertas.gravar
             alerta_gravado = threading.Event()

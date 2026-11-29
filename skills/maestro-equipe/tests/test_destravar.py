@@ -353,19 +353,12 @@ class TestLiderDeFrente(unittest.TestCase):
     SUB = ".maestri/despachos/{}-sub.md"
     SCRIPT = "skills/maestro-equipe/scripts/maestri_batch.py"
 
-    def setUp(self):
-        pasta = tempfile.TemporaryDirectory()
-        self.addCleanup(pasta.cleanup)
-        self.raiz = Path(pasta.name)
-        self.maestri = self.raiz / ".maestri"
-        self.maestri.mkdir()
+    def classificar(self, comando, terminal, autorizar=True):
+        def validar(agente, ident, script):
+            return (agente, ident) == ("Sol", "R1")
 
-    def gravar_lideres(self, dados):
-        (self.maestri / "lideres.json").write_text(json.dumps(dados), encoding="utf-8")
-
-    def classificar(self, comando, terminal):
-        with patch.object(destravar.Path, "cwd", return_value=self.raiz):
-            return classificar_comando(comando, maestro="Maestro", terminal=terminal)
+        return classificar_comando(comando, maestro="Maestro", terminal=terminal,
+                                   autorizar_sub=validar if autorizar else None)
 
     def comando(self, ident, script=None, aspas=False):
         script = script or self.SCRIPT
@@ -373,33 +366,24 @@ class TestLiderDeFrente(unittest.TestCase):
         return f"python {caminho} {self.SUB.format(ident)}"
 
     def test_lider_com_entrada_e_arquivo_proprio_e_aprovado(self):
-        self.gravar_lideres({"Sol": {"id": "R1", "equipe": ["Lua"], "orcamento": 10,
-                                     "criado": "2026-11-29T15:00:00+00:00"}})
         for comando in (self.comando("R1"), self.comando("R1", aspas=True),
                         self.comando("R1", r"C:\proj\skills\maestro-equipe\scripts\maestri_batch.py", aspas=True)):
             with self.subTest(comando=comando):
                 self.assertEqual(self.classificar(comando, "Sol"), "aprovado")
 
     def test_mesmo_lider_com_outro_arquivo_e_negado(self):
-        self.gravar_lideres({"Sol": {"id": "R1", "equipe": ["Lua"], "orcamento": 10}})
         for ident in ("R2", "R1-T2", "R1-sub"):
             with self.subTest(ident=ident):
                 self.assertEqual(self.classificar(self.comando(ident), "Sol"), "negado")
 
     def test_terminal_sem_entrada_e_negado(self):
-        self.gravar_lideres({"Sol": {"id": "R1", "equipe": ["Lua"], "orcamento": 10}})
         self.assertEqual(self.classificar(self.comando("R1"), "Musgo"), "negado")
         self.assertEqual(self.classificar(self.comando("R1"), None), "negado")
 
-    def test_sem_lideres_json_ou_invalido_e_negado(self):
-        self.assertEqual(self.classificar(self.comando("R1"), "Sol"), "negado")
-        (self.maestri / "lideres.json").write_text("{ não é json", encoding="utf-8")
-        self.assertEqual(self.classificar(self.comando("R1"), "Sol"), "negado")
-        (self.maestri / "lideres.json").write_text('["Sol"]', encoding="utf-8")
-        self.assertEqual(self.classificar(self.comando("R1"), "Sol"), "negado")
+    def test_sem_autorizador_do_maestro_e_negado(self):
+        self.assertEqual(self.classificar(self.comando("R1"), "Sol", autorizar=False), "negado")
 
     def test_comando_encadeado_ou_outro_script_nao_usa_a_regra_do_lider(self):
-        self.gravar_lideres({"Sol": {"id": "R1", "equipe": ["Lua"], "orcamento": 10}})
         for comando in (self.comando("R1") + "; git status", self.comando("R1") + " && git status"):
             with self.subTest(comando=comando):
                 self.assertEqual(self.classificar(comando, "Sol"), "pendente")

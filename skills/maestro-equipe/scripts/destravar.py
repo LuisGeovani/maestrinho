@@ -1,9 +1,7 @@
 """Reconhece pedidos de shell e banners de abertura nas telas do Maestri."""
 
-import json
 import re
 from dataclasses import dataclass
-from pathlib import Path
 
 from configurar_antigravity import REGRAS_ALLOW, REGRAS_DENY, SEG
 
@@ -168,33 +166,7 @@ def pedido_permissao(texto, cli):
     return None
 
 
-def carregar_lideres(base=None):
-    """Lê .maestri/lideres.json subindo a partir de base (padrão: cwd). Ausente ou inválido = {}."""
-    pasta = Path(base) if base is not None else Path.cwd()
-    for atual in (pasta, *pasta.parents):
-        arquivo = atual / ".maestri" / "lideres.json"
-        if not arquivo.is_file():
-            continue
-        try:
-            dados = json.loads(arquivo.read_text(encoding="utf-8-sig"))
-        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
-            return {}
-        return dados if isinstance(dados, dict) else {}
-    return {}
-
-
-def lider_da_sub(terminal, ident, lideres=None):
-    """Só o Líder registrado com esse ID pode disparar a própria sub-rodada."""
-    if not terminal or not ident:
-        return False
-    dados = carregar_lideres() if lideres is None else lideres
-    if not isinstance(dados, dict):
-        return False
-    entrada = dados.get(terminal)
-    return isinstance(entrada, dict) and entrada.get("id") == ident
-
-
-def classificar_comando(comando, *, maestro=None, pares=(), tarefa=None, terminal=None, lideres=None):
+def classificar_comando(comando, *, maestro=None, pares=(), tarefa=None, terminal=None, autorizar_sub=None):
     if comando.rstrip().endswith(("…", "...")):
         return "pendente"
     if RE_MAESTRI.match(comando):
@@ -217,10 +189,10 @@ def classificar_comando(comando, *, maestro=None, pares=(), tarefa=None, termina
         return "pendente"
     if any(regra.fullmatch(normalizado) for regra in DENY):
         return "negado"
-    if (sub := RE_SUB_BATCH.fullmatch(comando)) and any(
-            (caminho or "").replace("\\", "/").endswith("scripts/maestri_batch.py")
-            for caminho in sub.groups()[:3]):
-        return "aprovado" if lider_da_sub(terminal, sub[4], lideres) else "negado"
+    if sub := RE_SUB_BATCH.fullmatch(comando):
+        script = next(caminho for caminho in sub.groups()[:3] if caminho is not None)
+        if script.replace("\\", "/").endswith("scripts/maestri_batch.py"):
+            return "aprovado" if autorizar_sub and autorizar_sub(terminal, sub[4], script) else "negado"
     if ((not maestro or terminal != maestro) and RE_BATCH_INVOCATION.fullmatch(comando)
             and not RE_CONTROLE.search(comando)):
         return "negado"
