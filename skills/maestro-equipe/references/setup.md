@@ -23,77 +23,15 @@ Faça backup das configurações e instruções existentes antes de instalar ou 
 
 Na raiz, para gerar ou atualizar somente código local, rode `graphify extract . --code-only` (AST local, sem chave de API; sem extração semântica) e depois `graphify cluster-only . --no-label` para gerar `graphify-out/graph.json` e `graphify-out/GRAPH_REPORT.md`. Não use extração semântica: ela pode enviar conteúdo ao modelo. Inclua `graphify-out/` no `.gitignore`. Após cada rodada com código integrado, despache ao Batedor a atualização por esses comandos; se o grafo faltar ou estiver desatualizado, registre a limitação e atualize antes de confiar nele.
 
-## 2. Presets: um por modelo, nunca por projeto
+## 2. Presets e formação
 
-Presets são **globais** (valem em todos os workspaces). Não grave o caminho do projeto neles: o projeto vem do papel. Ao recrutar com `--role`, o agente abre em `<RAIZ>/.maestri/roles/<id>/`, então **`--add-dir ../../..` aponta para a raiz do projeto em qualquer projeto** (testado no Claude Code e no Antigravity).
+Presets são globais: use um preset básico por ferramenta, sem caminho de projeto e sem definir modelo ou nível de raciocínio como padrão. Com papel, `--add-dir ../../..` aponta para a raiz do projeto; no Codex preserve as variáveis `MAESTRI_*` da seção 6. Não crie combinações de modelo e nível como presets.
 
-| Preset | Comando | Peso do par `[incerto]` / uso |
-|---|---|---|
-| Haiku | `claude --model haiku --effort medium --add-dir ../../..` | 2 · Batedor no Claude Code |
-| Sonnet | `claude --model sonnet --effort medium --add-dir ../../..` | 40 · generalista Claude Code (quando Agy indisponível) |
-| Opus | `claude --model opus --effort medium --add-dir ../../..` | 80 · sob demanda (Conselho/N3 de risco; `high` só via `recruit --command --replace` com avaliação) |
-| Agy Flash | `agy --model gemini-3.8-flash-low --add-dir ../../..` | 1 · triagem N0 (medidor desconhecido até confirmação; outros efforts via `--command`) |
-| Agy Hydrogen Low | `agy --model gemini-4-hydrogen-low --add-dir ../../..` | 15 · Batedor N0–N1, levantamento barato |
-| Agy Hydrogen | `agy --model gemini-4-hydrogen-medium --add-dir ../../..` | 30 · Volume de código/UI bem especificado, fatias `P`/`M` e QA visual barato |
-| Agy Hydrogen High | `agy --model gemini-4-hydrogen-high --add-dir ../../..` | 60 · sob demanda (leve e barato: entra quando lógica/depuração de muitos passos justificar) |
-| Agy Argon | `agy --model gemini-4-argon-medium --add-dir ../../..` | 30 · tarefa longa de cuidado em `medium` (teto semanal próprio) |
-| Agy Neon | `agy --model gemini-4-neon-medium --add-dir ../../..` | 60 · especificação curta, julgamento/contexto amplo e MCP Lazy (`high` só sob demanda via `recruit --command --replace`) |
-| Agy Orchestrator Neon | `agy --model gemini-pro-orchestrator-neon --add-dir ../../..` | fixo · multi-arquivo sob demanda |
-| Agy Sonnet | `agy --model claude-sonnet-5-5-medium --add-dir ../../..` | 40 · Volume/revisão cruzada no Antigravity |
-| Agy Opus | `agy --model claude-opus-5-5-medium --add-dir ../../..` | 80 · sob demanda (Conselho/N3 de risco no Agy; `high` só via `recruit --command --replace` com avaliação) |
-| Codex Luna | `codex -m gpt-6-luna -c model_reasoning_effort=high --add-dir ../../..` + variáveis `MAESTRI_*` ([§6](#6-codex)) | 4 · scripts/checagens N0–N1 com teste (`high` em modelo leve, peso 1) |
-| Codex Terra | `codex -m gpt-6.1-terra -c model_reasoning_effort=low --add-dir ../../..` + variáveis `MAESTRI_*` ([§6](#6-codex)) | 10 · triagem/leitura rápida (`medium` via `--command` para texto) |
-| Codex Sol | `codex -m gpt-6.2-sol -c model_reasoning_effort=medium --add-dir ../../..` + variáveis `MAESTRI_*` ([§6](#6-codex)) | 40 · código por spec, verificação com shell e revisão |
-| Codex Astra | `codex -m gpt-6.2-astra -c model_reasoning_effort=medium --add-dir ../../..` + variáveis `MAESTRI_*` ([§6](#6-codex)) | 160 · sob demanda (Conselho/N3 de risco/escalada; `high` só via `recruit --command --replace` com avaliação) |
-| OpenCode Gratis | `$env:OPENCODE_CONFIG="<SKILL>/maestro/opencode-gratis.json"; opencode --standalone` (seção 7) | 0 · Batedor custo zero (não sensível) |
+Terminal = modelo + ferramenta + conta. Anote em `.maestri/equipe.md` modelo, ferramenta, conta, família e perfis (`documentos.md`). O Maestro escolhe o effort de cada tarefa em `Roteamento:`; o batch o ajusta antes do envio e confere o rodapé (`roteamento.md` §3). Em tarefa em andamento, mudar o valor exige correção `-C1` com o novo effort.
 
-```
-maestri preset create "Haiku" --command "claude --model haiku --effort medium --add-dir ../../.." --quick-start off
-```
+Forme a equipe com os modelos aptos dos planos disponíveis e OpenCode grátis; mantenha outra família qualificada para revisão. Escolha modelos pesados para N3 de risco, Conselho, escalada ou MCP Lazy conforme `roteamento.md`. Na família Claude, Sonnet e Opus rodam primeiro no Antigravity se houver cota; Haiku e recursos exclusivos vão ao Claude Code. Se Antigravity estiver indisponível, mantenha no máximo um produtor Claude Code generalista; volte ao Antigravity no reset. Se faltar família qualificada para revisão, avise e registre pendência.
 
-- **Família Claude (única regra parcial):** aplique a árvore de decisão do `SKILL.md` (sem família favorita; o passo 5 só ordena dentro da família Claude depois que Claude foi escolhido e não desempata o passo 4). O modelo pedido roda no Antigravity (`Agy Sonnet` / `Agy Opus`, pool "Claude and GPT", com shell sob aprovação) se ele existir lá e houver cota; **Haiku** e recursos exclusivos (`--chrome`) vão direto ao Claude Code (Pro utilizável). Sonnet/Opus só vão ao Claude Code se "Claude and GPT" estiver vetado/indisponível e o Pro estiver utilizável, sujeitos às mesmas travas `RETIDO (equilíbrio)` e `RETIDO (custo)` de `roteamento.md` §4. Volte ao Antigravity no reset.
-- `../../..` só vale com `--role`. Sem papel, o agente abre na pasta do workspace: use `--dir <RAIZ>` e nenhum `--add-dir`.
-- Presets antigos com caminho de projeto fixo continuam funcionando, mas pare de criar novos; prefira os genéricos. Use nomes que não colidam com presets antigos (ex.: "Haiku" em vez de um "Claude Haiku" que já aponta para outro projeto).
-- **Preset com caminho fixo:** o `inventario.py` lista, uma linha por preset, os que têm `--add-dir`/`--dir` com caminho absoluto (ou do diretório pessoal), que quase sempre é de outro projeto. Corrija com `maestri preset set "<Nome>" --command "<comando genérico da tabela acima>"` (ou crie o genérico e apague o antigo) e reabra os terminais que o usam com `recruit --replace`. `--dir <RAIZ>` de um preset sem papel é uso legítimo: o aviso só pede que você confirme que a pasta é deste projeto.
-- Presets de produtor podem ficar fora do Quick Start (`--quick-start off`): quem os usa é o Maestro. O Quick Start tem limite; se estiver cheio, o preset novo não aparece lá, mas funciona no `--preset`.
-- **Effort fixo por terminal e escalada sob demanda:** não troque effort no meio do chat (quebra o cache). Para abrir um par pesado em `high` sob demanda (ex.: `Neon high`, `Astra high`, `Opus high` quando a avaliação do par em `roteamento.md` justificar), use `recruit` com `--command` e `--replace` e volte ao par base (ou dispense) ao terminar: `maestri recruit "<Nome>" --preset "Agy Neon" --command "agy --model gemini-4-neon-high --add-dir ../../.." --role "Papel" --replace "<Nome>"`.
-- IDs de modelo mudam: confira no `inventario.py` (para o Antigravity, `agy models`) antes de criar.
-- Nunca `--dangerously-skip-permissions` (agy) nem `--yolo` (codex) num preset de produtor.
-
-### Formação padrão (pares deliberados com effort fixo)
-
-Proponha, confirme e anote em `.maestri/equipe.md` (incluindo a coluna **Peso do par**, `documentos.md`) uma formação fixa com **effort fixo por terminal em pares deliberados**, evitando terminais pesados em `high` ociosos (**pesado** = Neon, Opus, Astra, Fable; **leve** = Hydrogen, Argon, Sol, Sonnet, Terra, Luna, Haiku, Flash, OpenCode). Efforts por tipo de dificuldade em `roteamento.md` §3; pesos `[incerto]` em `modelos.md`.
-
-**Com três planos pagos (Claude, Gemini e Codex) + OpenCode grátis: 10 vagas fixas em pares deliberados (Hydrogen high, pesados em `high` e Conselho/N3 entram sob demanda e saem depois).**
-
-| Família | Par fixo (modelo · effort) | Peso do par `[incerto]` | Preset | Função típica |
-|---|---|---|---|---|
-| Abertos | OpenCode grátis | 0 | OpenCode Gratis | Batedor de custo zero (não sensível): leitura, triagem, resumo e testes fechados |
-| Claude | Haiku 5.5 · medium | 2 | Haiku | Batedor no Claude Code (shell, conversão, URL, verificação de fonte) quando o Pro não estiver retido |
-| GPT | Luna · high | 4 | Codex Luna | Batedor N0–N1: script utilitário, config e checagem fechada com teste (`high` em modelo leve, peso 1) |
-| GPT | Terra · low | 10 | Codex Terra | Batedor de leitura/triagem rápida (`medium` via `--command` para texto/visão) |
-| Gemini | Hydrogen · low | 15 | Agy Hydrogen Low | Batedor N0–N1 Gemini: levantamento/resumo barato, leitura, checagem |
-| Gemini | Hydrogen · medium | 30 | Agy Hydrogen | Volume de código/UI bem especificado, fatias `P`/`M`, QA visual barato e pesquisa ampla |
-| Gemini | Argon · medium | 30 | Agy Argon | Tarefa longa de cuidado (`Volume de cuidado`), redação e revisão de texto/diff, poupando o teto próprio |
-| GPT | Sol · medium | 40 | Codex Sol | Volume de código por spec, fatias, verificação de fonte com shell e revisão de outra família |
-| Claude | Sonnet 5.5 · medium | 40 | Agy Sonnet | Volume, revisão quando autor ≠ Claude e equilíbrio permite, QA visual (no Antigravity) |
-| Gemini | Neon · medium | 60 | Agy Neon | Degrau pesado: N3 de risco, Conselho, escalada ou MCP Lazy; exige `Pesado:` |
-
-- **Pesados em `high` e modelos de Conselho/N3 — SOB DEMANDA (`recruit --command ... --replace`, e saem depois):** `Neon high` (peso 120), `Astra medium/high` (peso 160/320), `Opus 5.5 medium/high` (`Agy Opus` ou Claude Code, peso 80/160) e `Fable` (escalada extrema) **não ficam fixos em `high`**. Entram sob demanda com `recruit --command ... --replace` somente quando a avaliação do par (`roteamento.md` Princípio 3) justificar (Conselho N4, N3 de risco ou escalada), e voltam ao par base (ou são dispensados) ao terminar.
-- **Onde rodam os modelos Claude e limite no Claude Code:** quando a escolha for Claude, Sonnet e Opus rodam primeiro no Antigravity (`Agy Sonnet` e `Agy Opus`, pool "Claude and GPT") se houver cota; **Haiku** (não existe no Antigravity) e eventual terminal com recurso exclusivo (`--chrome` logado, quando CLI/API com shell e Portal do Maestri não atendem) vão direto ao Claude Code (Pro utilizável). Quando Sonnet/Opus não puderem rodar no Antigravity (bloqueio ou ausência do plano), mantenha **no máximo um produtor Claude Code generalista**: por custo/cota no Claude Pro compartilhado com o Maestro, **Sonnet `medium`** (peso 40) ocupa a vaga fixa e **Opus** (peso 80/160) entra só sob demanda (`recruit --command ... --replace`) e sai depois. Terminal mantido por recurso exclusivo (Chrome, SSH/LAN) não conta no limite enquanto só recebe tarefas que exigem o recurso; se receber tarefa geral, ele é o generalista. No reset, volte ao Antigravity.
-- **Extras sob demanda:** `Agy Hydrogen High` (`high`, peso 60 — leve e barato; entra quando lógica/depuração de muitos passos justificar), `Sol low` (se precisar de fatia GPT trivial sob demanda), `Agy Orchestrator Neon` para tarefa multi-arquivo elegível no Antigravity, com `Pesado:` e `Agy Flash` separado para triagem textual N0 após confirmação do medidor.
-- **Com menos planos:** monte a equipe com os pares deliberados dos planos disponíveis mais o OpenCode grátis, mantendo effort fixo por terminal e pesados em `high` apenas sob demanda. Aplique a mesma ordem de decisão e o limite de produtores no Claude Code. Se faltar outra família qualificada para revisar, avise o usuário e registre a revisão como pendente.
-
-### Manutenção da formação
-
-**Cache:** regenere papéis e use `recruit --replace` só entre rodadas e quando necessário; reiniciar exige carregar de novo o contexto. Veja `roteamento.md` §6.
-
-- **Revisão a cada sessão:** compare `.maestri/equipe.md` (incluindo a coluna **Peso do par**) com a formação padrão; recrute o par que falta, reverta ou dispense terminais pesados em `high` abertos sob demanda em rodadas anteriores e corte o excesso (mais de um generalista no Claude Code ou dois terminais do mesmo par e função sem trabalho paralelo real).
-- **Por que manter terminal parado:** terminal ocioso não gasta tokens; manter pares deliberados com effort fixo evita trocas de modelo ou effort no meio da conversa (o efeito no cache depende da ferramenta) e deixa o par barato sempre à mão.
-- **Ocioso não é sobra:** terminal básico parado por várias rodadas indica que o Maestro está pulando o degrau mínimo. Confira a linha "Despachos nas últimas 5 h por família" do `cotas.py`.
-- **Recurso exclusivo fica:** terminal com Chrome, SSH/LAN ou Portal conectado permanece mesmo ocioso; anote o recurso na coluna Perfis de `equipe.md`.
-- **Substituição temporária:** quando um pool bloqueia, troque o terminal afetado pelo modelo que falta na formação (ex.: Opus no Claude Code vira Astra no Codex), em vez de manter um generalista caro no Claude Pro; anote em `equipe.md` a data do reset e, nela, recrute de novo o terminal original.
-- **Como trocar:** rode `criar_papel.py --aplicar` com o modelo novo, depois `maestri recruit "Nome" --preset "<preset>" --replace "Nome"` e atualize `equipe.md` na hora (o banner com o modelo some com o uso). Se o classificador do Claude Code bloquear o `--replace`, peça a aprovação ao usuário.
+Revise a formação a cada sessão, corte duplicação sem trabalho paralelo e mantenha recursos exclusivos registrados em Perfis. Quando mudar o modelo ou a conta, atualize `equipe.md`; reiniciar um terminal exige reenviar seu contexto. Confira IDs disponíveis com `inventario.py` e não use `--dangerously-skip-permissions` nem `--yolo` em produtor.
 
 ## 3. Papéis
 
@@ -102,7 +40,7 @@ Papéis são do workspace atual. Modelos em `papeis.md`. Dois terminais com o **
 Monte o papel com o script (monta o texto a partir dos blocos de `papeis.md`, sem copiar o texto para o script):
 
 ```
-python <SKILL>/scripts/criar_papel.py "<Nome>" --projeto "<Projeto>" --raiz "<RAIZ>" --modelo "<Modelo>" --effort <e> --familia <Claude|Gemini|GPT|aberto> --perfis "<Batedor,Volume,...>" [--pastas "..."] [--entrega "<pasta>"] [--ferramenta agy|codex|opencode] [--aplicar]
+python <SKILL>/scripts/criar_papel.py "<Nome>" --projeto "<Projeto>" --raiz "<RAIZ>" --modelo "<Modelo>" --familia <Claude|Gemini|GPT|aberto> --perfis "<Batedor,Volume,...>" [--pastas "..."] [--entrega "<pasta>"] [--ferramenta agy|codex|opencode] [--aplicar]
 ```
 
 - Grava `<RAIZ>/.maestri/papeis/<Nome>.md` (UTF-8 sem BOM). Sem `--aplicar`, só grava e mostra o resumo; revise e rode de novo com `--aplicar`.
@@ -120,16 +58,16 @@ maestri role show "Nome do papel"
 ## 4. Recrutar
 
 ```
-maestri recruit "<Codinome>" --preset "<preset por modelo>" --role "<papel>"
+python <SKILL>/scripts/recrutar.py <Nome> --ferramenta <ferramenta> --modelo <modelo> --effort <effort>
 ```
 
-Depois de recrutar, para cada terminal:
+O script usa o preset básico; o valor informado na abertura não define as tarefas posteriores. Depois de recrutar, para cada terminal:
 1. Espere ~15 s e rode `maestri check "<Codinome>"`. Confira: **modelo, effort, conta/plano e pasta** (`.maestri/roles/<id>` deste projeto). Anote a linha do terminal em `.maestri/equipe.md` (`documentos.md`): no Claude Code o modelo só aparece no banner do topo, que some depois do primeiro trabalho, e o `maestri list` não mostra modelo.
 2. **Confiança de pasta** (Antigravity e Codex perguntam na primeira vez em cada pasta de papel; o Claude Code não perguntou): o `maestri_batch.py` aprova sozinho quando a pasta é de papel do Maestri (`.maestri/roles/<id>`) e o "sim" já está destacado; não pergunte ao usuário. Na mão: `maestri ask "<Codinome>" --raw "\r"` e confira com `check` (o retorno do `--raw` pode mostrar a tela antiga). Pasta fora de `.maestri/roles`: não aprove sem olhar.
 3. Avisos no banner (regra inválida, MCP sem autenticação, cota baixa): anote; os de cota viram decisão de roteamento.
 4. Só então o primeiro despacho. Despachar para quem ainda está abrindo perde o Enter ou corta o texto (testado); o `maestri_batch.py` já espera a tela ficar pronta, mas um `maestri ask` direto não espera.
 
-Trocar o agente ou o modelo de um terminal sem perder conexões: `maestri recruit "<Codinome>" --preset P --replace "<Codinome>"` (aceita `--command`). O processo reinicia sem o histórico da ferramenta: reenvie o contexto. Dispense quem ficou ocioso por muito tempo: `maestri dismiss "<Codinome>"` (apaga o nó; para trocar, use `--replace`).
+Para trocar o agente ou modelo, use `scripts/recrutar.py` com a ferramenta, modelo e effort necessários e atualize a formação. O processo reinicia sem o histórico da ferramenta: reenvie o contexto. Dispense quem ficou ocioso por muito tempo: `maestri dismiss "<Codinome>"` (apaga o nó; para trocar, use `--replace`).
 
 Não crie band sem o usuário pedir, e não conecte produtores entre si: tudo passa pelo Maestro (exceto conexões feitas pelo batch para `Canais:`/`Ciclo direto:`, `comunicacao.md` §9; o revisor lê o relatório do autor pelo caminho do arquivo).
 
@@ -152,14 +90,14 @@ Não crie band sem o usuário pedir, e não conecte produtores entre si: tudo pa
 
 ## 6. Codex
 
-Os quatro presets Codex reutilizam o bloco `MAESTRI_*` abaixo na configuração do comando, pois o Codex não herda essas variáveis sozinho. Use o modelo e o effort da tabela de presets, mantendo todas as opções `shell_environment_policy.set.MAESTRI_*` do bloco.
+O comando Codex preserva o bloco `MAESTRI_*` abaixo, pois o Codex não herda essas variáveis sozinho. O recrutamento fornece modelo e valor inicial; cada despacho define seu próprio effort.
 
 ```
 codex -m <modelo> -c model_reasoning_effort=<effort> --add-dir ../../.. -c "shell_environment_policy.set.MAESTRI_PIPE='$env:MAESTRI_PIPE'" -c "shell_environment_policy.set.MAESTRI_TERMINAL_ID='$env:MAESTRI_TERMINAL_ID'" -c "shell_environment_policy.set.MAESTRI_WORKSPACE_ID='$env:MAESTRI_WORKSPACE_ID'" -c "shell_environment_policy.set.MAESTRI_DATA_DIR='$env:MAESTRI_DATA_DIR'" -c "shell_environment_policy.set.MAESTRI_CLI='$env:MAESTRI_CLI'"
 ```
 
 - Com `--role`, o Codex abre em `<RAIZ>/.maestri/roles/<id>/`. Use `--add-dir ../../..` para incluir a raiz do projeto, como nos outros presets com papel. Sem `--role`, omita essa opção.
-- O comando do preset roda no PowerShell no Windows (por isso `$env:`); em macOS/Linux use `$MAESTRI_PIPE` etc.
+- O comando de recrutamento roda no PowerShell no Windows (por isso `$env:`); em macOS/Linux use `$MAESTRI_PIPE` etc.
 - Sandbox no Windows: o sandbox elevado roda como outro usuário e não alcança a pasta do Maestri (doc de troubleshooting do Maestri). Opções: o modo sem sandbox que o usuário já usa, ou o sandbox não elevado em `[windows]` do `~/.codex/config.toml` `[incerto: nome exato do valor; confira em codex doctor]`. Libere comandos que começam com `maestri`.
 - Primeira vez numa pasta de papel: "Trust this folder?" (aprove com `--raw "\r"`).
 - O banner mostra a cota restante ("monthly limit: 8% left"): aplique as faixas da cota de `roteamento.md` §4.
@@ -190,7 +128,7 @@ Gera `maestro/settings.gerado.json` (hook que bloqueia ferramentas de trabalho) 
 
 ## Workspace copiado de outro projeto
 
-Sintoma: papéis citando outro projeto, presets com `--add-dir` de outra pasta, rodapé com caminho antigo. Correção (com ok do usuário): o Maestro refaz cada papel com `scripts/criar_papel.py ... --aplicar` (ele usa `role write` nos que já existem); troque os presets por modelo (seção 2) e reabra cada terminal com `recruit --replace`.
+Sintoma: papéis citando outro projeto, presets com `--add-dir` de outra pasta, rodapé com caminho antigo. Correção (com ok do usuário): o Maestro refaz cada papel com `scripts/criar_papel.py ... --aplicar` (ele usa `role write` nos que já existem); use os presets básicos (seção 2) e reabra cada terminal com `recruit --replace`.
 
 ## Problemas conhecidos
 

@@ -5,16 +5,14 @@
 O `maestri list` não mostra o modelo, e no Claude Code o modelo só aparece no banner do topo, que some depois que o terminal trabalha. Por isso a formação fica anotada:
 
 ```
-| Terminal | Ferramenta | Modelo · effort | Peso do par | Família | Perfis | Comando/preset |
-|---|---|---|---|---|---|---|
-| Brasa | Claude Code | Haiku 5.5 · medium | 2 | Claude | Batedor | preset "Haiku" |
-| Faísca | Antigravity | Gemini 4 Hydrogen · low | 15 | Gemini | Batedor | preset "Agy Hydrogen Low" |
-| Neblina | Antigravity | Gemini 4 Hydrogen · medium | 30 | Gemini | Volume / Fatias / UI | preset "Agy Hydrogen" |
-| Prisma | Antigravity | Gemini 4 Neon · medium | 60 | Gemini | Spec / Julgamento / MCP | preset "Agy Neon" |
-| Musgo | OpenCode | deepseek-v4.1-flash-free | 0 | aberto | Batedor (não sensível) | preset "OpenCode Gratis" |
+| Terminal | Ferramenta | Modelo | Conta | Família | Perfis |
+|---|---|---|---|---|---|
+| Brasa | Claude Code | Haiku 5.5 | Claude Pro | Claude | Batedor |
+| Neblina | Antigravity | Gemini 4 Hydrogen | Gemini | Gemini | Volume / Fatias / UI |
+| Musgo | OpenCode | deepseek-v4.1-flash-free | grátis | aberto | Batedor (não sensível) |
 ```
 
-`Peso do par` = `peso do modelo × multiplicador de effort` (valores `[incerto]` em `modelos.md`; **pesado** = Neon, Opus, Astra, Fable; **leve** = Hydrogen, Argon, Sol, Sonnet, Terra, Luna, Haiku, Flash, OpenCode). Atualize a linha a cada `recruit --replace` ou troca de modelo; `Hydrogen high` (leve, barato) e terminais pesados em `high` entram sob demanda e voltam ao par base ao terminar.
+Atualize a linha ao mudar modelo, ferramenta, conta ou perfis. Uma coluna `effort atual` é opcional e informativa; o Maestro decide o effort em `Roteamento:` a cada despacho. O custo do par é calculado para a tarefa (`modelos.md`), não é atributo da formação.
 
 ## Quadro da rodada (nota do Maestri, fichário "Rodadas"; só o Maestro escreve)
 

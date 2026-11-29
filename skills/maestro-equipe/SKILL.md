@@ -79,7 +79,7 @@ Aplique a **Árvore de decisão** acima. **↔** = candidatos aptos no mesmo deg
 | QA visual | Terra medium (imagens) ↔ Hydrogen medium/high ↔ Argon medium ↔ Sonnet 5.5 medium (QA crítico) |
 
 - **Travas do `maestri_batch.py`** (todos os provedores): veto → equilíbrio → modelo desconhecido → pesado → custo (≥ 100 e motivo válido) → quebra; detalhes em `roteamento.md` §4c.
-- **Linhas obrigatórias em todo despacho:** `Tamanho: P|M|G` (mede alteração; leitura ampla declarada à parte) e `Roteamento: <modelo> <effort> | custo <n> | mínimo apto` (no mínimo apto sem conflito) ou `| descartado: <par mais barato> porque <motivo>` (obrigatório se custo ≥ 100 ou houver alternativa real em conflito). Effort fixo por terminal; nunca troque no meio da tarefa. Falha/parcial: diagnóstico antes de retentar (2x: escala por tipo de dificuldade). Paralelo só em trabalho independente (~15x tokens).
+- **Linhas obrigatórias em todo despacho:** `Tamanho: P|M|G` (mede alteração; leitura ampla declarada à parte) e `Roteamento: <modelo> <effort> | custo <n> | mínimo apto` (no mínimo apto sem conflito) ou `| descartado: <par mais barato> porque <motivo>` (obrigatório se custo ≥ 100 ou houver alternativa real em conflito). O Maestro decide o effort por tarefa; o batch o ajusta antes do envio. Mudar effort em tarefa em andamento exige nova correção `-C1` com o novo valor. Falha/parcial: diagnóstico antes de retentar (2x: escala por tipo de dificuldade). Paralelo só em trabalho independente (~15x tokens).
 
 ## Comunicação (o essencial; o resto em `references/comunicacao.md`)
 
@@ -103,6 +103,6 @@ Seu contexto é o mais caro da equipe. Respostas curtas e em tabela; leia só o 
 | `references/fluxos.md` | pipeline por tipo de pedido, paralelo, floors, Conselho, red team |
 | `references/comunicacao.md` | despacho, relatório, notificações, perguntas, permissões |
 | `references/prompts.md` | escrever o despacho por família (Gemini, Claude, GPT, abertos), revisão, consulta |
-| `references/setup.md` | inventário, presets por modelo, formação padrão, papéis (`scripts/criar_papel.py`), recrutar, Antigravity/Codex/OpenCode, kit, git, problemas conhecidos |
+| `references/setup.md` | inventário, presets básicos por ferramenta, formação padrão, papéis (`scripts/criar_papel.py`), recrutar, Antigravity/Codex/OpenCode, kit, git, problemas conhecidos |
 | `references/papeis.md` | texto dos papéis dos produtores (fonte do `criar_papel.py`) |
 | `references/documentos.md` | quadro, rodada, relatório, contexto, linhas para AGENTS.md/CLAUDE.md |
