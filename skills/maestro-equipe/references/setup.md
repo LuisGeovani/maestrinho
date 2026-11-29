@@ -19,6 +19,8 @@ Planos e cotas vêm do `inventario.py` e do `cotas.py`: não pergunte. Pergunte 
 
 Faça backup das configurações e instruções existentes antes de instalar ou registrar integrações. Fixe a versão: `uv tool install graphifyy==0.9.123`; sem uv, `python -m pip install --user graphifyy==0.9.123`. Registre cada cliente com `graphify install --platform claude`, `graphify install --platform codex` e `graphify install --platform opencode`; no Antigravity use `graphify antigravity install`, que também cria arquivos em `.agents/` no projeto.
 
+**PATH no Windows:** descubra a pasta Scripts com `python -c "import sysconfig;print(sysconfig.get_path('scripts','nt_user'))"` e faça backup de `[Environment]::GetEnvironmentVariable('Path','User')` em `.maestri/backup-path/path-usuario-<AAAAMMDD-HHMM>.txt`. Se a pasta não estiver no Path do usuário, acrescente-a com `[Environment]::SetEnvironmentVariable('Path', $atual + ';' + $scripts, 'User')`; nunca use `setx`, que trunca em 1024 caracteres. Reabra o Maestri para os terminais herdarem o PATH; enquanto isso, use `python -m graphify`.
+
 Na raiz, para gerar ou atualizar somente código local, rode `graphify extract . --code-only` (AST local, sem chave de API; sem extração semântica) e depois `graphify cluster-only . --no-label` para gerar `graphify-out/graph.json` e `graphify-out/GRAPH_REPORT.md`. Não use extração semântica: ela pode enviar conteúdo ao modelo. Inclua `graphify-out/` no `.gitignore`. Após cada rodada com código integrado, despache ao Batedor a atualização por esses comandos; se o grafo faltar ou estiver desatualizado, registre a limitação e atualize antes de confiar nele.
 
 ## 2. Presets: um por modelo, nunca por projeto
