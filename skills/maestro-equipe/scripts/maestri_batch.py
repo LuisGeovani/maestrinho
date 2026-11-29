@@ -139,7 +139,7 @@ RE_ARQUIVO_EXT = re.compile(
     re.I,
 )
 RE_SECAO = re.compile(r"^###\s+(.+?)\s*(?:\|\s*([A-Za-z0-9][\w.\-]*))?\s*$")
-RE_CAMPO_DESPACHO = re.compile(r"^[ \t]*(Canais|Ciclo direto|Autor):[ \t]*(.*)$", re.I)
+RE_CAMPO_DESPACHO = re.compile(r"^[ \t]*(Canais|Ciclo direto|Autor|Equipe):[ \t]*(.*)$", re.I)
 RE_PAR_CANAL = re.compile(r"\s*([^(),|]+?)\s*\(([^()]+)\)\s*(,|$)")
 RE_PERGUNTA_CANAL = re.compile(r"^## PERGUNTA [1-9][0-9]* \| .+ -> .+ \| .+$", re.M)
 RE_PERMISSAO = re.compile(
@@ -377,7 +377,7 @@ class Alertas:
 
 
 def tratar_permissao(exe, agente, pedido, log, *, maestro=None, pares=(), tarefa=None):
-    decisao = classificar_comando(pedido.comando, maestro=maestro, pares=pares, tarefa=tarefa)
+    decisao = classificar_comando(pedido.comando, maestro=maestro, pares=pares, tarefa=tarefa, terminal=agente)
     tecla = {"aprovado": pedido.aprovar, "negado": pedido.negar}.get(decisao)
     if not tecla:
         decisao = "pendente"
@@ -546,6 +546,17 @@ def agentes_list(texto):
     return agentes
 
 
+def maestro_na_listagem(texto):
+    secao = ""
+    for linha in texto.splitlines():
+        if re.match(r"^\S.*:\s*$", linha):
+            secao = linha.strip().rstrip(":").casefold()
+        elif secao == "you" and re.match(r'^\s*-\s+name:\s*"', linha):
+            campos = re.sub(r'"(?:\\.|[^"\\])*"', '""', linha)
+            return bool(re.search(r",\s*maestro:\s*true\s*(?:,|$)", campos))
+    return False
+
+
 def ler_despacho(texto):
     comum, secoes, atual = [], [], None
     for linha in texto.splitlines():
@@ -576,7 +587,7 @@ def ler_canais(secao, agentes, maestro, *, sem_rodape=False):
     campos = {}
     for nome, valor in campos_do_despacho(secao):
         chave = nome.casefold()
-        if chave == "autor":
+        if chave in ("autor", "equipe"):
             continue
         if chave in campos:
             raise ValueError(f"{nome} repetido")
@@ -632,6 +643,100 @@ def ler_canais(secao, agentes, maestro, *, sem_rodape=False):
         if autor not in pares:
             raise ValueError("o autor de Ciclo direto deve estar em Canais")
     return {"pares": pares, "max": maximo, "ciclo_direto": autor}
+
+
+def ler_equipe(secao, agentes, maestro, *, sem_rodape=False):
+    valores = [valor for nome, valor in campos_do_despacho(secao) if nome.casefold() == "equipe"]
+    if not valores:
+        return None
+    if len(valores) > 1:
+        raise ValueError("Equipe repetido")
+    if sem_rodape or not secao["id"]:
+        raise ValueError("Equipe exige ID e rodapé de relatório")
+    lista, separador, declaracao_orcamento = valores[0].partition("|")
+    if not separador:
+        raise ValueError("Equipe inválida (use Equipe: <T1>, <T2> | orçamento <n>)")
+    orcamento = re.fullmatch(r"\s*orçamento\s+([0-9]+)\s*", declaracao_orcamento, re.I)
+    if not orcamento:
+        raise ValueError("orçamento inválido em Equipe (use | orçamento <inteiro não negativo>)")
+    membros = [nome.strip() for nome in lista.split(",")]
+    if len(membros) < 2 or any(not nome for nome in membros):
+        raise ValueError("Equipe exige pelo menos dois membros separados por vírgula")
+    if len(set(membros)) != len(membros):
+        raise ValueError("membro repetido em Equipe")
+    for membro in membros:
+        if membro not in agentes or membro in {secao["agente"], maestro}:
+            raise ValueError(f"membro inválido em Equipe: {membro!r} (use outro produtor de maestri list)")
+        if membro.startswith("-") or not RE_ASK.fullmatch(f'maestri ask "{membro}" "pergunta"'):
+            raise ValueError(f"nome de membro incompatível com o comando do canal: {membro!r}")
+    return {"membros": membros, "orcamento": int(orcamento[1])}
+
+
+def rodape_lider(ident, equipe, raiz):
+    script = Path(__file__).resolve()
+    membros = ", ".join(equipe["membros"])
+    arquivo = (Path(".maestri") / "despachos" / f"{ident}-sub.md").as_posix()
+    linhas = [
+        "",
+        "LÍDER DE FRENTE",
+        "Leia o código necessário e divida a feature em fatias para a equipe, sem criar trabalho fora dela.",
+        f"Grave {arquivo} no molde PACIF, com Tamanho: e Roteamento: por fatia; "
+        "despache somente para: " + membros + ".",
+        "Escolha para cada fatia o menor degrau apto.",
+        f"Rode python {script} {arquivo} em background e espere os avisos.",
+        "Valide cada fatia com comando ou teste; não releia o diff linha a linha. Use Ciclo direto para corrigir.",
+        "Nunca use git, recruit, connect ou modelo pesado. Mantenha o custo total em "
+        f"até {equipe['orcamento']}.",
+        "Se exceder o orçamento ou chegar a um impasse, encerre com STATUS: bloqueado.",
+        "Ao concluir, grave um único relatório ao Maestro com a tabela fatia → terminal → custo → status.",
+        "",
+    ]
+    return "\n".join(linhas)
+
+
+def registrar_lideres(raiz, registros):
+    if not registros:
+        return None
+    caminho = raiz / ".maestri" / "lideres.json"
+    try:
+        if caminho.exists():
+            conteudo = json.loads(caminho.read_text(encoding="utf-8-sig"))
+            if not isinstance(conteudo, dict):
+                return f"{caminho} deve conter um objeto JSON"
+        else:
+            conteudo = {}
+        instante = datetime.now(timezone.utc).isoformat()
+        for lider, dados in registros.items():
+            conteudo[lider] = {
+                "id": dados["id"],
+                "equipe": dados["membros"],
+                "orcamento": dados["orcamento"],
+                "criado": instante,
+            }
+        caminho.parent.mkdir(parents=True, exist_ok=True)
+        caminho.write_text(json.dumps(conteudo, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+        return f"falha ao gravar {caminho}: {exc}"
+    return None
+
+
+def ler_lider_sub(raiz, terminal, arquivo):
+    try:
+        dados = json.loads((raiz / ".maestri" / "lideres.json").read_text(encoding="utf-8-sig"))
+    except (OSError, UnicodeError, json.JSONDecodeError):
+        dados = {}
+    entrada = dados.get(terminal) if isinstance(dados, dict) else None
+    if not isinstance(entrada, dict):
+        raise ValueError(f"{terminal!r} não está registrado em lideres.json")
+    ident, equipe, orcamento = (entrada.get(campo) for campo in ("id", "equipe", "orcamento"))
+    if (not isinstance(ident, str) or not re.fullmatch(r"[A-Za-z0-9][\w.-]*", ident)
+            or not isinstance(equipe, list) or not equipe or not all(isinstance(m, str) and m for m in equipe)
+            or type(orcamento) is not int or orcamento < 0):
+        raise ValueError(f"registro inválido para {terminal!r} em lideres.json")
+    esperado = f"{ident}-sub.md"
+    if Path(arquivo).name != esperado:
+        raise ValueError(f"sub-rodada de {terminal!r} exige o arquivo {esperado}")
+    return set(equipe), orcamento
 
 
 def rodape_canais(ident, agente, canal, raiz):
@@ -1080,7 +1185,8 @@ def familias_do_pool(nome, cota):
     return ()
 
 
-def avaliar_equilibrio(exe, formacao, secoes, pools, resumo_custos=None, contas=None, agentes_maestri=None):
+def avaliar_equilibrio(exe, formacao, secoes, pools, resumo_custos=None, contas=None, agentes_maestri=None,
+                      *, orcamento_sub=None):
     plano_claude = next((p["plano"].title() for p in pools
                          if p["via_claude"] == "Claude Code" and p["plano"]), "")
     medidores = dict.fromkeys(p["medidor"] for p in pools if p["provedor"].casefold() == "antigravity")
@@ -1096,6 +1202,7 @@ def avaliar_equilibrio(exe, formacao, secoes, pools, resumo_custos=None, contas=
     )
     destinos = {}
     comandos, telas, aceitas, retencoes = {}, {}, {}, []
+    soma = 0
 
     def destino(agente):
         if agente not in destinos:
@@ -1136,6 +1243,19 @@ def avaliar_equilibrio(exe, formacao, secoes, pools, resumo_custos=None, contas=
 
         if resumo_custos is not None:
             resumo_custos[agente] = (ident, custo, tamanho, degrau)
+
+        if orcamento_sub is not None:
+            soma += custo if custo is not None else 0
+            pesado = degrau == "pesado" or classificar_degrau(None, modelo_nome, effort_nome) == "pesado"
+            excedeu = soma > orcamento_sub
+            if pesado:
+                retencoes.append(f"RETIDO (pesado): {agente} | {ident}: sub-rodada limitada ao degrau intermediário")
+            if excedeu:
+                retencoes.append(f"RETIDO (orçamento): {soma}/{orcamento_sub} | {agente} | {ident}")
+            elif custo is None and not pesado:
+                retencoes.append(f"RETIDO (orçamento): custo indeterminado | {agente} | {ident}")
+            if excedeu or custo is None or pesado:
+                continue
 
         campos = {nome.casefold(): valor for nome, valor in campos_do_despacho(secao)}
         autor = campos.get("ciclo direto")
@@ -1466,7 +1586,7 @@ def vigiar_envio(exe, relatorios, desde, ferramentas, maestro, canais, alertas, 
                 pendente = False
                 if pedido:
                     decisao = classificar_comando(pedido.comando, maestro=maestro,
-                                                 pares=canais.get(agente, ()), tarefa=ident)
+                                                 pares=canais.get(agente, ()), tarefa=ident, terminal=agente)
                     pendente = not {"aprovado": pedido.aprovar, "negado": pedido.negar}.get(decisao)
                 alertas.observar(agente, ident, texto, pedido, pendente)
             except Exception as exc:
@@ -1546,6 +1666,15 @@ def despachar(args, raiz, alertas):
         print("ERRO: não achei o seu nome em `maestri list` (seção You:). Passe --maestro \"Nome\".")
         return 2
 
+    orcamento_sub = None
+    previa_sem_lista = args.mostrar and args.maestro and achado is None and not listagem
+    if not previa_sem_lista and not maestro_na_listagem(listagem):
+        try:
+            membros_sub, orcamento_sub = ler_lider_sub(raiz, achado, args.arquivo)
+        except ValueError as exc:
+            print(f"== {Path(args.arquivo).name}: NÃO ENVIADO, {exc}")
+            return 1
+
     formacao = ler_formacao(raiz)
     try:
         pools, avisos_cotas = ler_cotas()
@@ -1555,9 +1684,46 @@ def despachar(args, raiz, alertas):
         print(f"aviso: {aviso}")
     custos_todas = {}
     contas = contas_list(listagem)
+    agentes = agentes_list(listagem)
+    equipes, bloqueios, ids = {}, {}, {s["agente"]: s["id"] for s in secoes}
+    plano_claude = next((p["plano"].title() for p in pools
+                         if p["via_claude"] == "Claude Code" and p["plano"]), "")
+    medidores = dict.fromkeys(p["medidor"] for p in pools if p["provedor"].casefold() == "antigravity")
+    comandos_lider, telas_lider = {}, {}
+    por_pool = {nome_pool(p): p for p in pools}
+    equipe_no_contexto = orcamento_sub is not None and any(
+        nome.casefold() == "equipe" for nome, _ in campos_do_despacho({"linhas": comum.splitlines()})
+    )
+    for s in secoes:
+        nome = s["agente"]
+        if orcamento_sub is not None:
+            if nome not in membros_sub:
+                bloqueios[nome] = "destino fora da equipe do Líder"
+            elif equipe_no_contexto or any(n.casefold() == "equipe" for n, _ in campos_do_despacho(s)):
+                bloqueios[nome] = "Equipe: não é permitida em sub-rodada"
+            continue
+        try:
+            equipe = ler_equipe(s, agentes, maestro, sem_rodape=args.sem_rodape)
+        except ValueError as exc:
+            bloqueios[s["agente"]] = str(exc)
+            continue
+        if equipe is None:
+            continue
+        _, _, modelo, effort = destino_do_agente(
+            exe, formacao.get(nome, {}), plano_claude, medidores, comandos_lider, telas_lider,
+            nome, conta=contas.get(nome, ""), pools_por_nome=por_pool,
+        )
+        roteamento = next((m.group(1).strip() for linha in s["linhas"]
+                           if (m := RE_ROTEAMENTO.match(linha))), None)
+        degrau = classificar_degrau(roteamento, modelo, effort)
+        if degrau != "intermediário":
+            bloqueios[nome] = f"Líder deve ser intermediário; encontrado {degrau}"
+            continue
+        equipes[nome] = equipe
+    validas = [s for s in secoes if s["agente"] not in bloqueios]
     aceitas, retencoes = avaliar_equilibrio(
-        exe, formacao, secoes, pools, resumo_custos=custos_todas, contas=contas,
-        agentes_maestri=agentes_list(listagem),
+        exe, formacao, validas, pools, resumo_custos=custos_todas, contas=contas,
+        agentes_maestri=agentes, orcamento_sub=orcamento_sub,
     )
     secoes = [s for s in secoes if s["agente"] in aceitas]
     if not args.mostrar:
@@ -1568,8 +1734,7 @@ def despachar(args, raiz, alertas):
             return 2
 
     ferramentas = {**ferramentas_formacao(raiz, formacao), **ferramentas_list(listagem)}
-    prompts, ids, canais, bloqueios = {}, {}, {}, {}
-    agentes = agentes_list(listagem)
+    prompts, canais = {}, {}
     for s in secoes:
         corpo = "\n".join(s["linhas"]).strip()
         if comum:
@@ -1591,6 +1756,9 @@ def despachar(args, raiz, alertas):
                 "   CONVERSAS: <n perguntas> em .maestri/conversas/{id}.md ou nenhuma (campo opcional).\n"
                 "   PENDENCIAS:",
             )
+        equipe = equipes.get(agente)
+        if equipe:
+            corpo += "\n" + rodape_lider(s["id"], equipe, raiz)
         if not args.sem_rodape:
             arquivo = pasta / f"{s['id']}.md"
             corpo += "\n" + rodape.format(arquivo=arquivo, id=s["id"], maestro=maestro)
@@ -1642,6 +1810,25 @@ def despachar(args, raiz, alertas):
             print(f"== {agente} ({ids[agente]}): NÃO ENVIADO, {motivo}")
             alertas.gravar("ERRO", agente, ids[agente], motivo)
             prompts.pop(agente)
+    registros_lideres = {}
+    for agente, equipe in equipes.items():
+        if agente not in prompts:
+            continue
+        motivo = conectar_canais(exe, pasta.parent, ids[agente], agente, equipe["membros"], criadas)
+        if motivo:
+            bloqueios[agente] = motivo
+            print(f"== {agente} ({ids[agente]}): NÃO ENVIADO, {motivo}")
+            alertas.gravar("ERRO", agente, ids[agente], motivo)
+            prompts.pop(agente)
+            continue
+        registros_lideres[agente] = {"id": ids[agente], **equipe}
+    erro_lideres = registrar_lideres(raiz, registros_lideres)
+    if erro_lideres:
+        for agente in registros_lideres:
+            bloqueios[agente] = erro_lideres
+            print(f"== {agente} ({ids[agente]}): NÃO ENVIADO, {erro_lideres}")
+            alertas.gravar("ERRO", agente, ids[agente], erro_lideres)
+            prompts.pop(agente, None)
     if not prompts:
         resumir_conexoes_criadas(criadas)
         imprimir_equilibrio(retencoes, (), custos=custos_todas)

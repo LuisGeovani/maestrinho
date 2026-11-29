@@ -96,7 +96,9 @@ class TestCanais(unittest.TestCase):
         despacho = raiz / "teste.md"
         nomes = ("Autor", "Fonte", "Revisor", "Outro")
         argv = ["maestri_batch.py", str(despacho), "--raiz", str(raiz), "--espera", "0"]
-        listagem = "Connected agents:\n" + "\n".join(f'  - name: "{nome}"' for nome in nomes)
+        listagem = 'You:\n  - name: "Maestro", maestro: true\nConnected agents:\n' + "\n".join(
+            f'  - name: "{nome}"' for nome in nomes
+        )
         with (
             patch.object(sys, "argv", argv + (["--mostrar"] if previa else [])),
             patch.object(batch, "maestri_exe", return_value="maestri"),

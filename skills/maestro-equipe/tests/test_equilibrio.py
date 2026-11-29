@@ -119,7 +119,7 @@ class TestEquilibrio(unittest.TestCase):
         saida = Saida()
         with (patch.object(sys, "argv", argv), redirect_stdout(saida),
               patch.object(batch, "maestri_exe", return_value="maestri"),
-              patch.object(batch, "ler_list", return_value=("Maestro", conectados, "")),
+              patch.object(batch, "ler_list", return_value=("Maestro", conectados, 'You:\n  - name: "Maestro", maestro: true\n')),
               patch.object(batch, "tela", return_value=""),
               patch.object(batch, "esperar_pronto", return_value=None) as esperar,
               patch.object(batch, "enviar_tudo", side_effect=lambda exe, prompts, *args, **kwargs: {
@@ -1077,7 +1077,7 @@ class TestEquilibrio(unittest.TestCase):
         )
         listagem = (
             "You:\n"
-            '  - name: "Maestro", role: "Maestro"\n'
+            '  - name: "Maestro", role: "Maestro", maestro: true\n'
             "Connected agents:\n"
             '  - name: "SolPadrao", cli: "codex", account: "Padrão"\n'
             '  - name: "SolLM", cli: "codex", account: "lm"\n'
@@ -1114,7 +1114,8 @@ class TestEquilibrio(unittest.TestCase):
         )
         padrao = next(p for p in self.cotas_do_caso() if p["provedor"] == "Codex")
         pools = [dict(padrao, uso_max=85), dict(padrao, provedor="lm", conta="lm", uso_max=0)]
-        listagem = 'Connected agents:\n  - name: "SolLM", cli: "codex", account: "lm"\n'
+        listagem = ('You:\n  - name: "Maestro", maestro: true\n'
+                    'Connected agents:\n  - name: "SolLM", cli: "codex", account: "lm"\n')
         argv = ["maestri_batch.py", str(self.despacho), "--raiz", str(self.raiz), "--mostrar", "--sem-rodape"]
         previas = []
         with (patch.object(batch, "maestri_exe", return_value="maestri"),

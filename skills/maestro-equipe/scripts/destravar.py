@@ -1,7 +1,9 @@
 """Reconhece pedidos de shell e banners de abertura nas telas do Maestri."""
 
+import json
 import re
 from dataclasses import dataclass
+from pathlib import Path
 
 from configurar_antigravity import REGRAS_ALLOW, REGRAS_DENY, SEG
 
@@ -75,6 +77,12 @@ RE_MAESTRI = re.compile(
 # Dois argumentos literais, sem opções do CLI nem expansão ou escape de shell.
 ARG_MAESTRI = r"""[^"'“”‘’\\$\x60%;!^&|<>(){}\x00-\x1f\x7f-\x9f]"""
 RE_ASK = re.compile(rf'maestri(?:\.exe)? +ask +"({ARG_MAESTRI}+)" +"({ARG_MAESTRI}*)"', re.I)
+# Sub-rodada do Líder de frente: python <...>/scripts/maestri_batch.py .maestri/despachos/<ID>-sub.md
+RE_SUB_BATCH = re.compile(
+    r"""python(?:\.exe)? +(?:"([^"\r\n]+)"|'([^'\r\n]+)'|([^\s"';&|<>$`]+))"""
+    r""" +[.]maestri/despachos/([A-Za-z0-9][A-Za-z0-9_.-]*)-sub[.]md""",
+    re.I,
+)
 
 
 @dataclass(frozen=True)
@@ -156,7 +164,33 @@ def pedido_permissao(texto, cli):
     return None
 
 
-def classificar_comando(comando, *, maestro=None, pares=(), tarefa=None):
+def carregar_lideres(base=None):
+    """Lê .maestri/lideres.json subindo a partir de base (padrão: cwd). Ausente ou inválido = {}."""
+    pasta = Path(base) if base is not None else Path.cwd()
+    for atual in (pasta, *pasta.parents):
+        arquivo = atual / ".maestri" / "lideres.json"
+        if not arquivo.is_file():
+            continue
+        try:
+            dados = json.loads(arquivo.read_text(encoding="utf-8-sig"))
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+            return {}
+        return dados if isinstance(dados, dict) else {}
+    return {}
+
+
+def lider_da_sub(terminal, ident, lideres=None):
+    """Só o Líder registrado com esse ID pode disparar a própria sub-rodada."""
+    if not terminal or not ident:
+        return False
+    dados = carregar_lideres() if lideres is None else lideres
+    if not isinstance(dados, dict):
+        return False
+    entrada = dados.get(terminal)
+    return isinstance(entrada, dict) and entrada.get("id") == ident
+
+
+def classificar_comando(comando, *, maestro=None, pares=(), tarefa=None, terminal=None, lideres=None):
     if comando.rstrip().endswith(("…", "...")):
         return "pendente"
     if RE_MAESTRI.match(comando):
@@ -179,6 +213,10 @@ def classificar_comando(comando, *, maestro=None, pares=(), tarefa=None):
         return "pendente"
     if any(regra.fullmatch(normalizado) for regra in DENY):
         return "negado"
+    if (sub := RE_SUB_BATCH.fullmatch(comando)) and any(
+            (caminho or "").replace("\\", "/").endswith("scripts/maestri_batch.py")
+            for caminho in sub.groups()[:3]):
+        return "aprovado" if lider_da_sub(terminal, sub[4], lideres) else "negado"
     # O PowerShell também avalia agrupamentos sem o cifrão coberto por SEG.
     if (RE_SEGURO.fullmatch(comando) and not RE_EXPRESSAO_SHELL.search(comando)
             and any(regra.fullmatch(normalizado) for regra in ALLOW)):

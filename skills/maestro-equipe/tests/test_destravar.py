@@ -10,6 +10,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import maestri_batch as batch
+import destravar
 from destravar import assinatura_banner, classificar_comando, pedido_permissao, prompt_ocioso
 
 
@@ -331,3 +332,67 @@ class TestDestravar(unittest.TestCase):
         rodape = batch.RODAPE.format(arquivo=self.relatorio, id="TESTE", maestro="Maestro")
         self.assertNotIn("unica escrita permitida", rodape)
         self.assertIn("Outros arquivos só os que o despacho autoriza.", rodape)
+
+
+class TestLiderDeFrente(unittest.TestCase):
+    """L3: só o Líder registrado com o próprio ID dispara a sub-rodada."""
+
+    SUB = ".maestri/despachos/{}-sub.md"
+    SCRIPT = "skills/maestro-equipe/scripts/maestri_batch.py"
+
+    def setUp(self):
+        pasta = tempfile.TemporaryDirectory()
+        self.addCleanup(pasta.cleanup)
+        self.raiz = Path(pasta.name)
+        self.maestri = self.raiz / ".maestri"
+        self.maestri.mkdir()
+
+    def gravar_lideres(self, dados):
+        (self.maestri / "lideres.json").write_text(json.dumps(dados), encoding="utf-8")
+
+    def classificar(self, comando, terminal):
+        with patch.object(destravar.Path, "cwd", return_value=self.raiz):
+            return classificar_comando(comando, maestro="Maestro", terminal=terminal)
+
+    def comando(self, ident, script=None, aspas=False):
+        script = script or self.SCRIPT
+        caminho = f'"{script}"' if aspas else script
+        return f"python {caminho} {self.SUB.format(ident)}"
+
+    def test_lider_com_entrada_e_arquivo_proprio_e_aprovado(self):
+        self.gravar_lideres({"Sol": {"id": "R1", "equipe": ["Lua"], "orcamento": 10,
+                                     "criado": "2026-11-29T15:00:00+00:00"}})
+        for comando in (self.comando("R1"), self.comando("R1", aspas=True),
+                        self.comando("R1", r"C:\proj\skills\maestro-equipe\scripts\maestri_batch.py", aspas=True)):
+            with self.subTest(comando=comando):
+                self.assertEqual(self.classificar(comando, "Sol"), "aprovado")
+
+    def test_mesmo_lider_com_outro_arquivo_e_negado(self):
+        self.gravar_lideres({"Sol": {"id": "R1", "equipe": ["Lua"], "orcamento": 10}})
+        for ident in ("R2", "R1-T2", "R1-sub"):
+            with self.subTest(ident=ident):
+                self.assertEqual(self.classificar(self.comando(ident), "Sol"), "negado")
+
+    def test_terminal_sem_entrada_e_negado(self):
+        self.gravar_lideres({"Sol": {"id": "R1", "equipe": ["Lua"], "orcamento": 10}})
+        self.assertEqual(self.classificar(self.comando("R1"), "Musgo"), "negado")
+        self.assertEqual(self.classificar(self.comando("R1"), None), "negado")
+
+    def test_sem_lideres_json_ou_invalido_e_negado(self):
+        self.assertEqual(self.classificar(self.comando("R1"), "Sol"), "negado")
+        (self.maestri / "lideres.json").write_text("{ não é json", encoding="utf-8")
+        self.assertEqual(self.classificar(self.comando("R1"), "Sol"), "negado")
+        (self.maestri / "lideres.json").write_text('["Sol"]', encoding="utf-8")
+        self.assertEqual(self.classificar(self.comando("R1"), "Sol"), "negado")
+
+    def test_comando_encadeado_ou_outro_script_nao_usa_a_regra_do_lider(self):
+        self.gravar_lideres({"Sol": {"id": "R1", "equipe": ["Lua"], "orcamento": 10}})
+        for comando in (self.comando("R1") + "; git status", self.comando("R1") + " && git status"):
+            with self.subTest(comando=comando):
+                self.assertEqual(self.classificar(comando, "Sol"), "pendente")
+        # Fora do molde do Líder, vale a allowlist comum.
+        self.assertEqual(self.classificar(self.comando("R1").replace("maestri_batch.py", "vigiar.py"), "Sol"),
+                         "aprovado")
+        self.assertEqual(self.classificar(self.comando("R1", "tools/maestri_batch.py"), "Sol"), "pendente")
+        # O despacho principal do Maestro continua na allowlist, sem depender do Líder.
+        self.assertEqual(self.classificar(f"python {self.SCRIPT} .maestri/despachos/R1.md", "Sol"), "aprovado")
