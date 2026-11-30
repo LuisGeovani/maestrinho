@@ -240,7 +240,7 @@ def presets_com_caminho_fixo(exe, plano_claude="", medidores_agy=()):
             faltam = sorted(ENV_MAESTRI_CODEX - citadas)
             linha += f" | aviso: faltam {', '.join(faltam)}" if faltam else " | MAESTRI_* presentes"
         vinculos.append(linha)
-    linhas = (["Presets com caminho fixo (use o genérico: references/setup.md §2):"] + suspeitos
+    linhas = (["Presets com caminho fixo (use o preset básico: references/setup.md §2):"] + suspeitos
               if suspeitos else ["Presets: nenhum com caminho fixo"])
     if vinculos:
         linhas += ["Preset → ferramenta → pool"] + vinculos
