@@ -104,10 +104,11 @@ class TestCanais(unittest.TestCase):
             patch.object(batch, "maestri_exe", return_value="maestri"),
             patch.object(batch, "ler_list", return_value=("Maestro", set(nomes), listagem)),
             patch.object(batch, "ler_cotas", return_value=(pools, [])),
-            patch.object(batch, "destino_do_agente", return_value=("GPT", "desconhecido", None, None),
+            patch.object(batch, "destino_do_agente", return_value=("GPT", "desconhecido", None),
                          side_effect=destinos),
             patch.object(batch, "avisar_criterios"),
             patch.object(batch, "esperar_pronto", return_value=None),
+            patch.object(batch, "garantir_effort", return_value=("", "low")),
             patch.object(batch, "sondar_tela", return_value="", side_effect=sondar_tela),
             patch.object(batch.subprocess, "run", side_effect=retornos) as cli,
             patch.object(batch, "enviar_tudo", side_effect=enviar_tudo) as enviar,
@@ -121,8 +122,8 @@ class TestCanais(unittest.TestCase):
         with tempfile.TemporaryDirectory() as pasta:
             raiz = Path(pasta)
             (raiz / "teste.md").write_text(
-                "### Revisor | CAN-1\nCanais: Autor (contrato)\n"
-                "### Outro | CAN-2\nCanais: Ausente (dados)\n", encoding="utf-8",
+                "### Revisor | CAN-1\nRoteamento: Sol low\nCanais: Autor (contrato)\n"
+                "### Outro | CAN-2\nRoteamento: Sol low\nCanais: Ausente (dados)\n", encoding="utf-8",
             )
             codigo, saida, cli, enviar = self.rodar_batch(raiz, previa=True)
             self.assertEqual(codigo, 1)
@@ -137,27 +138,35 @@ class TestCanais(unittest.TestCase):
         with tempfile.TemporaryDirectory() as pasta:
             raiz = Path(pasta)
             (raiz / "teste.md").write_text(
-                "### Revisor | CAN-1\nCanais: Ausente (contrato)\n", encoding="utf-8",
+                "### Revisor | CAN-1\nRoteamento: Sol low\nCanais: Ausente (contrato)\n", encoding="utf-8",
             )
-            codigo, saida, cli, enviar = self.rodar_batch(raiz)
+            log = raiz / ".maestri" / "alertas.log"
+            resultado = {}
+
+            def rodar(_):
+                resultado["ret"] = self.rodar_batch(raiz)
+
+            with (patch.object(vigiar.time, "sleep", side_effect=rodar),
+                  redirect_stdout(io.StringIO()) as monitor):
+                self.assertEqual(vigiar.vigiar(log, "teste"), 0)
+
+            codigo, saida, cli, enviar = resultado["ret"]
             self.assertEqual(codigo, 1)
             self.assertIn("NÃO ENVIADO", saida)
             cli.assert_not_called()
             enviar.assert_not_called()
-            log = raiz / ".maestri" / "alertas.log"
             linhas = log.read_text(encoding="utf-8").splitlines()
             self.assertRegex(linhas[0], r"^\d{2}:\d{2}:\d{2} teste INICIO - -: 1 seções$")
             self.assertEqual(len(linhas), 2)
-            with redirect_stdout(io.StringIO()) as monitor:
-                self.assertEqual(vigiar.vigiar(log, "teste", timeout=0), 0)
             self.assertEqual(monitor.getvalue(), linhas[1] + "\n")
 
     def test_batch_retido_por_equilibrio_ou_custo_nao_conecta_nem_grava_log(self):
         with tempfile.TemporaryDirectory() as pasta:
             raiz = Path(pasta)
             (raiz / "teste.md").write_text(
-                "### Revisor | CAN-EQ\nTamanho: M\nCanais: Autor (contrato)\n"
-                "### Outro | CAN-CUSTO\nTamanho: M\nPesado: escalada — fixture de teste da trava de custo.\n"
+                "### Revisor | CAN-EQ\nTamanho: M\nRoteamento: Sol medium\nCanais: Autor (contrato)\n"
+                "### Outro | CAN-CUSTO\nTamanho: M\nRoteamento: Astra medium\n"
+                "Pesado: escalada — fixture de teste da trava de custo.\n"
                 "Canais: Fonte (interface)\n", encoding="utf-8",
             )
             cota = {"estado": "ready", "via_claude": "", "provedor": "Codex",
@@ -167,8 +176,8 @@ class TestCanais(unittest.TestCase):
                 dict(cota, medidor="Codex Reserva", uso_max=5),
             ]
             destinos = [
-                ("GPT", "Codex Principal", "sol", "medium"),
-                ("GPT", "Codex Reserva", "astra", "medium"),
+                ("GPT", "Codex Principal", "sol"),
+                ("GPT", "Codex Reserva", "astra"),
             ]
             codigo, saida, cli, enviar = self.rodar_batch(raiz, pools=pools, destinos=destinos)
             self.assertEqual(codigo, 1)
@@ -182,8 +191,8 @@ class TestCanais(unittest.TestCase):
         with tempfile.TemporaryDirectory() as pasta:
             raiz = Path(pasta)
             (raiz / "teste.md").write_text(
-                "### Revisor | CAN-1\nCanais: Autor (contrato), Fonte (interface)\n"
-                "### Outro | LEG-1\nExecute a tarefa.\n", encoding="utf-8",
+                "### Revisor | CAN-1\nRoteamento: Sol low\nCanais: Autor (contrato), Fonte (interface)\n"
+                "### Outro | LEG-1\nRoteamento: Sol low\nExecute a tarefa.\n", encoding="utf-8",
             )
             log = raiz / ".maestri" / "canais.log"
 
@@ -228,7 +237,8 @@ class TestCanais(unittest.TestCase):
             with self.subTest(motivo=motivo), tempfile.TemporaryDirectory() as pasta:
                 raiz = Path(pasta)
                 (raiz / "teste.md").write_text(
-                    "### Revisor | CAN-1\nCanais: Autor (contrato), Fonte (interface)\n", encoding="utf-8",
+                    "### Revisor | CAN-1\nRoteamento: Sol low\nCanais: Autor (contrato), Fonte (interface)\n",
+                    encoding="utf-8",
                 )
                 criado = subprocess.CompletedProcess([], 0, 'Connected "Revisor" ↔ "Autor".'.encode(), b"")
                 codigo, saida, cli, enviar = self.rodar_batch(raiz, retornos=[criado, falha])
@@ -244,7 +254,8 @@ class TestCanais(unittest.TestCase):
             raiz = Path(pasta)
             nomes = ("Revisor", "Outro", "Autor", "Fonte")
             (raiz / "teste.md").write_text(
-                "".join(f"### {agente} | ID{i}\nTamanho: P\nExecute.\n" for i, agente in enumerate(nomes)),
+                "".join(f"### {agente} | ID{i}\nTamanho: P\nRoteamento: Sol low\nExecute.\n"
+                        for i, agente in enumerate(nomes)),
                 encoding="utf-8",
             )
             log = raiz / ".maestri" / "alertas.log"

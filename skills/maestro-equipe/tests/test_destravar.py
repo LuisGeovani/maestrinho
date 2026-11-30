@@ -21,6 +21,70 @@ def menu_agy(comando, titulo="Run this command outside the sandbox?"):
     return f"{titulo}\nCommand: {comando}\n❯ 1. Allow once\n  2. Always allow\n  3. Deny"
 
 
+class TestConfiancaDePasta(unittest.TestCase):
+    def esperar(self, *telas):
+        with (patch.object(batch, "tela", side_effect=telas),
+              patch.object(batch.time, "sleep"),
+              patch.object(batch.subprocess, "run") as raw,
+              redirect_stdout(io.StringIO())):
+            motivo = batch.esperar_pronto("maestri", "Seixo")
+        return motivo, raw
+
+    def test_citacao_no_historico_nao_impede_prompt_ocioso(self):
+        tela = (
+            'references/setup.md:102:- Primeira vez numa pasta de papel: "Trust this folder?" '
+            '(aprove com --raw "\\r"…)\n'
+            "Mais uma linha da busca.\n\n› Ask Codex\n"
+        )
+        motivo, raw = self.esperar(tela, tela)
+        self.assertIsNone(motivo)
+        raw.assert_not_called()
+
+    def test_dialogo_no_fim_da_tela_bloqueia_pasta_externa(self):
+        tela = (
+            "Folder access\n"
+            "  C:\\projeto\n\n"
+            "  Trust this folder? Codex can read, edit, and run files here.\n\n"
+            "› 1. Trust and continue\n"
+            "  2. Quit\n\n"
+            "  enter continue · esc quit\n"
+        )
+        motivo, raw = self.esperar(tela)
+        self.assertIn("pedido de confiança de pasta fora de .maestri/roles", motivo)
+        raw.assert_not_called()
+
+    def test_dialogo_antigo_com_opcoes_nao_e_ativo_com_prompt_abaixo(self):
+        tela = (
+            "  Do you trust the contents of this directory?\n"
+            "› 1. Yes, continue\n"
+            "  2. No, quit\n"
+            "  Press enter to continue\n\n"
+            "› Ask Codex\n"
+        )
+        motivo, raw = self.esperar(tela, tela)
+        self.assertIsNone(motivo)
+        raw.assert_not_called()
+
+    def test_so_aprova_se_a_pasta_de_papel_estiver_no_dialogo_ativo(self):
+        pasta = r"C:\projeto\.maestri\roles\18e898a0-4995-43ac-b407-b60b34e2ef18"
+        opcoes = "Trust this folder?\n› 1. Yes, trust\n  2. No, quit\n"
+        caminho_quebrado = pasta.replace("roles\\", "roles\\\n").replace("4995-", "4995-\n")
+        tela = f"Folder access\n{caminho_quebrado}\n\n{opcoes}"
+        motivo, raw = self.esperar(tela, "› Ask Codex", "› Ask Codex")
+        self.assertIsNone(motivo)
+        self.assertEqual(raw.call_args.args[0], ["maestri", "ask", "Seixo", "--raw", r"\r"])
+
+        tela = f"Resultado anterior: {pasta}\nFolder access\nC:\\externa\n\n{opcoes}"
+        motivo, raw = self.esperar(tela, tela, tela)
+        self.assertIn("pedido de confiança", motivo)
+        raw.assert_not_called()
+
+        tela = f"Folder access\n{pasta}\n\nTrust this folder?\n  1. Trust and continue\n› 2. Quit"
+        motivo, raw = self.esperar(tela)
+        self.assertIn("pedido de confiança", motivo)
+        raw.assert_not_called()
+
+
 class TestDestravar(unittest.TestCase):
     def setUp(self):
         pasta = tempfile.TemporaryDirectory()

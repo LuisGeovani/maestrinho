@@ -41,7 +41,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from cotas import LIMIAR_VETO, LOG_DISTRIBUICAO, formatar_distribuicao, ler_cotas, reset_veto
-from destravar import RE_ASK, assinatura_banner, banner_abertura, classificar_comando, pedido_permissao, prompt_ocioso
+from destravar import (
+    RE_ASK, RE_PROMPT_VAZIO, assinatura_banner, banner_abertura, classificar_comando, pedido_permissao, prompt_ocioso,
+)
 from inventario import (
     CLI_PRESET, MEDIDORES_GEMINI_CONHECIDOS, MODELO_PRESET,
     comando_da_formacao, comando_preset, ferramenta_e_pool, rodar,
@@ -104,7 +106,7 @@ RE_MODELO_PESO = re.compile(
     re.I,
 )
 EFFORT_RODAPE = "|".join(PESOS_EFFORT)
-RE_EFFORT = re.compile(rf"\b({EFFORT_RODAPE})\b", re.I)
+RE_EFFORT_ROTEAMENTO = re.compile(rf"\s+({EFFORT_RODAPE})$", re.I)
 MODELO_AGY = (
     r"gemini[-\s]\d+(?:\.\d+)?[-\s](?:neon|hydrogen|argon|flash|carbon)"
     r"|gemini-pro-orchestrator-(?:neon|g1-pro)"
@@ -112,7 +114,6 @@ MODELO_AGY = (
 MODELO_CODEX_RODAPE = r"gpt[-\s]+\d+(?:\.\d+)?[-\s]+(?:luna|terra|sol|astra)"
 MODELO_CLAUDE = r"claude[-\s]+(?:opus|sonnet|haiku|fable)(?:[-\s]+\d+(?:\.\d+)?)?"
 MODELO_RODAPE = rf"{MODELO_AGY}|{MODELO_CODEX_RODAPE}|{MODELO_CLAUDE}|[\w./-]+-free"
-RE_MODELO_TELA = re.compile(rf"\b(?:{MODELO_RODAPE})\b", re.I)
 CONTEXTO_CODEX_RODAPE = r"\d+%\s+(?:context\s+)?left"
 CAMINHO_CODEX_RODAPE = r"(?:[a-z]:[\\/]|~[\\/]|\.{1,2}[\\/]|/|\\\\)[^·]*"
 RE_RODAPES = (
@@ -131,6 +132,27 @@ RE_RODAPES = (
     ),
 )
 RE_RODAPE_OPENCODE_GRATIS = re.compile(r"┃\s+Build\s*·\s*[\w. -]+\s+Free\s+OpenCode", re.I)
+RE_EFFORT_CODEX = re.compile(rf"({MODELO_CODEX_RODAPE})\s+({EFFORT_RODAPE})", re.I)
+RE_EFFORT_AGY_CLAUDE = re.compile(
+    rf"(?:\? for shortcuts\s{{2,}}|esc to cancel\s{{2,}})?auto\s*·\s*"
+    rf"({MODELO_CLAUDE})\s*·\s*({EFFORT_RODAPE})", re.I,
+)
+RE_EFFORT_CLAUDE_RODAPE = re.compile(rf"[○◯◐●◉◌◑◒◔◕◍]\s*({EFFORT_RODAPE})\s*·\s*/effort\b", re.I)
+RE_EFFORT_CLAUDE_BANNER = re.compile(
+    rf"^[\s│┃║╎|\u2580-\u259f]*(?:Claude )?(?:Haiku|Sonnet|Opus|Fable)\s+\d+(?:\.\d+)?\s+"
+    rf"with\s+({EFFORT_RODAPE})\s+effort\b", re.I,
+)
+RE_MENU_MODELO_CODEX = re.compile(r"^\s*Select Model and Effort\s*$", re.I | re.M)
+RE_MENU_NIVEL_CODEX = re.compile(r"^\s*(?:Select Reasoning Level\b[^\n]*|Advanced Reasoning)\s*$", re.I | re.M)
+RE_MENU_RAPIDO_CODEX = re.compile(r"^\s*Select Model\s*$", re.I | re.M)
+RE_CURSOR_MENU = re.compile(r"^\s*[›❯>▸▶]\s*")
+RE_NIVEL_CODEX = re.compile(
+    rf"^(?:(\d+)\.\s*)?(extra high|{EFFORT_RODAPE}|more reasoning(?:…|\.{{3}}))(?=\s|$)", re.I,
+)
+RE_ROTULO_EFFORT = re.compile(rf"\b({EFFORT_RODAPE})\b", re.I)
+RE_EFFORT_SELECIONADO = re.compile(rf"(?:[←‹◀]\s*)?({EFFORT_RODAPE})(?:\s*[→›▶])?", re.I)
+RE_MODELO_MENU_AGY = re.compile(rf"\b(?:{MODELO_AGY}|{MODELO_CLAUDE})\b", re.I)
+RE_MODELO_ATUAL_AGY = re.compile(rf"{RE_MODELO_MENU_AGY.pattern}(.*?)\(current\)", re.I)
 RE_URL = re.compile(r"\b(?:https?|file)://\S+", re.I)
 RE_CAMINHO_BARRA = re.compile(r"(?<![:\w])(?:[A-Za-z]:[\\/]|\.{1,2}[\\/]|[\w.-]+[\\/])[\w.@-]+(?:[\\/][\w.@-]+)*[\\/]?")
 RE_ARQUIVO_EXT = re.compile(
@@ -240,9 +262,41 @@ def texto_nao_enviado(saida):
 
 
 PRONTO = ("for shortcuts", "shift+tab", "Ask anything", "Ask Codex", "Try \"", "Build ·", "Plan ·", "esc to interrupt")
-RE_CONFIANCA = re.compile(r"trust (this|the) (folder|contents|files)|Do you trust|Trust this folder", re.I)
+RE_CONFIANCA = re.compile(r"^(?:trust (?:this|the) (?:folder|contents|files)|do you trust)\b[^?]*\?", re.I)
 RE_PASTA_PAPEL = re.compile(r"\.maestri[\\/]+roles[\\/]+[0-9a-f\-]{8,}", re.I)
-RE_SIM_DESTACADO = re.compile(r"[>›❯]\s*(\d\.\s*)?(yes|trust|sim|confiar)", re.I)
+RE_SIM_CONFIANCA = re.compile(r"^(?P<cursor>[>›❯])?\s*(?:\d+\.\s*)?(?:yes|trust|sim|confiar)\b", re.I)
+RE_NAO_CONFIANCA = re.compile(
+    r"^[>›❯]?\s*(?:\d+\.\s*)?(?:no|não|quit|cancel|exit|deny|don['’]t trust|back to|keep current)\b", re.I,
+)
+RE_DICA_CONFIANCA = re.compile(
+    r"^(?:press\s+enter\b|enter\s+(?:to\s+)?(?:continue|confirm|select)\b"
+    r"|esc\s+(?:to\s+)?(?:quit|cancel|back)\b|use\s+(?:the\s+)?arrow\b|[↑↓])", re.I,
+)
+
+
+def dialogo_confianca(texto):
+    """Localiza o diálogo que termina nas opções de confirmar e sair."""
+    linhas = [linha.strip(" \t│┃║╎╭╮╰╯─━") for linha in RE_ANSI.sub("", texto).splitlines()]
+    cauda = [linha for linha in linhas if linha][-24:]
+    while cauda and RE_DICA_CONFIANCA.match(cauda[-1]):
+        cauda.pop()
+    if len(cauda) < 3 or not (sim := RE_SIM_CONFIANCA.match(cauda[-2])) or not RE_NAO_CONFIANCA.match(cauda[-1]):
+        return None
+    for i in range(len(cauda) - 3, -1, -1):
+        if RE_CONFIANCA.match(cauda[i]):
+            inicio = i
+            cabecalho = next((j for j in range(i - 1, max(-1, i - 5), -1)
+                             if cauda[j].casefold() == "folder access"), None)
+            if cabecalho is not None:
+                cauda[cabecalho:i] = ["".join(cauda[cabecalho + 1:i])]
+                inicio = cabecalho
+            elif i and re.match(r"^(?:>\s*)?you are in\b", cauda[i - 1], re.I):
+                inicio -= 1
+            sim_destacado = bool(sim["cursor"]) and not cauda[-1].startswith((">", "›", "❯"))
+            return "\n".join(cauda[inicio:]), sim_destacado
+        if cauda[i].startswith((">", "›", "❯")):
+            break
+    return None
 
 
 def tela(exe, agente, timeout=None):
@@ -256,10 +310,11 @@ def esperar_pronto(exe, agente, maximo=90):
     limite, anterior, aprovados = time.time() + maximo, None, 0
     while time.time() < limite:
         atual = tela(exe, agente)
-        if RE_CONFIANCA.search(atual):
+        if dialogo := dialogo_confianca(atual):
             # Pasta de papel criada pelo próprio Maestri dentro do projeto, com "sim/confiar"
             # já destacado: aprova sozinho (Antigravity e Codex perguntam na 1ª vez em cada pasta).
-            if aprovados < 2 and RE_PASTA_PAPEL.search(atual) and RE_SIM_DESTACADO.search(atual):
+            bloco, sim_destacado = dialogo
+            if aprovados < 2 and sim_destacado and RE_PASTA_PAPEL.search(bloco):
                 subprocess.run([exe, "ask", agente, "--raw", "\\r"], capture_output=True, stdin=subprocess.DEVNULL)
                 aprovados += 1
                 print(f"aviso: aprovei a confiança da pasta de papel do Maestri para {agente}")
@@ -930,23 +985,215 @@ def _ler_tela_limpa(exe, agente, telas):
     return telas[agente]
 
 
-def _pares_rodape(limpa):
-    """Lê pares em linhas de status completas, da última para a primeira."""
+def _modelos_rodape(limpa):
+    """Lê modelos em linhas de status completas, da última para a primeira."""
     cauda = [linha.strip() for linha in limpa.splitlines() if linha.strip()][-6:]
     for linha in reversed(cauda):
         if RE_RODAPE_OPENCODE_GRATIS.fullmatch(linha):
-            yield "opencode grátis", None
+            yield "opencode grátis"
             continue
         for formato in RE_RODAPES:
-            if par := formato.fullmatch(linha):
-                yield par.group(1), par.group(2).lower()
+            if modelo := formato.fullmatch(linha):
+                yield modelo.group(1)
                 break
+
+
+def effort_atual(texto, cli, *, aceitar_banner=False):
+    texto = RE_ANSI.sub("", texto)
+    linhas = [linha.strip() for linha in texto.splitlines() if linha.strip()]
+    inicio = 0
+    if cli == "codex":
+        if RE_MENU_MODELO_CODEX.search(texto) or RE_MENU_NIVEL_CODEX.search(texto) or RE_MENU_RAPIDO_CODEX.search(texto):
+            return None
+        inicio = max((i + 1 for i, linha in enumerate(linhas) if RE_PROMPT_VAZIO.fullmatch(linha)), default=0)
+    cauda = linhas[inicio or -6:]
+    formatos = (*RE_RODAPES, RE_EFFORT_CODEX) if cli == "codex" else RE_RODAPES
+    if cli == "agy":
+        formatos = (*formatos, RE_EFFORT_AGY_CLAUDE)
+    modelos = {"codex": MODELO_CODEX_RODAPE, "agy": rf"{MODELO_AGY}|{MODELO_CLAUDE}", "claude": MODELO_CLAUDE}
+    for linha in reversed(cauda):
+        if cli == "claude" and (achado := RE_EFFORT_CLAUDE_RODAPE.search(linha)):
+            return achado[1].lower()
+        for formato in formatos:
+            if achado := formato.fullmatch(linha):
+                if cli in modelos and re.fullmatch(modelos[cli], achado[1], re.I):
+                    return achado[2].lower()
+    if cli == "claude" and aceitar_banner:
+        return next((m[1].lower() for linha in texto.splitlines()[:12]
+                     if (m := RE_EFFORT_CLAUDE_BANNER.match(linha))), None)
+    return None
+
+
+def _esperar_tela_effort(ler, aceitar):
+    tela_atual = ""
+    for tentativa in range(6):
+        if tentativa:
+            time.sleep(0.25)
+        tela_atual = ler()
+        if aceitar(tela_atual):
+            break
+    return tela_atual
+
+
+def _mover_menu_codex(texto, ler, tecla, titulo, localizar):
+    for _ in range(24):
+        if titulo is RE_MENU_MODELO_CODEX and RE_MENU_NIVEL_CODEX.search(texto):
+            return None
+        menu = titulo.search(texto)
+        if not menu:
+            return None
+        linhas = texto[menu.end():].splitlines()
+        cursores = [i for i, linha in enumerate(linhas) if RE_CURSOR_MENU.match(linha)]
+        alvo = localizar(linhas)
+        if len(cursores) != 1 or alvo is None:
+            return None
+        atual = cursores[0]
+        if atual == alvo:
+            return RE_CURSOR_MENU.sub("", linhas[atual])
+        if not tecla("\x1b[A" if alvo < atual else "\x1b[B"):
+            return None
+        seguinte = _esperar_tela_effort(ler, lambda t: titulo.search(t) and t != texto)
+        if seguinte == texto:
+            return None
+        texto = seguinte
+    return None
+
+
+def _linha_modelo_atual(linhas):
+    alvos = [i for i, linha in enumerate(linhas) if re.search(r"\(current\)", linha, re.I)]
+    return alvos[0] if len(alvos) == 1 else None
+
+
+def _linha_nivel_codex(linhas, pedido):
+    for i, linha in enumerate(linhas):
+        if achado := RE_NIVEL_CODEX.match(RE_CURSOR_MENU.sub("", linha).strip()):
+            nivel = achado[2].lower().replace("extra high", "xhigh")
+            if nivel == pedido or (nivel.startswith("more reasoning") and pedido == "more"):
+                return i
+    return None
+
+
+def _trocar_effort_codex(ler, tecla, pedido):
+    if not tecla(r"/model\r"):
+        return False
+    texto = _esperar_tela_effort(ler, RE_MENU_MODELO_CODEX.search)
+    if not RE_MENU_MODELO_CODEX.search(texto):
+        # Complete o comando pendente ou abra "All models" pelo menu rápido.
+        comando_pendente = re.search(r"^[\s│┃]*[›❯>]\s*/model\s*$", texto, re.M)
+        todos_modelos = RE_MENU_RAPIDO_CODEX.search(texto) and any(
+            RE_CURSOR_MENU.match(linha) and re.match(r"(?:\d+\.\s*)?All models\b",
+                                                   RE_CURSOR_MENU.sub("", linha), re.I)
+            for linha in texto.splitlines()
+        )
+        if RE_MENU_NIVEL_CODEX.search(texto) or not (comando_pendente or todos_modelos) or not tecla(r"\r"):
+            return False
+        texto = _esperar_tela_effort(ler, RE_MENU_MODELO_CODEX.search)
+    modelo = _mover_menu_codex(texto, ler, tecla, RE_MENU_MODELO_CODEX, _linha_modelo_atual)
+    if not modelo or not tecla(r"\r"):
+        return False
+    texto = _esperar_tela_effort(ler, RE_MENU_NIVEL_CODEX.search)
+    if pedido in ("max", "ultra") and "More reasoning" in texto:
+        linha = _mover_menu_codex(texto, ler, tecla, RE_MENU_NIVEL_CODEX,
+                                 lambda linhas: _linha_nivel_codex(linhas, "more"))
+        atalho = RE_NIVEL_CODEX.match(linha or "")
+        # O número abre o submenu; Enter fica reservado à confirmação do modelo.
+        if not atalho or atalho[1] is None or len(atalho[1]) != 1 or not tecla(atalho[1]):
+            return False
+        texto = _esperar_tela_effort(ler, lambda t: "Advanced Reasoning" in t)
+        if "Advanced Reasoning" not in texto:
+            return False
+    nivel = _mover_menu_codex(texto, ler, tecla, RE_MENU_NIVEL_CODEX,
+                             lambda linhas: _linha_nivel_codex(linhas, pedido))
+    return bool(nivel and tecla("s"))
+
+
+def _nivel_slider(texto, cli):
+    linhas = texto.splitlines()
+    if cli == "agy":
+        linhas_atuais = [linha for linha in linhas if RE_MODELO_ATUAL_AGY.search(linha)]
+        if len(linhas_atuais) != 1:
+            return None
+        linha_atual = linhas_atuais[0]
+        if any(linha != linha_atual and RE_CURSOR_MENU.match(linha) and RE_MODELO_MENU_AGY.search(linha)
+               for linha in linhas):
+            return None
+    elif "use this session only" not in texto.casefold():
+        return None
+    for i, linha in enumerate(linhas):
+        # O triângulo fica sobre o rótulo selecionado, mesmo sem as cores do terminal.
+        if i + 1 < len(linhas) and (trilho := re.fullmatch(r"\s*[─━]*[▲▴][─━]*\s*", linha)):
+            coluna = max(trilho[0].find("▲"), trilho[0].find("▴"))
+            rotulos = list(RE_ROTULO_EFFORT.finditer(linhas[i + 1]))
+            if rotulos and re.fullmatch(rf"\s*(?:{EFFORT_RODAPE})(?:\s+(?:{EFFORT_RODAPE}))*\s*",
+                                       linhas[i + 1], re.I):
+                return min(rotulos, key=lambda m: abs((m.start() + m.end() - 1) / 2 - coluna))[1].lower()
+        if cli == "claude" and (nivel := RE_EFFORT_SELECIONADO.fullmatch(linha.strip())):
+            return nivel[1].lower()
+        if cli == "agy" and (nivel := re.fullmatch(rf"\s*(?:Effort|Reasoning effort):\s*({EFFORT_RODAPE})\s*", linha, re.I)):
+            return nivel[1].lower()
+    if cli == "agy":
+        modelo = RE_MODELO_ATUAL_AGY.search(linha_atual)
+        if nivel := RE_ROTULO_EFFORT.search(modelo[1]):
+            return nivel[1].lower()
+    return None
+
+
+def _trocar_effort_slider(ler, tecla, cli, pedido):
+    if not tecla(r"/effort\r" if cli == "claude" else r"/model\r"):
+        return False
+    texto = _esperar_tela_effort(ler, lambda t: _nivel_slider(t, cli))
+    niveis = tuple(PESOS_EFFORT)
+    vistos = set()
+    while (nivel := _nivel_slider(texto, cli)) and nivel not in vistos:
+        if nivel == pedido:
+            return tecla("s" if cli == "claude" else r"\r")
+        vistos.add(nivel)
+        if not tecla("\x1b[C" if niveis.index(nivel) < niveis.index(pedido) else "\x1b[D"):
+            return False
+        texto = _esperar_tela_effort(ler, lambda t: (novo := _nivel_slider(t, cli)) and novo != nivel)
+    return False
+
+
+def garantir_effort(exe, agente, cli, pedido):
+    """Retorna a tela confirmada ou None, e o último nível lido no terminal."""
+    cli = {"claude code": "claude", "antigravity": "agy"}.get(cli, cli)
+
+    def ler():
+        saida, _ = rodar([exe, "check", agente], timeout=5)
+        return RE_ANSI.sub("", saida or "")
+
+    def tecla(valor):
+        saida, _ = rodar([exe, "ask", agente, "--raw", valor], timeout=5)
+        return saida is not None
+
+    texto = ler()
+    if cli == "opencode":
+        return texto, None
+    atual = effort_atual(texto, cli, aceitar_banner=True)
+    if cli not in ("codex", "claude", "agy") or pedido not in PESOS_EFFORT:
+        return None, atual
+    menu_aberto = ((cli == "codex" and (RE_MENU_MODELO_CODEX.search(texto) or RE_MENU_NIVEL_CODEX.search(texto)
+                                       or RE_MENU_RAPIDO_CODEX.search(texto)))
+                   or (cli != "codex" and _nivel_slider(texto, cli) is not None))
+    if menu_aberto:
+        return None, atual
+    if atual == pedido:
+        return texto, atual
+    if not prompt_ocioso(texto):
+        return None, atual
+    trocou = (_trocar_effort_codex(ler, tecla, pedido) if cli == "codex"
+              else _trocar_effort_slider(ler, tecla, cli, pedido))
+    if not trocou:
+        return None, atual
+    texto = _esperar_tela_effort(ler, lambda t: prompt_ocioso(t) and effort_atual(t, cli) == pedido)
+    confirmado = effort_atual(texto, cli)
+    return (texto if confirmado == pedido and prompt_ocioso(texto) else None), confirmado or atual
 
 
 def _modelo_rodape_agy(exe, agente, telas=None):
     """Lê o modelo Gemini no rodapé da tela do Antigravity (via `maestri check`)."""
     limpa = _ler_tela_limpa(exe, agente, telas if telas is not None else {})
-    for modelo, _ in _pares_rodape(limpa):
+    for modelo in _modelos_rodape(limpa):
         if RE_MODELO_AGY_TELA.fullmatch(modelo):
             return re.sub(r"[^\w]+", "-", modelo.casefold()).strip("-")
     return ""
@@ -961,22 +1208,6 @@ def _extrair_modelo_peso(texto, *, opencode=False, pool=""):
         return "opencode grátis"
     m = RE_MODELO_PESO.search(texto)
     return m.group(1).lower() if m else None
-
-
-def _extrair_effort(texto):
-    if not texto:
-        return None
-    m = RE_EFFORT.search(texto)
-    return m.group(1).lower() if m else None
-
-
-def _mesmo_modelo(formacao, rodape):
-    """Compara o identificador completo quando a formação informa a versão."""
-    if modelo := RE_MODELO_TELA.search(formacao):
-        declarado = re.sub(r"[-\s]+", "-", modelo.group().casefold())
-        exibido = re.sub(r"[-\s]+", "-", rodape.casefold())
-        return declarado == exibido
-    return _extrair_modelo_peso(formacao) == _extrair_modelo_peso(rodape)
 
 
 def _caminhos_distintos(linhas):
@@ -1030,36 +1261,33 @@ def contar_itens_acao(linhas):
     return sum(bool(re.match(r"^\s*\d+[.)]\s", linha)) for linha in trecho)
 
 
-def classificar_degrau(roteamento, modelo_nome=None, effort_nome=None):
-    if not roteamento:
-        if not modelo_nome:
-            return "intermediário"
-        texto = normalizar_texto(f"{modelo_nome} {effort_nome or ''}")
-    else:
-        texto = normalizar_texto(roteamento.split("|", 1)[0])
+def classificar_degrau(roteamento, modelo_nome=None):
+    par = (roteamento or modelo_nome or "").split("|", 1)[0].strip()
+    texto = normalizar_texto(par)
     if re.search(r"\b(neon|orchestrator|opus|astra|fable)\b", texto):
         return "pesado"
     if re.search(r"\b(free|gratis|opencode|deepseek)\b", texto):
         return "básico"
     modelo = re.search(r"\b(luna|haiku|terra|flash|hydrogen)\b", texto)
     if modelo:
-        effort = re.search(r"\b(low|medium|high|xhigh|max|ultra)\b", texto)
+        effort = RE_EFFORT_ROTEAMENTO.search(texto)
         if modelo[1] != "hydrogen" or (effort and effort[1] == "low"):
             return "básico"
     return "intermediário"
 
 
-def custo_e_degrau(secao, modelo, effort):
+def custo_e_degrau(secao, modelo):
     linhas = secao["linhas"]
     tamanho = next((m[1].upper() for linha in linhas if (m := RE_TAMANHO.match(linha))), None)
     roteamento = next((m[1].strip() for linha in linhas if (m := RE_ROTEAMENTO.match(linha))), None)
-    degrau = classificar_degrau(roteamento, modelo, effort)
+    par = (roteamento or "").split("|", 1)[0].strip()
+    achado = RE_EFFORT_ROTEAMENTO.search(par)
+    effort = achado[1].lower() if achado else None
+    degrau = classificar_degrau(roteamento, modelo)
     custo = None
-    if modelo == "opencode grátis":
-        custo = 0
-    elif modelo is not None and effort is not None:
+    if modelo is not None and effort is not None:
         custo = PESOS_MODELO[modelo] * PESOS_EFFORT[effort] * PESOS_TAMANHO[tamanho or "M"]
-    return tamanho, roteamento, degrau, custo
+    return tamanho, roteamento, effort, degrau, custo
 
 
 def contem_equipe(secao):
@@ -1075,9 +1303,9 @@ def validar_conteudo_sub(texto, registro, destino):
         agente = secao["agente"]
         if agente not in registro["equipe"] or contem_equipe(secao):
             return False
-        _, _, modelo, effort = destino(agente)
-        _, _, degrau, custo = custo_e_degrau(secao, modelo, effort)
-        if custo is None or degrau == "pesado" or classificar_degrau(None, modelo, effort) == "pesado":
+        _, _, modelo = destino(agente)
+        _, _, _, degrau, custo = custo_e_degrau(secao, modelo)
+        if custo is None or degrau == "pesado" or classificar_degrau(None, modelo) == "pesado":
             return False
         soma += custo
         if soma > registro["orcamento"]:
@@ -1122,7 +1350,7 @@ def modelo_roteamento(roteamento):
     if not roteamento:
         return ""
     modelo = roteamento.split("|", 1)[0].strip()
-    return re.sub(r"\s+(?:low|medium|high|xhigh|max|ultra)\s*$", "", modelo, flags=re.I).strip()
+    return RE_EFFORT_ROTEAMENTO.sub("", modelo)
 
 
 def modelo_roteamento_conhecido(roteamento):
@@ -1160,12 +1388,11 @@ def _resolver_pool_codex(conta_efetiva, pools_por_nome):
 
 
 def destino_do_agente(exe, linha, plano_claude, medidores, comandos, telas, agente="", conta="", pools_por_nome=()):
-    """Descobre (familia, pool, modelo_peso, effort) usando equipe.md e fallback na tela."""
+    """Descobre (família, pool, modelo_peso) usando equipe.md e fallback na tela."""
     ferr_bruta = linha.get("ferramenta", "").strip()
     conta_formacao = _conta_da_formacao(linha, ferr_bruta)
     ferr_sem_conta = re.sub(r"\(\s*conta\s+[^)]+\)", "", ferr_bruta, flags=re.I).strip()
     modelo_col = linha.get("modelo") or next((v for k, v in linha.items() if k.startswith("modelo")), "")
-    effort_col = linha.get("effort", "").strip()
     modelo_bruto = re.split(r"[·,]", re.sub(r"\s*\([^)]*\)", "", modelo_col))[0].strip()
     if modelo_bruto in ("-", "–", "—"):
         modelo_bruto = ""
@@ -1210,29 +1437,20 @@ def destino_do_agente(exe, linha, plano_claude, medidores, comandos, telas, agen
     modelo_preset = MODELO_PRESET.search(comando)
     texto_modelo_formacao = modelo_bruto or (modelo_preset.group(1) if modelo_preset else "")
     modelo_nome = _extrair_modelo_peso(texto_modelo_formacao, opencode=eh_opencode, pool=pool)
-    effort_nome = _extrair_effort(f"{modelo_col} {effort_col}") or _extrair_effort(comando)
-
-    falta_modelo = not texto_modelo_formacao
-    falta_effort = effort_nome is None and modelo_nome != "opencode grátis"
-    if falta_modelo or falta_effort:
+    if not texto_modelo_formacao and modelo_nome is None:
         limpa = _ler_tela_limpa(exe, agente, telas)
-        modelo_tela, effort_tela = next(_pares_rodape(limpa), ("", None))
-        if falta_modelo:
-            modelo_nome = _extrair_modelo_peso(modelo_tela) or ("opencode grátis" if eh_opencode else None)
-        if effort_nome is None and effort_tela and (
-            falta_modelo or _mesmo_modelo(texto_modelo_formacao, modelo_tela)
-        ):
-            effort_nome = effort_tela
-        if pool == "desconhecido" and modelo_nome in ("luna", "terra", "sol", "astra"):
-            familia, pool = "GPT", "Codex"
+        modelo_tela = next(_modelos_rodape(limpa), "")
+        modelo_nome = _extrair_modelo_peso(modelo_tela) or ("opencode grátis" if eh_opencode else None)
+    if pool == "desconhecido" and modelo_nome in ("luna", "terra", "sol", "astra"):
+        familia, pool = "GPT", "Codex"
 
     if pool == "Codex":
         pool = _resolver_pool_codex((conta or conta_formacao or "").strip(), pools_por_nome)
-    return familia, pool, modelo_nome, effort_nome
+    return familia, pool, modelo_nome
 
 
 def pool_do_destino(exe, linha, plano_claude, medidores, comandos, agente=""):
-    familia, pool, _, _ = destino_do_agente(exe, linha, plano_claude, medidores, comandos, {}, agente)
+    familia, pool, _ = destino_do_agente(exe, linha, plano_claude, medidores, comandos, {}, agente)
     return familia, pool
 
 
@@ -1285,9 +1503,9 @@ def avaliar_equilibrio(exe, formacao, secoes, pools, resumo_custos=None, contas=
 
     for secao in secoes:
         agente, ident = secao["agente"], secao["id"] or "-"
-        familia, pool, modelo_nome, effort_nome = destino(agente)
+        familia, pool, modelo_nome = destino(agente)
         motivo = next((m.group(1).strip() for linha in secao["linhas"] if (m := RE_MOTIVO_POOL.match(linha))), None)
-        tamanho, roteamento, degrau, custo = custo_e_degrau(secao, modelo_nome, effort_nome)
+        tamanho, roteamento, effort_nome, degrau, custo = custo_e_degrau(secao, modelo_nome)
         if tamanho is None:
             tamanho = "M"
             print(f"aviso: {agente} | {ident}: sem 'Tamanho: P|M|G' (usando M)")
@@ -1300,15 +1518,18 @@ def avaliar_equilibrio(exe, formacao, secoes, pools, resumo_custos=None, contas=
                 )
         if modelo_nome is None:
             print(f"aviso: {agente} | {ident}: modelo não identificado (sem trava de custo)")
-        elif custo is None:
-            print(f"aviso: {agente} | {ident}: effort não identificado para {modelo_nome} (sem trava de custo)")
 
         if resumo_custos is not None:
             resumo_custos[agente] = (ident, custo, tamanho, degrau)
 
+        if effort_nome is None:
+            print(f"aviso: {agente} | {ident}: seção sem effort no Roteamento não será enviada", flush=True)
+            retencoes.append(f"RETIDO (effort): {agente} | {ident}: declare o effort no Roteamento")
+            continue
+
         if orcamento_sub is not None:
             soma += custo if custo is not None else 0
-            pesado = degrau == "pesado" or classificar_degrau(None, modelo_nome, effort_nome) == "pesado"
+            pesado = degrau == "pesado" or classificar_degrau(None, modelo_nome) == "pesado"
             excedeu = soma > orcamento_sub
             if pesado:
                 retencoes.append(f"RETIDO (pesado): {agente} | {ident}: sub-rodada limitada ao degrau intermediário")
@@ -1367,9 +1588,7 @@ def avaliar_equilibrio(exe, formacao, secoes, pools, resumo_custos=None, contas=
                 "cadastre peso e degrau em references/modelos.md e na lista do maestri_batch.py"
             )
             continue
-        modelo_pesado = modelo_roteamento(roteamento) if roteamento else (modelo_nome or "")
-        if not roteamento:
-            modelo_pesado = modelo_pesado.title()
+        modelo_pesado = modelo_roteamento(roteamento)
         if modelo_pesado and degrau == "pesado" and not tem_justificativa_pesado(secao["linhas"]):
             retencoes.append(
                 f"RETIDO (pesado): {modelo_pesado} sem motivo; use o degrau intermediário "
@@ -1777,11 +1996,8 @@ def despachar(args, raiz, alertas):
             continue
         if equipe is None:
             continue
-        _, _, modelo, effort = destino_lider(nome)
-        roteamento = next((m.group(1).strip() for linha in s["linhas"]
-                           if (m := RE_ROTEAMENTO.match(linha))), None)
-        degrau = classificar_degrau(roteamento, modelo, effort)
-        if degrau != "intermediário":
+        _, _, effort, degrau, _ = custo_e_degrau(s, None)
+        if effort and degrau != "intermediário":
             bloqueios[nome] = f"Líder deve ser intermediário; encontrado {degrau}"
             continue
         equipes[nome] = equipe
@@ -1799,7 +2015,7 @@ def despachar(args, raiz, alertas):
             return 2
 
     ferramentas = {**ferramentas_formacao(raiz, formacao), **ferramentas_list(listagem)}
-    prompts, canais = {}, {}
+    prompts, canais, efforts = {}, {}, {}
     for s in secoes:
         corpo = "\n".join(s["linhas"]).strip()
         if comum:
@@ -1828,6 +2044,7 @@ def despachar(args, raiz, alertas):
             arquivo = pasta / f"{s['id']}.md"
             corpo += "\n" + rodape.format(arquivo=arquivo, id=s["id"], maestro=maestro)
         prompts[s["agente"]] = corpo
+        _, _, efforts[agente], _, _ = custo_e_degrau(s, None)
 
     for agente, motivo in bloqueios.items():
         print(f"== {agente} ({ids[agente] or '-'}): NÃO ENVIADO, {motivo}")
@@ -1847,11 +2064,16 @@ def despachar(args, raiz, alertas):
         motivo = esperar_pronto(exe, agente)
         if motivo:
             bloqueios_abertura[agente] = motivo
+            return
+        cli = ferramentas.get(agente)
+        texto, atual = garantir_effort(exe, agente, cli, efforts[agente])
+        if texto is None:
+            detalhe = f"EFFORT pendente {agente}: atual {atual or 'desconhecido'}, pedido {efforts[agente]}"
+            bloqueios_abertura[agente] = detalhe
+            alertas.gravar("EFFORT", agente, ids[agente], detalhe)
         elif not args.sem_rodape:
             try:
-                texto = sondar_tela(exe, agente)
-                if texto and texto.strip():
-                    banners_anteriores[agente] = assinatura_banner(texto, ferramentas.get(agente))
+                banners_anteriores[agente] = assinatura_banner(texto, cli)
             except Exception as exc:
                 registrar_erro_destravador(log_permissoes, agente, "tela anterior ao envio", exc)
                 alertas.gravar("ERRO", agente, ids[agente], f"tela anterior ao envio: {type(exc).__name__}: {exc}")

@@ -10,39 +10,22 @@ from pathlib import Path
 TIPOS = "PERMISSAO_PENDENTE|OCIOSO_SEM_RELATORIO|PARADO|REINICIADO|ERRO|INICIO|FIM"
 
 
-def prefixo_da_rodada(rodada):
-    return re.compile(rf"^\d{{2}}:\d{{2}}:\d{{2}} {re.escape(rodada)} ({TIPOS}) ")
-
-
 def campos_da_linha():
     return re.compile(rf"^\d{{2}}:\d{{2}}:\d{{2}} (\S+) ({TIPOS}) ")
 
 
-def posicao_inicial(caminho, prefixo):
-    inicio, fim = None, 0
+def posicao_inicial(caminho):
     try:
         with caminho.open("rb") as log:
-            limite = log.seek(0, 2)
-            log.seek(0)
-            while log.tell() < limite:
-                bruta = log.readline(limite - log.tell())
-                if not bruta.endswith(b"\n"):
-                    break
-                evento = prefixo.match(bruta.decode("utf-8", "replace"))
-                if evento and evento[1] == "INICIO":
-                    inicio = log.tell()
-                elif evento and evento[1] == "FIM":
-                    fim = log.tell()
+            return log.seek(0, 2)
     except FileNotFoundError:
-        pass
-    return fim if inicio is None else inicio
+        return 0
 
 
 def vigiar(caminho, rodada, timeout=60):
     limite = time.monotonic() + timeout * 60
-    prefixo = prefixo_da_rodada(rodada)
     linha = campos_da_linha()
-    posicao = posicao_inicial(caminho, prefixo)
+    posicao = posicao_inicial(caminho)
     sub_rodadas = set()
     while True:
         try:

@@ -1,0 +1,280 @@
+import io
+import json
+import subprocess
+import sys
+import tempfile
+import unittest
+from contextlib import redirect_stdout
+from pathlib import Path
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+import maestri_batch as batch
+
+
+CODEX_MEDIUM = "›\n  GPT-6.2 Sol medium · 98% left"
+CODEX_HIGH = "›\n  GPT-6.2 Sol high · 98% left"
+CODEX_MODELO = "Select Model and Effort\n\n› 1. GPT-6.2 Sol (current)\n  2. GPT-6.2 Astra"
+RODAPE_SEIXO = r"""⚠ Heads up, you have less than 50% of your 5h limit left. Run /status for a breakdown.
+
+                                                            ⚠ 5h limit: 44% left · resets at 19:48 · /status
+
+› Ask Codex to do anything
+
+  GPT-6.1 Terra medium · ~\Documents\Desenvolvimento Web\maestrinho\.maestri\roles\18e898a0-4995-43ac-b407-
+  b60b34e2ef18
+  ← for agents · ? for shortcuts                                                   ⚠ 2 warnings · f2 to view
+"""
+CAPTURAS_REAIS = (
+    ("Seixo caminho completo", "codex",
+     r"  GPT-6.1 Terra medium · ~\Documents\Desenvolvimento Web\maestrinho\.maestri\roles\18e898a0-4995-43ac-b407-b60b34e2ef18",
+     "medium"),
+    ("Seixo caminho quebrado", "codex",
+     r"  GPT-6.1 Terra medium · ~\Documents\Desenvolvimento Web\maestrinho\.maestri\roles\18e898a0-4995-43ac-b407-" "\n"
+     r"b60b34e2ef18",
+     "medium"),
+    ("Seixo status extra", "codex",
+     r"  GPT-6.1 Terra medium · ~\...\roles\18e898a0-... · Defina effort por tarefa",
+     "medium"),
+    ("Luna após /clear", "codex",
+     r"  GPT-6-Luna high · ~\...",
+     "high"),
+    ("Sol sem atalhos", "codex",
+     r"  GPT-6.2-Sol medium · ~\...",
+     "medium"),
+    ("Brasa banner", "claude",
+     r"▝▜██████▀  Haiku 5.5 with medium effort · Claude Pro",
+     "medium"),
+    ("Brasa ocioso", "claude",
+     r"  ⏵⏵ auto mode on (shift+tab to cycle)                                                   ◐ medium · /effort",
+     "medium"),
+    ("Brasa low", "claude",
+     r"○ low · /effort",
+     "low"),
+    ("Brasa executando", "claude",
+     r"  ⏵⏵ auto mode on (shift+tab to cycle) · esc to interrupt                                   ○ low · /effort",
+     "low"),
+)
+
+
+def codex_nivel(cursor):
+    linhas = ["Select Reasoning Level for GPT-6.2 Sol", ""]
+    for numero, nivel in enumerate(("Low", "Medium (current)", "High", "Extra high", "More reasoning…"), 1):
+        marca = "›" if numero == cursor else " "
+        linhas.append(f"{marca} {numero}. {nivel}")
+    return "\n".join(linhas + ["", "enter default · s session · esc back"])
+
+
+class TerminalSimulado:
+    def __init__(self, tela, passos=()):
+        self.tela = tela
+        self.passos = iter(passos)
+
+    def executar(self, comando):
+        if comando[1] == "check":
+            return subprocess.CompletedProcess(comando, 0, self.tela.encode("utf-8"), b"")
+        _, esperado, agente, modo, tecla = comando
+        if (esperado, modo) != ("ask", "--raw"):
+            raise AssertionError(comando)
+        proxima, texto, codigo = next(self.passos)
+        if tecla != proxima:
+            raise AssertionError(f"{agente}: tecla esperada {proxima!r}, recebida {tecla!r}")
+        self.tela = texto
+        return subprocess.CompletedProcess(comando, codigo, b"", b"")
+
+
+class TestEffort(unittest.TestCase):
+    def verificar(self, cli, alvo, inicial, *passos):
+        terminal = TerminalSimulado(inicial, passos)
+        with (patch.object(batch.subprocess, "run", side_effect=lambda args, **_: terminal.executar(args)) as exe,
+              patch.object(batch.time, "sleep")):
+            resultado = batch.garantir_effort("maestri", "Sol", cli, alvo)
+        self.assertEqual([chamada.args[0][-1] for chamada in exe.call_args_list
+                          if chamada.args[0][1] == "ask"], [passo[0] for passo in passos])
+        return resultado
+
+    def test_effort_igual_le_status_sem_enviar_tecla(self):
+        casos = (
+            ("codex", CODEX_MEDIUM),
+            ("codex", "GPT-6.1 Terra medium"),
+            ("claude code", "❯\n  ◐ medium · /effort"),
+            ("claude", "│ Haiku 5.5 with medium effort │\n❯"),
+            ("antigravity", "›\n  auto · Gemini 4 Hydrogen · medium"),
+        )
+        for cli, texto in casos:
+            with self.subTest(cli=cli, texto=texto):
+                self.assertEqual(self.verificar(cli, "medium", texto), (texto, "medium"))
+
+    def test_capturas_reais_confirmam_o_effort_sem_enviar_teclas(self):
+        for nome, cli, texto, effort in CAPTURAS_REAIS:
+            with self.subTest(captura=nome):
+                self.assertEqual(self.verificar(cli, effort, texto), (texto, effort))
+
+    def test_codex_le_rodape_com_avisos_no_prompt_atual(self):
+        extras = "".join(f"  ⚠ aviso adicional {i}\n" for i in range(1, 5))
+        for texto in (RODAPE_SEIXO, RODAPE_SEIXO + extras):
+            with self.subTest(linhas=len(texto.splitlines())):
+                self.assertEqual(batch.effort_atual(texto, "codex"), "medium")
+                self.assertTrue(batch.prompt_ocioso(texto))
+                self.assertEqual(self.verificar("codex", "medium", texto), (texto, "medium"))
+        self.assertIsNone(batch.effort_atual(RODAPE_SEIXO + "› Ask Codex\n", "codex"))
+
+    def test_rodape_do_claude_prevalece_e_banner_so_entra_na_leitura_inicial(self):
+        banner, rodape = (
+            "▝▜██████▀  Haiku 5.5 with medium effort · Claude Pro",
+            "○ low · /effort",
+        )
+        self.assertEqual(batch.effort_atual(f"{banner}\n{rodape}", "claude", aceitar_banner=True), "low")
+        self.assertIsNone(batch.effort_atual(banner, "claude"))
+        self.assertIsNone(batch.effort_atual(f"Exemplo: {banner}", "claude", aceitar_banner=True))
+
+    def test_codex_muda_nivel_com_s_e_rele_tela_entre_setas(self):
+        inicial = "›\n  GPT-6.2 Sol low · 98% left"
+        resultado = self.verificar(
+            "codex", "xhigh", inicial,
+            (r"/model\r", "› /model", 0),
+            (r"\r", CODEX_MODELO, 0),
+            (r"\r", codex_nivel(1), 0),
+            ("\x1b[B", codex_nivel(2), 0),
+            ("\x1b[B", codex_nivel(3), 0),
+            ("\x1b[B", codex_nivel(4), 0),
+            ("s", "›\n  GPT-6.2 Sol xhigh · 98% left", 0),
+        )
+        self.assertEqual(resultado, ("›\n  GPT-6.2 Sol xhigh · 98% left", "xhigh"))
+
+    def test_codex_abre_niveis_avancados_pelo_numero_da_linha(self):
+        texto = "›\n  GPT-6.2 Sol max"
+        self.assertEqual(self.verificar(
+            "codex", "max", CODEX_HIGH,
+            (r"/model\r", CODEX_MODELO, 0),
+            (r"\r", codex_nivel(4), 0),
+            ("\x1b[B", codex_nivel(5), 0),
+            ("5", "Advanced Reasoning\n  1. Max\n› 2. Ultra", 0),
+            ("\x1b[A", "Advanced Reasoning\n› 1. Max\n  2. Ultra", 0),
+            ("s", texto, 0),
+        ), (texto, "max"))
+
+    def test_codex_diante_de_menu_inesperado_nunca_envia_enter(self):
+        self.assertEqual(self.verificar(
+            "codex", "high", CODEX_MEDIUM,
+            (r"/model\r", codex_nivel(3), 0),
+        ), (None, "medium"))
+        self.assertEqual(self.verificar(
+            "codex", "high", CODEX_MEDIUM,
+            (r"/model\r", CODEX_MODELO.replace("Sol (current)", "Sol"), 0),
+        ), (None, "medium"))
+
+    def test_claude_muda_effort_no_slider_so_para_a_sessao(self):
+        dica = "s use this session only · enter save · esc cancel"
+        inicial = "│ Haiku 5.5 with low effort │\n❯"
+        final = "│ Haiku 5.5 with low effort │\n❯\n ◐ high · /effort"
+        self.assertEqual(self.verificar(
+            "claude", "high", inicial,
+            (r"/effort\r", f"Effort\n──▲────────────────────\nlow     medium   high\n{dica}", 0),
+            ("\x1b[C", f"Effort\n‹ medium ›\n{dica}", 0),
+            ("\x1b[C", f"Effort\n‹ high\n{dica}", 0),
+            ("s", final, 0),
+        ), (final, "high"))
+
+    def test_antigravity_le_a_posicao_do_slider_em_cada_passo(self):
+        inicial = "›\n  auto · Gemini 4 Hydrogen · high"
+        final = "›\n  auto · Gemini 4 Hydrogen · low"
+        menu = "Select Model\n› Gemini 4 Hydrogen ({}) (current)\n  Gemini 4 Neon"
+        self.assertEqual(self.verificar(
+            "agy", "low", inicial,
+            (r"/model\r", menu.format("High"), 0),
+            ("\x1b[D", menu.format("Medium"), 0),
+            ("\x1b[D", menu.format("Low"), 0),
+            (r"\r", final, 0),
+        ), (final, "low"))
+
+    def test_falhas_de_tecla_rodape_ausente_e_ferramenta_sem_suporte(self):
+        self.assertEqual(self.verificar("opencode", "low", "┃ Build · DeepSeek Free OpenCode"),
+                         ("┃ Build · DeepSeek Free OpenCode", None))
+        self.assertEqual(self.verificar(None, "high", CODEX_HIGH), (None, None))
+        self.assertEqual(self.verificar("codex", "medium", f"{CODEX_MEDIUM}\n{codex_nivel(3)}"),
+                         (None, None))
+        self.assertEqual(self.verificar("codex", "high", "› rascunho\nGPT-6.2 Sol medium"), (None, "medium"))
+        self.assertEqual(self.verificar(
+            "codex", "high", CODEX_MEDIUM,
+            (r"/model\r", "", 1),
+        ), (None, "medium"))
+        for final in ("›\n• Model changed to gpt-6.2-sol high for this session only", CODEX_MEDIUM):
+            with self.subTest(tela=final):
+                self.assertEqual(self.verificar(
+                    "codex", "high", CODEX_MEDIUM,
+                    (r"/model\r", CODEX_MODELO, 0),
+                    (r"\r", codex_nivel(3), 0),
+                    ("s", final, 0),
+                ), (None, "medium"))
+
+    def test_antigravity_nao_confirma_outro_modelo(self):
+        inicial = "›\n  auto · Gemini 4 Hydrogen · high"
+        menu = "Select Model\n  Gemini 4 Hydrogen (Low) (current)\n› Gemini 4 Neon (Low)"
+        self.assertEqual(self.verificar(
+            "agy", "low", inicial,
+            (r"/model\r", menu, 0),
+        ), (None, "high"))
+
+    def test_batch_retem_so_a_secao_sem_confirmacao_e_registra_alerta(self):
+        with tempfile.TemporaryDirectory() as pasta:
+            raiz = Path(pasta)
+            despacho = raiz / "teste.md"
+            despacho.write_text(
+                "### Incerto | E1\nTamanho: P\nRoteamento: Sol high\n"
+                "### Certo | E2\nTamanho: P\nRoteamento: Terra medium\n"
+                "### Grátis | E3\nTamanho: P\nRoteamento: deepseek-v4.1-flash-free low\n"
+                "### SemEffort | E4\nTamanho: P\nRoteamento: Sol\n",
+                encoding="utf-8",
+            )
+            (raiz / ".maestri").mkdir()
+            (raiz / ".maestri" / "equipe.md").write_text(
+                "| Terminal | Ferramenta | Modelo |\n|---|---|---|\n"
+                "| Grátis | OpenCode | deepseek-v4.1-flash-free |\n",
+                encoding="utf-8",
+            )
+            listagem = ('You:\n  - name: "Maestro", maestro: true\nConnected agents:\n'
+                        '  - name: "Incerto", cli: "codex"\n  - name: "Certo", cli: "codex"\n'
+                        '  - name: "Grátis", cli: "opencode"\n  - name: "SemEffort", cli: "codex"\n')
+            incerto = TerminalSimulado(CODEX_MEDIUM, (
+                (r"/model\r", CODEX_MODELO, 0),
+                (r"\r", codex_nivel(3), 0),
+                ("s", CODEX_MEDIUM, 0),
+            ))
+            terminais = {
+                "Incerto": incerto, "Certo": TerminalSimulado(RODAPE_SEIXO),
+                "Grátis": TerminalSimulado("┃ Build · DeepSeek Free OpenCode"),
+                "SemEffort": TerminalSimulado(""),
+            }
+            envios = []
+
+            def cli(args, **_):
+                if args[1:3] == ["ask", "--batch"]:
+                    envios.append(json.loads(args[3]))
+                    self.assertIn("SemEffort | E4: seção sem effort no Roteamento não será enviada",
+                                  saida.getvalue())
+                    respostas = [{"name": agente, "output": "ok"} for agente in envios[-1]]
+                    return subprocess.CompletedProcess(args, 0, json.dumps(respostas).encode("utf-8"), b"")
+                return terminais[args[2]].executar(args)
+
+            argv = ["maestri_batch.py", str(despacho), "--raiz", pasta, "--sem-rodape"]
+            with (patch.object(sys, "argv", argv), redirect_stdout(io.StringIO()) as saida,
+                  patch.object(sys.stdout, "reconfigure", create=True),
+                  patch.object(batch, "maestri_exe", return_value="maestri"),
+                  patch.object(batch, "ler_list", return_value=("Maestro", set(terminais), listagem)),
+                  patch.object(batch, "ler_cotas", return_value=([], [])),
+                  patch.object(batch, "esperar_pronto", return_value=None),
+                  patch.object(batch.subprocess, "run", side_effect=cli),
+                  patch.object(batch.time, "sleep")):
+                self.assertEqual(batch.main(), 1)
+            alerta = "EFFORT pendente Incerto: atual medium, pedido high"
+            self.assertIn(alerta, saida.getvalue())
+            self.assertIn(alerta, (raiz / ".maestri" / "alertas.log").read_text(encoding="utf-8"))
+            self.assertEqual(len(envios), 1)
+            self.assertEqual(list(envios[0]), ["Certo", "Grátis"])
+            self.assertIn("Grátis (E3) custo 0 (P)", saida.getvalue())
+            self.assertNotIn("EFFORT pendente Grátis", saida.getvalue())
+
+
+if __name__ == "__main__":
+    unittest.main()

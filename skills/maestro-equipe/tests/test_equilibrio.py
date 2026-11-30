@@ -45,7 +45,7 @@ Faça o teste.
 Roteamento: Argon high | descartado: Luna high porque integra o fluxo de teste.
 ### Pavio | T6
 Faça o teste.
-Roteamento: deepseek-v4.1-flash-free | descartado: Luna high porque integra o fluxo de teste.
+Roteamento: deepseek-v4.1-flash-free low | descartado: Luna high porque integra o fluxo de teste.
 ### Ausente | T7
 Faça o teste.
 Roteamento: Sonnet medium | descartado: Luna high porque integra o fluxo de teste.
@@ -122,6 +122,7 @@ class TestEquilibrio(unittest.TestCase):
               patch.object(batch, "ler_list", return_value=("Maestro", conectados, 'You:\n  - name: "Maestro", maestro: true\n')),
               patch.object(batch, "tela", return_value=""),
               patch.object(batch, "esperar_pronto", return_value=None) as esperar,
+              patch.object(batch, "garantir_effort", return_value=("", "medium")),
               patch.object(batch, "enviar_tudo", side_effect=lambda exe, prompts, *args, **kwargs: {
                   agente: (saidas.get(agente, "entregue"), falhas.get(agente))
                   for agente in prompts
@@ -228,7 +229,7 @@ class TestEquilibrio(unittest.TestCase):
         claude["usageAllowed"] = False
         self.status.write_text(json.dumps(dados), encoding="utf-8")
         pools, _ = cotas.ler_cotas()
-        texto = "### Tocha | VETO\nTamanho: M\nMotivo pool: ambiente obrigatório.\n"
+        texto = "### Tocha | VETO\nTamanho: M\nRoteamento: Sonnet medium\nMotivo pool: ambiente obrigatório.\n"
 
         aceitas, retidas, _ = self.avaliar(texto, pools)
 
@@ -250,7 +251,7 @@ class TestEquilibrio(unittest.TestCase):
                 self.assertEqual(len(retidas), 1)
                 self.assertIn("RETIDO (tamanho): Prumo | GRANDE", retidas[0])
         consulta = secao + "Indivisível: uma decisão depende de todo o histórico.\n"
-        aceitas, retidas, _ = self.avaliar(consulta, pools)
+        aceitas, retidas, _ = self.avaliar(consulta + "Roteamento: Sol medium\n", pools)
         self.assertEqual(aceitas, {})
         self.assertEqual(len(retidas), 1)
         self.assertIn("RETIDO (custo): Prumo | GRANDE", retidas[0])
@@ -322,7 +323,7 @@ class TestEquilibrio(unittest.TestCase):
                                    ("Command: agy --model gpt-5", "")]
         texto = ("### Agy Claude | TC\nMotivo pool: teste.\n"
                  "Roteamento: Sonnet high | descartado: Luna high porque integra a revisão.\n"
-                 "### Agy GPT | TG\nMotivo pool: teste.")
+                 "### Agy GPT | TG\nRoteamento: Sol medium\nMotivo pool: teste.")
         aceitas, retidas, _ = self.avaliar(texto, pools)
         self.assertEqual(retidas, [])
         self.assertEqual(aceitas["Agy Claude"][1:3], ("Claude", "Claude and GPT models"))
@@ -467,7 +468,7 @@ class TestEquilibrio(unittest.TestCase):
             "Pesado: escalada — fixture de teste da trava de formação.\n"
             "### Argon | A1\nOk.\nRoteamento: Argon high | descartado: Luna high porque integra o teste.\n"
             "### Sol | S1\nValide com: pytest\nRoteamento: Sol medium | descartado: Luna high porque integra o teste.\n"
-            "### OpenCode | O1\nOk.\n"
+            "### OpenCode | O1\nRoteamento: deepseek-v4.1-flash-free low\nOk.\n"
         )
         aceitas, retidas, avisos = self.avaliar(texto, pools)
         self.assertEqual(retidas, [])
@@ -494,6 +495,29 @@ class TestEquilibrio(unittest.TestCase):
         self.assertNotIn("pool desconhecido", avisos)
         self.assertEqual(aceitas["Hydrogen"][1:3], ("Gemini", "Gemini Models"))
         self.assertEqual(aceitas["Argon"][1:3], ("Gemini", "Gemini 4 Argon"))
+
+    def test_effort_do_roteamento_prevalece_em_todas_as_fontes_de_modelo(self):
+        self.equipe.write_text(
+            "| Terminal | Ferramenta | Modelo · effort | Effort |\n"
+            "|---|---|---|---|\n"
+            "| Formação | Codex | GPT-6.2 Sol · high | high |\n"
+            "| Preset | Codex (preset Codex Sol) | — | — |\n"
+            '| Comando | Codex (preset Codex + `--command "codex -m gpt-6.2-sol -c model_reasoning_effort=high"`) | — | — |\n',
+            encoding="utf-8",
+        )
+        self.preset.return_value = ("Command: codex -m gpt-6.2-sol -c model_reasoning_effort=high", "")
+        pools = self.cotas_do_caso()
+        for agente in ("Formação", "Preset", "Comando"):
+            with self.subTest(agente=agente):
+                texto = f"### {agente} | E1\nTamanho: P\n"
+                aceitas, retidas, _ = self.avaliar(texto + "Roteamento: GPT-6.2 Sol MeDiuM | custo 80\n", pools)
+                self.assertEqual(retidas, [])
+                self.assertEqual(aceitas[agente][1:5], ("GPT", "Codex", "", 40))
+                aceitas, retidas, _ = self.avaliar(texto + "Roteamento: GPT-6.2 Sol\n", pools)
+                self.assertEqual(aceitas, {})
+                self.assertEqual(retidas, [
+                    f"RETIDO (effort): {agente} | E1: declare o effort no Roteamento",
+                ])
 
     def test_equilibrio_aplica_mesmo_limiar_a_gemini_e_argon(self):
         def pools_custom(gem_sem, gem_5h, codex_sem, claude_sem):
@@ -622,7 +646,8 @@ class TestEquilibrio(unittest.TestCase):
 
         # 1) Astra high M sem descartado -> RETIDO (custo 960 >= 100)
         aceitas, retidas, avisos = self.avaliar(
-            "### Astra | A1\nTamanho: M\nPesado: escalada — fixture de teste da trava de custo.\n"
+            "### Astra | A1\nTamanho: M\nRoteamento: Astra high\n"
+            "Pesado: escalada — fixture de teste da trava de custo.\n"
             "Valide com: pytest\n",
             pools,
         )
@@ -672,7 +697,7 @@ class TestEquilibrio(unittest.TestCase):
         self.assertIn("Astra", aceitas)
 
         # 4) Hydrogen high P -> passa sem justificativa (custo 60 < 100)
-        aceitas, retidas, _ = self.avaliar("### Hydrogen | H1\nTamanho: P\nOk.\n", pools)
+        aceitas, retidas, _ = self.avaliar("### Hydrogen | H1\nTamanho: P\nRoteamento: Hydrogen high\n", pools)
         self.assertEqual(retidas, [])
         self.assertEqual(aceitas["Hydrogen"][4:7], (60, "P", 18))
 
@@ -681,10 +706,11 @@ class TestEquilibrio(unittest.TestCase):
             "### Hydrogen | H2\nOk.\n"
             "Roteamento: Hydrogen high | descartado: Luna high porque integra o teste.\n"
             "### OpenCode | O1\nTamanho: G\nIndivisível: auditoria conjunta.\n"
+            "Roteamento: deepseek-v4.1-flash-free low\n"
             "### Orch | OR1\nTamanho: M\nOk.\n"
             "Roteamento: Neon medium | descartado: Luna high porque integra o teste.\n"
             "Pesado: escalada — fixture de teste da trava de custo.\n"
-            "### Desconhecido | D1\nTamanho: G\nIndivisível: auditoria conjunta.\n",
+            "### Desconhecido | D1\nTamanho: G\nIndivisível: auditoria conjunta.\nRoteamento: Argon low\n",
             pools,
         )
         self.assertEqual(retidas, [])
@@ -697,9 +723,9 @@ class TestEquilibrio(unittest.TestCase):
 
         # 6) --mostrar exibe custo por seção e RETIDO (custo)
         self.despacho.write_text(
-            "### Astra | A1\nTamanho: M\nValide com: pytest\n"
+            "### Astra | A1\nTamanho: M\nRoteamento: Astra high\nValide com: pytest\n"
             "Pesado: escalada — fixture de teste da trava de custo.\n"
-            "### Hydrogen | H1\nTamanho: P\nOk.\n",
+            "### Hydrogen | H1\nTamanho: P\nRoteamento: Hydrogen high\n",
             encoding="utf-8",
         )
         codigo, saida, _, enviar = self.rodar_lote("--mostrar")
@@ -750,29 +776,30 @@ class TestEquilibrio(unittest.TestCase):
             encoding="utf-8",
         )
         pools = self.cotas_do_caso()
-        self.preset.side_effect = [
-            ("› pronto\n  gpt-6.2-astra high · 95% left · C:\\proj\n", ""),
-            ("› pronto\n  gpt-6.2-astra medium · 90% left · C:\\proj\n", ""),
-            ("Sugestao: use GPT-6.2 Astra high\n", ""),
-        ]
-        # 1) Modelo sem effort -> completa pelo rodapé (astra high M = 960 -> retido)
+        # 1) O modelo da formação basta para calcular com o effort do despacho.
         aceitas, retidas, _ = self.avaliar(
-            "### AstraSemEffort | E1\nTamanho: M\nPesado: escalada — fixture de teste da trava de custo.\n",
+            "### AstraSemEffort | E1\nTamanho: M\nRoteamento: Astra high\n"
+            "Pesado: escalada — fixture de teste da trava de custo.\n",
             pools,
         )
         self.assertEqual(aceitas, {})
         self.assertIn("RETIDO (custo): AstraSemEffort | E1", retidas[0])
+        self.preset.assert_not_called()
 
-        # 2) Effort sem modelo -> completa modelo do rodapé mantendo effort da formação (astra high M = 960)
+        # 2) O rodapé fornece o modelo. O despacho fornece low, diferente da formação e do rodapé.
+        self.preset.return_value = ("› pronto\n  gpt-6.2-astra medium · 90% left · C:\\proj\n", "")
         aceitas, retidas, _ = self.avaliar(
-            "### SoEffort | E2\nTamanho: M\nPesado: escalada — fixture de teste da trava de custo.\n",
+            "### SoEffort | E2\nTamanho: M\nRoteamento: Astra low\n"
+            "Pesado: escalada — fixture de teste da trava de custo.\n",
             pools,
         )
         self.assertEqual(aceitas, {})
         self.assertIn("RETIDO (custo): SoEffort | E2", retidas[0])
+        self.assertIn("astra low M (custo 240", retidas[0])
 
-        # 3) Texto da conversa com modelo sem rodapé reconhecível -> só aviso, não retém
-        aceitas, retidas, avisos = self.avaliar("### SemNada | E3\nTamanho: M\n", pools)
+        # 3) Texto da conversa sem rodapé reconhecível deixa o custo indeterminado.
+        self.preset.return_value = ("Sugestao: use GPT-6.2 Astra high\n", "")
+        aceitas, retidas, avisos = self.avaliar("### SemNada | E3\nTamanho: M\nRoteamento: Argon low\n", pools)
         self.assertEqual(retidas, [])
         self.assertIn("SemNada | E3: modelo não identificado", avisos)
         self.assertIsNone(aceitas["SemNada"][4])
@@ -780,14 +807,14 @@ class TestEquilibrio(unittest.TestCase):
     def test_rodapes_estritos_completam_formacao(self):
         pools = self.cotas_do_caso()
         casos = (
-            ("Codex", "GPT-6.2 Astra", "GPT-6.2 Astra · high", 960),
-            ("Codex", "-", "gpt-6.2-astra high · 95% left", 960),
-            ("Codex", "GPT-6.2 Astra", r"gpt-6.2-astra high · C:\proj", 960),
-            ("Antigravity", "Gemini 4 Neon", "Gemini 4 Neon · high", 360),
-            ("Antigravity", "-", "auto · Gemini 4 Neon · high", 360),
-            ("Claude Code", "Claude Sonnet 5.5", "Claude Sonnet 5.5 · high", 240),
+            ("Codex", "GPT-6.2 Astra", "GPT-6.2 Astra · high", "Astra high", 960),
+            ("Codex", "-", "gpt-6.2-astra high · 95% left", "Astra high", 960),
+            ("Codex", "GPT-6.2 Astra", r"gpt-6.2-astra high · C:\proj", "Astra high", 960),
+            ("Antigravity", "Gemini 4 Neon", "Gemini 4 Neon · high", "Neon high", 360),
+            ("Antigravity", "-", "auto · Gemini 4 Neon · high", "Neon high", 360),
+            ("Claude Code", "Claude Sonnet 5.5", "Claude Sonnet 5.5 · high", "Sonnet high", 240),
         )
-        for ferramenta, modelo, rodape, custo in casos:
+        for ferramenta, modelo, rodape, rota, custo in casos:
             with self.subTest(rodape=rodape):
                 self.equipe.write_text(
                     "| Terminal | Ferramenta | Modelo |\n"
@@ -801,7 +828,7 @@ class TestEquilibrio(unittest.TestCase):
                     if custo is not None and custo >= batch.LIMIAR_CUSTO else ""
                 )
                 aceitas, retidas, _ = self.avaliar(
-                    "### A | V1\nTamanho: M\nMotivo pool: teste do custo.\n" + pesado, pools
+                    f"### A | V1\nTamanho: M\nRoteamento: {rota}\nMotivo pool: teste do custo.\n" + pesado, pools
                 )
                 if custo >= batch.LIMIAR_CUSTO:
                     self.assertEqual(aceitas, {})
@@ -825,11 +852,11 @@ class TestEquilibrio(unittest.TestCase):
             (
                 r"  GPT-6.2-Sol medium · ~\Documents\Desenvolvimento Web\maestrinho\.maestri\roles\8b1120c0-f14f-4479-a645-"
                 "\n  e8edfc99891c · Revise a implementação ECO-T3",
-                40,
+                80,
             ),
             ("  ┃  Build · DeepSeek V4.1 Flash Free OpenCode", 0),
-            (r"gpt-6.2-sol medium · C:\proj · 98% left", 40),
-            (r"gpt-6.2-sol medium · 98% context left · C:\proj", 40),
+            (r"gpt-6.2-sol medium · C:\proj · 98% left", 80),
+            (r"gpt-6.2-sol medium · 98% context left · C:\proj", 80),
             ("Gemini 4 Neon (High)  auto mode  shift+tab", 120),
         )
         for rodape, custo in casos:
@@ -855,14 +882,14 @@ class TestEquilibrio(unittest.TestCase):
                     encoding="utf-8",
                 )
                 aceitas, retidas, avisos = self.avaliar(
-                    "### A | C1\nTamanho: P\nMotivo pool: teste do custo.\n", pools
+                    "### A | C1\nTamanho: P\nRoteamento: Sonnet medium\nMotivo pool: teste do custo.\n", pools
                 )
                 self.assertEqual(retidas, [])
                 self.assertEqual(aceitas["A"][4], custo)
                 if custo is None:
                     self.assertIn("modelo não identificado", avisos)
 
-    def test_rodape_de_outro_modelo_nao_completa_effort(self):
+    def test_rodape_de_outro_modelo_nao_altera_modelo_da_formacao(self):
         self.equipe.write_text(
             "| Terminal | Ferramenta | Modelo |\n"
             "|---|---|---|\n"
@@ -873,13 +900,14 @@ class TestEquilibrio(unittest.TestCase):
         for rodape in ("gpt-6.2-sol high · 95% left", "GPT-6.1 Astra · high"):
             with self.subTest(rodape=rodape):
                 self.preset.return_value = (f"{rodape}\n", "")
-                aceitas, retidas, avisos = self.avaliar(
-                    "### A | V1\nTamanho: M\nRoteamento: Sol medium | descartado: Luna high porque integra o teste.\n",
+                aceitas, retidas, _ = self.avaliar(
+                    "### A | V1\nTamanho: P\nRoteamento: Astra low\n"
+                    "Pesado: escalada — fixture de teste do modelo da formação.\n",
                     pools,
                 )
                 self.assertEqual(retidas, [])
-                self.assertIsNone(aceitas["A"][4])
-                self.assertIn("effort não identificado para astra", avisos)
+                self.assertEqual(aceitas["A"][4], 80)
+                self.preset.assert_not_called()
 
     def test_marcadores_de_status_na_conversa_nao_identificam_modelo(self):
         pools = self.cotas_do_caso()
@@ -894,7 +922,7 @@ class TestEquilibrio(unittest.TestCase):
         for tela in telas:
             with self.subTest(tela=tela):
                 self.preset.return_value = (tela, "")
-                aceitas, retidas, avisos = self.avaliar("### A | V1\nTamanho: M\n", pools)
+                aceitas, retidas, avisos = self.avaliar("### A | V1\nTamanho: M\nRoteamento: Sol low\n", pools)
                 self.assertEqual(retidas, [])
                 self.assertEqual(aceitas["A"][1:3], ("desconhecido", "desconhecido"))
                 self.assertIsNone(aceitas["A"][4])
@@ -906,7 +934,7 @@ class TestEquilibrio(unittest.TestCase):
         self.despacho.write_text(
             "### Tocha | T1\nTamanho: M\nFaça o teste.\n"
             "Roteamento: Sonnet medium | descartado: Luna high porque integra o teste.\n"
-            "### Malho | T4\nTamanho: P\n"
+            "### Malho | T4\nTamanho: P\nRoteamento: Hydrogen high\n"
             "Veja https://exemplo.com/a/b/c.html e P/M/G.\n"
             "Altere skills/maestro-equipe/scripts/maestri_batch.py, "
             "skills/maestro-equipe/scripts/cotas.py, "
@@ -1047,7 +1075,7 @@ class TestEquilibrio(unittest.TestCase):
             "Roteamento: Sol medium | descartado: Luna high porque integra o teste.\n"
             "### SolLM | L1\nTamanho: M\nValide com: pytest\n"
             "Roteamento: Sol medium | descartado: Luna high porque integra o teste.\n"
-            "### AstraLM | A1\nTamanho: M\nValide com: pytest\n"
+            "### AstraLM | A1\nTamanho: M\nRoteamento: Astra high\nValide com: pytest\n"
             "Pesado: escalada — fixture de teste da trava de custo.\n",
             pools,
         )
@@ -1089,6 +1117,7 @@ class TestEquilibrio(unittest.TestCase):
               patch.object(batch, "ler_list", return_value=("Maestro", {"SolPadrao", "SolLM"}, listagem)),
               patch.object(batch, "tela", return_value=""),
               patch.object(batch, "esperar_pronto", return_value=None),
+              patch.object(batch, "garantir_effort", return_value=("", "medium")),
               patch.object(batch, "enviar_tudo", side_effect=lambda exe, prompts, *a, **kw: {
                   ag: ("entregue", None) for ag in prompts
               }) as enviar):
@@ -1157,7 +1186,8 @@ class TestEquilibrio(unittest.TestCase):
                 p.update(uso_max=usos[nome], veto_despacho=None)
         codex = next(p for p in pools if batch.nome_pool(p) == "Codex")
         pools.append(dict(codex, provedor="lm", conta="lm", uso_max=0))
-        texto = "### Tocha | T1-R\nTamanho: P\n{}\n### Malho | T2-R\nTamanho: P\n{}\n"
+        texto = ("### Tocha | T1-R\nTamanho: P\nRoteamento: Sonnet medium\n{}\n"
+                 "### Malho | T2-R\nTamanho: P\nRoteamento: Hydrogen high\n{}\n")
         aceitas, retidas, _ = self.avaliar(texto.format("", ""), pools)
         self.assertEqual(aceitas, {})
         self.assertEqual(sum("vs Codex (conta lm) 0%" in r for r in retidas), 2)
