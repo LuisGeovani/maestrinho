@@ -1594,10 +1594,9 @@ def avaliar_equilibrio(exe, formacao, secoes, pools, resumo_custos=None, contas=
                 print(f"aviso: {agente} | {ident}: Autor {autor!r} é o próprio destino; ignorado")
                 autor = None
         cota = por_pool.get(pool)
-        uso = cota["uso_max"] if cota else None
-        uso_pool = uso if cota and cota["estado"] == "ready" else None
+        uso_pool = cota["uso_max"] if cota and cota.get("leitura_fresca", cota["estado"] == "ready") else None
         veto = cota["veto_despacho"] if cota else None
-        if veto or (uso is not None and uso >= LIMIAR_VETO):
+        if veto or (uso_pool is not None and uso_pool >= LIMIAR_VETO):
             motivo_veto = veto or f"janela com uso ≥{LIMIAR_VETO}%"
             reset = reset_veto(cota)
             quando = reset.astimezone().isoformat(timespec="minutes") if reset else "desconhecido"

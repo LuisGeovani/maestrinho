@@ -159,6 +159,63 @@ class TestEquilibrio(unittest.TestCase):
         self.assertEqual(len(retidas), 1)
         self.assertIn("22% vs Gemini 4 Argon 7%", retidas[0])
 
+    def preparar_comparacao_com_claude(self, *, idade=0, reset_invalido=False):
+        self.cotas_do_caso(idade_claude=idade)
+        dados = json.loads(self.status.read_text(encoding="utf-8"))
+        claude, codex, gemini = dados["providers"][:3]
+        semanal, cinco_horas = claude["meters"][0]["windows"]
+        semanal["usedPercent"] = 30
+        cinco_horas["usedPercent"] = 0
+        if reset_invalido:
+            cinco_horas.pop("resetsAt")
+        codex["meters"][0]["windows"][0]["usedPercent"] = 52
+        gemini["meters"] = gemini["meters"][:1]
+        gemini["meters"][0]["windows"][0]["usedPercent"] = 52
+        self.status.write_text(json.dumps({"providers": [claude, codex, gemini]}), encoding="utf-8")
+        self.despacho.write_text(
+            "### Prumo | T3\nTamanho: P\nRoteamento: Sol medium\n"
+            "### Malho | T4\nTamanho: P\nRoteamento: Hydrogen high\n",
+            encoding="utf-8",
+        )
+
+    def test_claude_zero_sem_reset_nao_retem_codex_nem_gemini(self):
+        self.preparar_comparacao_com_claude(reset_invalido=True)
+        pools, avisos = cotas.ler_cotas()
+        resumo_claude = cotas.resumo_linhas(pools, avisos)[0]
+        self.assertIn("5h ? (leitura desconhecida)", resumo_claude)
+        self.assertIn("semanal 30%", resumo_claude)
+        codigo, saida, _, enviar = self.rodar_lote("--sem-rodape")
+        self.assertEqual(codigo, 0)
+        self.assertEqual(set(enviar.call_args.args[1]), {"Prumo", "Malho"})
+        self.assertIn("aviso: Claude Code/Limites do plano: desconhecido", saida)
+
+    def test_claude_com_reset_valido_retem_codex_e_gemini(self):
+        self.preparar_comparacao_com_claude()
+        codigo, saida, _, enviar = self.rodar_lote("--sem-rodape")
+        self.assertEqual(codigo, 1)
+        enviar.assert_not_called()
+        self.assertIn("RETIDO (equilíbrio): Prumo | T3: Codex 52% vs Claude Pro 30%", saida)
+        self.assertIn("RETIDO (equilíbrio): Malho | T4: Gemini Models 52% vs Claude Pro 30%", saida)
+
+    def test_claude_com_leitura_velha_nao_retem_codex_nem_gemini(self):
+        self.preparar_comparacao_com_claude(idade=2)
+        codigo, saida, _, enviar = self.rodar_lote("--sem-rodape")
+        self.assertEqual(codigo, 0)
+        self.assertEqual(set(enviar.call_args.args[1]), {"Prumo", "Malho"})
+        self.assertIn("aviso: Claude Code/Limites do plano: desconhecido (última leitura há 2.0 h)", saida)
+
+        dados = json.loads(self.status.read_text(encoding="utf-8"))
+        claude = dados["providers"][0]
+        claude["meters"][0]["windows"][0]["usedPercent"] = 96
+        claude["usageAllowed"] = False
+        self.status.write_text(json.dumps(dados), encoding="utf-8")
+        aceitas, retidas, avisos = self.avaliar(
+            "### Tocha | T1\nTamanho: P\nRoteamento: Sonnet medium\n", cotas.ler_cotas()[0],
+        )
+        self.assertIn("Tocha", aceitas)
+        self.assertEqual(retidas, [])
+        self.assertIn("Claude Pro sem leitura fresca", avisos)
+
     def test_motivo_vazio_nao_libera_secao(self):
         pools = self.cotas_do_caso()
         for motivo in ("Motivo pool:", "Motivo pool: \t", "Motivo pool: \u00a0"):
@@ -193,6 +250,48 @@ class TestEquilibrio(unittest.TestCase):
         aceitas, retidas, _ = self.avaliar(DESPACHO, pools)
         self.assertEqual(retidas, [RETENCAO])
         self.assertIn("Malho", aceitas)
+
+    def avaliar_codex_com_janela_sem_reset_valido(self, uso_cinco_horas, reset):
+        self.cotas_do_caso()
+        dados = json.loads(self.status.read_text(encoding="utf-8"))
+        codex = dados["providers"][1]
+        semanal, cinco_horas = codex["meters"][0]["windows"]
+        semanal["usedPercent"] = 85 if uso_cinco_horas == 0 else 10
+        cinco_horas["usedPercent"] = uso_cinco_horas
+        cinco_horas.pop("resetsAt")
+        if reset is not None:
+            cinco_horas["resetsAt"] = reset
+        gemini = dados["providers"][2]
+        gemini["meters"] = gemini["meters"][1:2]
+        gemini["meters"][0]["windows"][0]["usedPercent"] = 10
+        self.status.write_text(json.dumps({"providers": [codex, gemini]}), encoding="utf-8")
+        pools, avisos = cotas.ler_cotas()
+        texto = "### Prumo | T3\nTamanho: P\nRoteamento: Sol medium\n"
+        aceitas, retidas, _ = self.avaliar(texto, pools)
+        return aceitas, retidas, cotas.resumo_linhas(pools, avisos)[0]
+
+    def test_uso_cheio_sem_reset_valido_veta_por_seguranca(self):
+        for reset in (None, "inválido"):
+            with self.subTest(reset=reset):
+                aceitas, retidas, resumo = self.avaliar_codex_com_janela_sem_reset_valido(100, reset)
+                self.assertEqual(aceitas, {})
+                self.assertEqual(len(retidas), 1)
+                self.assertIn("RETIDO (veto)", retidas[0])
+                self.assertIn("reset desconhecido", retidas[0])
+                self.assertIn("5h 100% (reset ?) VETO por segurança", resumo)
+
+    def test_uso_cheio_com_reset_expirado_nao_veta(self):
+        aceitas, retidas, resumo = self.avaliar_codex_com_janela_sem_reset_valido(100, self.agora.isoformat())
+        self.assertIn("Prumo", aceitas)
+        self.assertEqual(retidas, [])
+        self.assertIn("5h ? (leitura desconhecida)", resumo)
+
+    def test_alvo_usa_maximo_das_janelas_validas_de_leitura_fresca(self):
+        aceitas, retidas, resumo = self.avaliar_codex_com_janela_sem_reset_valido(0, None)
+        self.assertEqual(aceitas, {})
+        self.assertEqual(len(retidas), 1)
+        self.assertIn("RETIDO (equilíbrio): Prumo | T3: Codex 85% vs Gemini 4 Argon 10%", retidas[0])
+        self.assertIn("5h ? (leitura desconhecida)", resumo)
 
     def test_veto_do_destino_precede_as_demais_travas(self):
         self.cotas_do_caso()

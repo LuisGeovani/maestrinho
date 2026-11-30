@@ -226,11 +226,18 @@ def _numero(valor):
     return numero if math.isfinite(numero) and numero >= 0 else None
 
 
-def _janela(janela, agora):
+def _janela(janela, agora, *, leitura_fresca=True):
     dur = _numero(janela.get("durationSeconds"))
     rotulo = JANELAS.get(dur) or (f"{round(dur / 3600)}h" if dur else (janela.get("title") or "?"))
-    usado = _numero(janela.get("usedPercent"))
     reset = _data(janela.get("resetsAt"))
+    uso_bruto = _numero(janela.get("usedPercent"))
+    veto_sem_reset = (
+        uso_bruto if leitura_fresca and reset is None and uso_bruto is not None and uso_bruto >= LIMIAR_VETO
+        else None
+    )
+    if reset is not None and reset <= agora:
+        reset = None
+    usado = uso_bruto if reset is not None else None
     ritmo = None
     if dur in RITMO or rotulo.casefold() in ("semanal", "mensal", "weekly", "monthly"):
         if dur in RITMO and reset and usado is not None:
@@ -241,7 +248,8 @@ def _janela(janela, agora):
             ritmo = {"decorrido": decorrido, "limite": limite, "estado": "adiantado" if adiantado else "folga"}
         else:
             ritmo = {"decorrido": None, "limite": None, "estado": "desconhecido"}
-    return {"janela": rotulo, "usado": usado, "reset": reset, "falta": _falta(reset, agora), "ritmo": ritmo}
+    return {"janela": rotulo, "usado": usado, "reset": reset, "falta": _falta(reset, agora), "ritmo": ritmo,
+            "veto_sem_reset": veto_sem_reset}
 
 
 def _medidores(provedor, agora, origem, avisos):
@@ -297,21 +305,33 @@ def _medidores(provedor, agora, origem, avisos):
             ))
         )
         conta = ("Padrão" if (provedor.get("id") == "codex" or nome.casefold() == "codex") else nome) if eh_codex else None
-        janelas = [_janela(j, agora) for j in (janelas_brutas or [])]
+        leitura_fresca = not motivos_provedor
+        janelas = [_janela(j, agora, leitura_fresca=leitura_fresca) for j in (janelas_brutas or [])]
         usos = [j["usado"] for j in janelas if j["usado"] is not None]
         resets = [j["reset"] for j in janelas if j["reset"]]
         uso_max = max(usos, default=None)
         motivos = list(motivos_provedor)
-        if uso_max is None or len(usos) != len(janelas):
+        if len(resets) != len(janelas):
+            motivos.append("reset ausente, inválido ou expirado")
+        if not janelas or any(j["reset"] is not None and j["usado"] is None for j in janelas):
             motivos.append("uso ausente ou inválido")
         if not claude_code and any(j["ritmo"] and j["ritmo"]["estado"] == "desconhecido" for j in janelas):
             motivos.append("faltam dados para o ritmo semanal ou mensal")
         adiantado = any(j["ritmo"] and j["ritmo"]["estado"] == "adiantado" for j in janelas)
-        veto_provedor = provedor.get("usageAllowed") is False or medidor.get("usageAllowed") is False
-        veto_janela = uso_max is not None and uso_max >= LIMIAR_VETO
-        veto = "usageAllowed=false" if veto_provedor else f"janela com uso ≥{LIMIAR_VETO}%" if veto_janela else None
+        veto_provedor = leitura_fresca and (
+            provedor.get("usageAllowed") is False or medidor.get("usageAllowed") is False
+        )
+        usos_sem_reset = [j["veto_sem_reset"] for j in janelas if j["veto_sem_reset"] is not None]
+        uso_para_veto = max(usos + usos_sem_reset, default=None) if leitura_fresca else None
+        veto = None
+        if veto_provedor:
+            veto = "usageAllowed=false"
+        elif usos_sem_reset:
+            veto = f"janela com uso ≥{LIMIAR_VETO}% sem reset válido (veto por segurança)"
+        elif uso_para_veto is not None and uso_para_veto >= LIMIAR_VETO:
+            veto = f"janela com uso ≥{LIMIAR_VETO}%"
         if veto:
-            despacho = "fila" if veto_janela and uso_max >= 100 else "nenhum"
+            despacho = "fila" if uso_para_veto is not None and uso_para_veto >= 100 else "nenhum"
         elif motivos:
             despacho = "reconferir" if claude_code else "sondagem"
         elif claude_code:
@@ -326,6 +346,7 @@ def _medidores(provedor, agora, origem, avisos):
             "conta": conta, "eh_codex": eh_codex,
             "janelas": janelas, "uso_max": uso_max, "reset_min": min(resets, default=None),
             "estado": "desconhecido" if motivos else "ready", "estado_provedor": estado,
+            "leitura_fresca": leitura_fresca,
             "origem": origem, "ultima_leitura": ultimo, "notas": provedor.get("notes") or [],
             "reserva_maestro": claude_code, "via_claude": via_claude, "despacho": despacho, "veto_despacho": veto,
             "elegivel": despacho in ("rotina", "só insubstituível", "reserva Claude"),
@@ -421,6 +442,8 @@ def _cotas_rollout(plano_esperado=None):
 
 
 def reset_veto(pool):
+    if any(j.get("veto_sem_reset") is not None for j in pool["janelas"]):
+        return None
     bloqueadas = [j["reset"] for j in pool["janelas"] if j["usado"] is not None and j["usado"] >= LIMIAR_VETO]
     if bloqueadas:
         return max(bloqueadas) if all(bloqueadas) else None
@@ -458,8 +481,12 @@ def resumo_linhas(pools, avisos):
     for p in pools:
         partes = []
         for j in p["janelas"]:
+            if (veto_sem_reset := j.get("veto_sem_reset")) is not None:
+                partes.append(f"{j['janela']} {veto_sem_reset:g}% (reset ?) VETO por segurança")
+                continue
             usado = f"{round(j['usado'])}%" if j["usado"] is not None else "?"
-            parte = f"{j['janela']} {usado} (reset {j['falta']})"
+            detalhe_janela = "leitura desconhecida" if j["usado"] is None else f"reset {j['falta']}"
+            parte = f"{j['janela']} {usado} ({detalhe_janela})"
             ritmo = j["ritmo"]
             if ritmo and ritmo["decorrido"] is not None:
                 parte += (f" [ritmo: {usado} usado × {ritmo['decorrido']:.0f}% do tempo, "
