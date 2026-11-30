@@ -338,6 +338,7 @@ class TestSubRodada(unittest.TestCase):
         terminou.wait.side_effect = [False, True]
         terminou.is_set.return_value = False
         alertas = Mock()
+        alertas.envios_posteriores.return_value = {}
         with (
             patch.object(batch, "classificar_comando", wraps=destravar.classificar_comando) as classificar,
             patch.object(batch.subprocess, "run", return_value=subprocess.CompletedProcess([], 0)) as cli,

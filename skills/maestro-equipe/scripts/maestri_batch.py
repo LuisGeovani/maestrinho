@@ -350,6 +350,21 @@ def relatorio_novo(relatorio, desde):
     return atual is not None and atual != anterior and atual / 1e9 >= desde - 2
 
 
+def relatorio_recebido(relatorio, desde):
+    if relatorio is None:
+        return None
+    arquivo = relatorio[0]
+    if relatorio_novo(relatorio, desde):
+        return arquivo
+    nome_retomada = re.compile(re.escape(arquivo.stem) + r"-C[1-9][0-9]*\.md")
+    recentes = []
+    for candidato in arquivo.parent.glob(f"{arquivo.stem}-C*.md"):
+        if nome_retomada.fullmatch(candidato.name) and (data := data_relatorio(candidato)) is not None:
+            if data / 1e9 >= desde:
+                recentes.append((data, candidato))
+    return max(recentes)[1] if recentes else None
+
+
 def janela_pedido(texto, linhas=25):
     """Acha o último pedido de permissão na tela e devolve (janela, linha casada), ou None.
 
@@ -376,6 +391,40 @@ class Alertas:
         self.ocioso_min, self.parado_min = ocioso_min, parado_min
         self.permissoes, self.telas = {}, {}
         self.contagens = dict.fromkeys(("pronto", "parcial", "bloqueado", "sem relatório"), 0)
+        self.marca_envio = f"{os.getpid()}-{time.time_ns()}"
+        self.inicio_envios = None
+
+    def marcar_envios(self, agentes, ids):
+        try:
+            self.inicio_envios = self.caminho.stat().st_size
+        except OSError:
+            self.inicio_envios = 0
+        for agente in agentes:
+            self.gravar("ENVIO", agente, ids[agente] or "-", self.marca_envio)
+
+    def envios_posteriores(self):
+        if self.inicio_envios is None:
+            return {}
+        try:
+            with self.caminho.open("rb") as log:
+                log.seek(self.inicio_envios)
+                linhas = log.read().decode("utf-8", "replace").splitlines()
+        except OSError:
+            return {}
+        nossos, posteriores = set(), {}
+        for linha in linhas:
+            campos = linha.split(maxsplit=3)
+            if len(campos) != 4 or campos[2] != "ENVIO":
+                continue
+            destino, sep, marca = campos[3].rpartition(": ")
+            if not sep or " " not in destino:
+                continue
+            terminal, _ = destino.rsplit(maxsplit=1)
+            if marca == self.marca_envio:
+                nossos.add(terminal)
+            elif terminal in nossos:
+                posteriores[terminal] = campos[1]
+        return posteriores
 
     def gravar(self, tipo, terminal, ident, detalhe):
         detalhe = " ".join(str(detalhe).splitlines())
@@ -428,6 +477,8 @@ class Alertas:
     def contar(self, status):
         if status in ("aprovado", "reprovado"):
             status = "pronto"
+        if status == "substituído":
+            self.contagens.setdefault(status, 0)
         if status in self.contagens and status != "sem relatório":
             self.contagens[status] += 1
             self.contagens["sem relatório"] -= 1
@@ -481,16 +532,22 @@ def registrar_erro_destravador(log, agente, etapa, exc, comando="[comando não i
 
 
 def esperar_terminar(exe, pendentes, desde, minutos, *, prompts, ferramentas, log, banners_anteriores=None,
-                     maestro=None, canais=None, alertas=None, autorizar_sub=None):
+                     maestro=None, canais=None, alertas=None, autorizar_sub=None, substituidos=None):
     """Sonda o disco a cada 10 s e as telas a cada 30 s, com prazo comum."""
     limite = time.time() + minutos * 60
     faltam, pedidos, decisoes = dict(pendentes), {}, {}
     banners, reenviados, falhas = dict(banners_anteriores or {}), set(), set()
     canais = canais or {}
+    if substituidos is None:
+        substituidos = {}
     proxima_tela = time.time()
     while faltam:
+        posteriores = alertas.envios_posteriores() if alertas else {}
         for agente, relatorio in list(faltam.items()):
-            if relatorio_novo(relatorio, desde):
+            if relatorio_recebido(relatorio, desde):
+                del faltam[agente]
+            elif agente in posteriores:
+                substituidos[agente] = posteriores[agente]
                 del faltam[agente]
         if not faltam:
             break
@@ -506,7 +563,8 @@ def esperar_terminar(exe, pendentes, desde, minutos, *, prompts, ferramentas, lo
                 etapa, pedido = "permissão", None
                 try:
                     texto = sondar_tela(exe, agente)
-                    if relatorio_novo(relatorio, desde):
+                    if (relatorio_recebido(relatorio, desde)
+                            or (alertas and agente in alertas.envios_posteriores())):
                         continue
                     if not texto or not texto.strip():
                         if alertas:
@@ -534,7 +592,8 @@ def esperar_terminar(exe, pendentes, desde, minutos, *, prompts, ferramentas, lo
                         alertas.observar(agente, ident, texto)
                     etapa = "reinício"
                     if (not mudou or not banner or menciona_id(texto, ident)
-                            or not banner_abertura(texto, cli) or relatorio_novo(relatorio, desde)):
+                            or not banner_abertura(texto, cli) or relatorio_recebido(relatorio, desde)
+                            or (alertas and agente in alertas.envios_posteriores())):
                         continue
                     if agente in reenviados:
                         print(f"REINICIADO: {agente}: novo banner; sem reenvio automático adicional", flush=True)
@@ -1778,13 +1837,13 @@ def menciona_id(texto, ident):
 
 
 def conferir_entrega(exe, agente, ident, relatorio, desde):
-    if relatorio_novo(relatorio, desde):
+    if relatorio_recebido(relatorio, desde):
         return None, None
     try:
         atual = RE_ANSI.sub("", tela(exe, agente, timeout=5))
     except (OSError, subprocess.TimeoutExpired):
         atual = ""
-    if relatorio_novo(relatorio, desde):
+    if relatorio_recebido(relatorio, desde):
         return None, None
     if menciona_id(atual, ident):
         return atual, CONFIRMACAO_PERDIDA
@@ -1889,16 +1948,18 @@ def vigiar_envio(exe, relatorios, desde, ferramentas, maestro, canais, alertas, 
     # observamos: o destravador continua a agir depois de conferir a entrega.
     faltam = dict(relatorios)
     while faltam and not terminou.wait(30):
+        posteriores = alertas.envios_posteriores()
         for agente, relatorio in list(faltam.items()):
             if terminou.is_set():
                 return
             ident = relatorio[0].stem
             try:
-                if relatorio_novo(relatorio, desde):
+                if agente in posteriores or relatorio_recebido(relatorio, desde):
                     del faltam[agente]
                     continue
                 texto = sondar_tela(exe, agente)
-                if terminou.is_set() or relatorio_novo(relatorio, desde):
+                if (terminou.is_set() or relatorio_recebido(relatorio, desde)
+                        or agente in alertas.envios_posteriores()):
                     continue
                 pedido = pedido_permissao(texto, ferramentas.get(agente)) if texto else None
                 pendente = False
@@ -2169,6 +2230,7 @@ def despachar(args, raiz, alertas):
             if anterior is not None:
                 print(f"aviso: {arquivo.name} já existia e será sobrescrito pelo produtor; prefira um ID novo por rodada")
     inicio = time.time()
+    alertas.marcar_envios(prompts, ids)
     canais_por_agente = {a: canal["pares"] for a, canal in canais.items()}
     autorizar_sub = autorizador_sub(raiz, registros_lideres, destino_lider, alertas)
     terminou = threading.Event()
@@ -2187,8 +2249,9 @@ def despachar(args, raiz, alertas):
 
     # Despacho que caiu durante a abertura do agente fica parado na caixa de entrada:
     # um Enter envia o texto que já está lá; depois espera o arquivo de relatório.
+    posteriores = alertas.envios_posteriores()
     parados = [a for a, (out, err) in resultados.items()
-               if err is None and not relatorio_novo(relatorios.get(a), inicio)
+               if err is None and a not in posteriores and not relatorio_recebido(relatorios.get(a), inicio)
                and menciona_id(out, ids[a]) and texto_nao_enviado(out)]
     enter_falhou = set()
     for a in parados:
@@ -2206,10 +2269,11 @@ def despachar(args, raiz, alertas):
     # de permissão: uma espera só, com prazo global de --espera, cobre todos os pendentes.
     # Com --sem-rodape nenhum relatório foi pedido, então não há o que esperar nem cobrar.
     sem_relatorio = set()
+    substituidos = {}
     pendentes = {}
     for agente, relatorio in relatorios.items():
         _, err = resultados.get(agente, (None, "sem retorno"))
-        if err in (None, CONFIRMACAO_PERDIDA) and not relatorio_novo(relatorio, inicio):
+        if err in (None, CONFIRMACAO_PERDIDA) and not relatorio_recebido(relatorio, inicio):
             pendentes[agente] = relatorio
     if pendentes:
         print(f"aguardando {', '.join(sorted(pendentes))}: até {args.espera} min no total,"
@@ -2217,12 +2281,13 @@ def despachar(args, raiz, alertas):
         sem_relatorio = esperar_terminar(exe, pendentes, inicio, args.espera, prompts=prompts,
                                          ferramentas=ferramentas, log=log_permissoes,
                                          banners_anteriores=banners_anteriores, maestro=maestro,
-                                         canais=canais_por_agente, alertas=alertas, autorizar_sub=autorizar_sub)
+                                         canais=canais_por_agente, alertas=alertas, autorizar_sub=autorizar_sub,
+                                         substituidos=substituidos)
         if sem_relatorio:
             print(f"aviso: sem relatório em {args.espera} min: {', '.join(sorted(sem_relatorio))}", flush=True)
 
     confirmados_por_relatorio = {a: aceitas[a] for a, relatorio in relatorios.items()
-                                 if a not in envios and relatorio_novo(relatorio, inicio)}
+                                 if a not in envios and a not in substituidos and relatorio_recebido(relatorio, inicio)}
     registrar_envios(pasta.parent, inicio, confirmados_por_relatorio, canais=canais)
     envios.update(confirmados_por_relatorio)
     falhou = bool(bloqueios or retencoes)
@@ -2247,13 +2312,18 @@ def despachar(args, raiz, alertas):
             alertas.gravar("ERRO", agente, ident, err)
             falhou = True
             continue
-        if relatorio_novo(relatorios.get(agente), inicio):
-            conteudo = arq.read_text(encoding="utf-8-sig", errors="replace")
+        if agente in substituidos:
+            print(f"== {agente} ({ident}): substituído por {substituidos[agente]}")
+            alertas.contar("substituído")
+            continue
+        if recebido := relatorio_recebido(relatorios.get(agente), inicio):
+            conteudo = recebido.read_text(encoding="utf-8-sig", errors="replace")
             achado = RE_STATUS.search(conteudo[:3000])
             status = achado.group(1).lower() if achado else "sem STATUS no arquivo"
             alertas.contar(status)
             extra = resumo_veredito(conteudo)
-            print(f"== {agente} ({ident}): {status}{extra} | relatório: {arq}")
+            nome = str(arq) if recebido == arq else f"{recebido.name} (retomada)"
+            print(f"== {agente} ({ident}): {status}{extra} | relatório: {nome}")
             falhou = falhou or achado is None or status == "bloqueado"
             continue
         if err == CONFIRMACAO_PERDIDA:

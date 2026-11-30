@@ -498,6 +498,56 @@ class TestEquilibrio(unittest.TestCase):
         ids = [linha.split("\t")[1] for linha in self.log.read_text(encoding="utf-8").splitlines()]
         self.assertCountEqual(ids, ["T2", "T3", "T4", "T5", "T6", "T7"])
 
+    def rodar_espera_de_prumo(self, durante_espera):
+        self.cotas_do_caso()
+        self.despacho.write_text("### Prumo | T3\nTamanho: P\nRoteamento: Sol medium\n", encoding="utf-8")
+
+        def avancar_espera(segundos):
+            self.assertEqual(segundos, 10)
+            durante_espera()
+
+        with patch.object(batch.time, "sleep", side_effect=avancar_espera) as dormir:
+            codigo, saida, _, _ = self.rodar_lote("--espera", "1")
+        dormir.assert_called_once_with(10)
+        self.assertEqual(codigo, 0, saida)
+        return saida
+
+    def test_espera_encerra_com_relatorio_de_retomada_mais_recente(self):
+        pasta = self.pasta / "relatorios"
+        pasta.mkdir()
+        antigo = pasta / "T3-C3.md"
+        antigo.write_text("STATUS: bloqueado", encoding="utf-8")
+        os.utime(antigo, (self.agora.timestamp() - 1, self.agora.timestamp() - 1))
+
+        def gravar_retomadas():
+            mais_novo = pasta / "T3-C1.md"
+            anterior = pasta / "T3-C2.md"
+            anterior.write_text("STATUS: bloqueado", encoding="utf-8")
+            mais_novo.write_text("STATUS: pronto", encoding="utf-8")
+            novo = mais_novo.stat().st_mtime_ns
+            os.utime(anterior, ns=(novo - 1, novo - 1))
+            (pasta / "T3-C1-extra.md").write_text("STATUS: bloqueado", encoding="utf-8")
+
+        saida = self.rodar_espera_de_prumo(gravar_retomadas)
+        self.assertIn("== Prumo (T3): pronto | relatório: T3-C1.md (retomada)", saida)
+
+    def test_espera_encerra_quando_outro_batch_assume_terminal(self):
+        caminho = self.pasta / "alertas.log"
+        batch.Alertas(caminho, "antiga", 2, 10).marcar_envios(["Prumo"], {"Prumo": "T0"})
+
+        def novo_envio():
+            batch.Alertas(caminho, "retomada", 2, 10).marcar_envios(["Prumo"], {"Prumo": "T3-C1"})
+            batch.Alertas(caminho, "outro-terminal", 2, 10).marcar_envios(["Malho"], {"Malho": "T4"})
+
+        saida = self.rodar_espera_de_prumo(novo_envio)
+        self.assertIn("== Prumo (T3): substituído por retomada", saida)
+        self.assertIn("sem relatório 0 | substituído 1", caminho.read_text(encoding="utf-8"))
+
+    def test_espera_encerra_com_relatorio_original(self):
+        caminho = self.pasta / "relatorios" / "T3.md"
+        saida = self.rodar_espera_de_prumo(lambda: caminho.write_text("STATUS: pronto", encoding="utf-8"))
+        self.assertIn(f"== Prumo (T3): pronto | relatório: {caminho.resolve()}", saida)
+
     def test_resumo_do_batch_preserva_veredito_do_relatorio_eco_real(self):
         original = Path(__file__).resolve().parents[3] / ".maestri" / "relatorios" / "ECO-T1-R.md"
         if not original.exists():

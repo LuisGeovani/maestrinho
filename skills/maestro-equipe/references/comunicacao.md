@@ -92,6 +92,7 @@ IDs: use um ID novo para cada rodada de correção (`R03-T1-C1`); continuação 
 | ERRO / sem resposta em N min | `maestri check "Nome"`; se travou, `maestri recruit "Nome" --preset P --replace "Nome"` e reenvie |
 
 - Avisos que chegam enquanto você está ocupado ficam na fila e entram como mensagens novas.
+- Na retomada, o batch anterior encerra sozinho a espera da seção quando chega um relatório novo `<ID>-C<n>.md` ou outro batch assume o mesmo terminal.
 - Se precisar esperar algo fora do lote, espere pelo **arquivo** (`.maestri/relatorios/<ID>.md`), nunca por um texto na tela do terminal: a tela rola e o texto some.
 
 ## 5. Perguntar ao usuário
