@@ -47,6 +47,30 @@ class TestGraphifyInventario(unittest.TestCase):
 
 
 class TestPresetsInventario(unittest.TestCase):
+    def linhas_do_preset_codex(self, *, omitir=None):
+        variaveis = (
+            "MAESTRI_CLI", "MAESTRI_DATA_DIR", "MAESTRI_PIPE", "MAESTRI_TERMINAL_ID", "MAESTRI_WORKSPACE_ID",
+        )
+        opcoes = " ".join(f'-c "shell_environment_policy.set.{nome}=x"' for nome in variaveis if nome != omitir)
+        with patch.object(inventario, "rodar", side_effect=[
+            ('Presets:\n"Codex"\n', ""),
+            (f"Command: codex {opcoes}\n", ""),
+        ]):
+            return inventario.presets_com_caminho_fixo("maestri", "Pro")
+
+    def test_codex_com_todas_as_variaveis_maestri(self):
+        self.assertIn('  "Codex" → Codex → Codex | MAESTRI_* presentes', self.linhas_do_preset_codex())
+
+    def test_codex_avisa_qual_variavel_maestri_falta(self):
+        linhas = self.linhas_do_preset_codex(omitir="MAESTRI_WORKSPACE_ID")
+        self.assertIn('  "Codex" → Codex → Codex | aviso: faltam MAESTRI_WORKSPACE_ID', linhas)
+
+    def test_presets_nao_verificados_fora_do_maestro(self):
+        with patch.object(inventario, "rodar", return_value=(None, "not the Maestro")) as rodar:
+            linhas = inventario.presets_com_caminho_fixo("maestri", "Pro")
+        self.assertEqual(linhas, ["Presets: não verificado (só o terminal Maestro lê os presets)"])
+        rodar.assert_called_once_with(["maestri", "preset", "list"], timeout=20)
+
     def test_lista_presets_basicos_sem_sugerir_pares_effort_e_indica_recrutar(self):
         with patch.object(inventario, "rodar", side_effect=[
             ('Presets:\n"Codex"\n"OpenCode Gratis"\n', ""),
