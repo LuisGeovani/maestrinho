@@ -1,7 +1,7 @@
-"""Prepara o kit do Maestro nesta máquina e imprime o comando do preset.
+﻿"""Prepara o kit do Maestro nesta máquina e imprime o comando do preset.
 
 Uso:
-    python instalar.py [--modelo opus] [--effort EFFORT (opcional; omitido por padr?o)] [--nome Maestro]
+    python instalar.py [--modelo opus] [--effort EFFORT (opcional; omitido por padrão)] [--nome Maestro]
 
 Gera settings.gerado.json (ao lado deste arquivo) com o hook PreToolUse
 apontando para guarda.py com caminhos absolutos, e imprime:
@@ -22,11 +22,13 @@ def caminho(p: Path) -> str:
 
 
 def main() -> int:
-    sys.stdout.reconfigure(encoding="utf-8")
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8")
     ap = argparse.ArgumentParser()
     ap.add_argument("--modelo", default="opus")
-    ap.add_argument("--effort", help="effort expl?cito para incluir no comando")
+    ap.add_argument("--effort", help="effort explícito para incluir no comando")
     ap.add_argument("--nome", default="Maestro")
+    ap.add_argument("--dry-run", action="store_true", help="imprime o que seria gerado sem gravar ou cadastrar")
     args = ap.parse_args()
 
     python = caminho(Path(sys.executable))
@@ -42,7 +44,9 @@ def main() -> int:
         }
     }
     destino = AQUI / "settings.gerado.json"
-    destino.write_text(json.dumps(settings, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    settings_json = json.dumps(settings, indent=2, ensure_ascii=False) + "\n"
+    if not args.dry_run:
+        destino.write_text(settings_json, encoding="utf-8")
 
     effort = f" --effort {args.effort}" if args.effort else ""
     comando = (
@@ -50,14 +54,20 @@ def main() -> int:
         f'--append-system-prompt-file "{caminho(AQUI / "sistema.md")}" '
         f'--settings "{caminho(destino)}"'
     )
-    print(f"Gerado: {caminho(destino)}")
+    if args.dry_run:
+        print(f"Prévia de settings: {caminho(destino)}")
+        print(settings_json, end="")
+    else:
+        print(f"Gerado: {caminho(destino)}")
     print("\nComando do terminal do Maestro:")
     print(f"  {comando}")
     print("\nCadastrar o preset (rode num terminal com o modo Maestro ligado, ou peça ao usuário):")
-    print(f"  maestri preset create \"{args.nome}\" --command '{comando}' --maestro on")
+    linha_preset = f'maestri preset create "{args.nome}" --command ' + repr(comando) + " --maestro on"
+    print(f"  {linha_preset}")
     print("\nTestar o guarda: python " + caminho(AQUI / "guarda.py") + " --teste")
     return 0
 
 
 if __name__ == "__main__":
     sys.exit(main())
+
