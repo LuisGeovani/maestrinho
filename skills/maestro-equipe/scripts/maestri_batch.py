@@ -244,6 +244,12 @@ RELATORIO (obrigatorio ao terminar, ou se bloquear):
 """
 RE_STATUS = re.compile(r"STATUS\s*[:=]\s*\**\s*(pronto|parcial|bloqueado|aprovado|reprovado)", re.I)
 RE_VEREDITO = re.compile(r"^(?:\*\*)?VEREDITO(?:\*\*)?[ \t]*[:=][ \t]*([^\r\n]*)", re.I | re.M)
+RE_GRAPHIFY = re.compile(r"^(?:\*\*)?GRAPHIFY(?:\*\*)?[ \t]*[:=][ \t]*\S", re.I | re.M)
+LINHA_GRAPHIFY = (
+    "GRAPHIFY (obrigatorio): antes de ler codigo ou docs, consulte o grafo na raiz do projeto "
+    "(`graphify query`/skill graphify, `graphify-out/GRAPH_REPORT.md`) e cite no relatorio, "
+    "em `GRAPHIFY:`, o comando usado ou o motivo se falhar."
+)
 FIM_RODAPE = "O aviso e curto de proposito"
 RE_MOLDURA = re.compile(r"^[\s─━═╌┄\-_>❯›?⏵]*$|auto mode|shift\+tab|for shortcuts|bypass permissions|accept edits")
 
@@ -259,6 +265,13 @@ def resumo_veredito(conteudo):
     if chave in ("aprovado", "reprovado"):
         return f" | veredito {chave}"
     return f" | veredito desconhecido: {valor or '(vazio)'}"
+
+
+def aviso_graphify(conteudo, graphify_injetado):
+    """Avisa (sem reprovar) se o rodapé pediu GRAPHIFY: e o relatório omitiu o campo."""
+    if not graphify_injetado or RE_GRAPHIFY.search(conteudo):
+        return ""
+    return " | aviso: sem GRAPHIFY: no relatório"
 
 
 def texto_nao_enviado(saida):
@@ -2086,6 +2099,7 @@ def despachar(args, raiz, alertas):
             return 2
 
     pasta = raiz / ".maestri" / "relatorios"
+    tem_graphify = (raiz / "graphify-out").is_dir()
 
     exe = maestri_exe()
     achado, conectados, listagem = ler_list(exe, obrigatoria=not (args.mostrar and args.maestro))
@@ -2175,6 +2189,12 @@ def despachar(args, raiz, alertas):
             continue
         avisar_criterios(exe, agente, s["id"], corpo, ferramentas.get(agente), agente in conectados)
         rodape = RODAPE
+        if tem_graphify:
+            rodape = rodape.replace(
+                "---\nRELATORIO",
+                f"---\n{LINHA_GRAPHIFY}\nRELATORIO",
+                1,
+            )
         if canal:
             canais[agente] = canal
             corpo += "\n" + rodape_canais(s["id"], agente, canal, raiz)
@@ -2369,7 +2389,7 @@ def despachar(args, raiz, alertas):
             achado = RE_STATUS.search(conteudo[:3000])
             status = achado.group(1).lower() if achado else "sem STATUS no arquivo"
             alertas.contar(status)
-            extra = resumo_veredito(conteudo)
+            extra = resumo_veredito(conteudo) + aviso_graphify(conteudo, tem_graphify)
             nome = str(arq) if recebido == arq else f"{recebido.name} (retomada)"
             print(f"== {agente} ({ident}): {status}{extra} | relatório: {nome}")
             falhou = falhou or achado is None or status == "bloqueado"
