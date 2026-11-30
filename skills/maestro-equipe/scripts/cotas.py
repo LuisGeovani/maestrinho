@@ -11,6 +11,7 @@ do Codex é desconhecida, busca limites válidos nos cinco rollouts mais recente
 import json
 import math
 import os
+import re
 import sys
 from datetime import datetime, timedelta, timezone
 from heapq import nlargest
@@ -23,6 +24,7 @@ MEDIDORES_AGY_CLAUDE = {"claude and gpt", "claude and gpt models"}
 FAMILIAS = ("Claude", "GPT", "Gemini", "aberto", "desconhecido")
 LOG_DISTRIBUICAO = "distribuicao.log"
 LIMIAR_VETO = 95
+RE_NOTA_MEDIDOR_DUPLICADO = re.compile(r'^meters/\d+: duplicate meter id "([^"]+)" skipped$')
 
 
 def arquivo_status() -> Path:
@@ -252,6 +254,37 @@ def _janela(janela, agora, *, leitura_fresca=True):
             "veto_sem_reset": veto_sem_reset}
 
 
+def _chave_medidor(medidor):
+    janelas = medidor.get("windows") or []
+    uso_max = max((_numero(w.get("usedPercent")) or -1 for w in janelas), default=-1)
+    reset_max = max(
+        (d.timestamp() for w in janelas if (d := _data(w.get("resetsAt"))) is not None),
+        default=-1,
+    )
+    return (uso_max, reset_max)
+
+
+def _deduplicar_medidores(nome, medidores, avisos):
+    unicos, indices = [], {}
+    for medidor in medidores:
+        mid = (medidor.get("id") or "").casefold()
+        if not mid:
+            unicos.append(medidor)
+            continue
+        if mid not in indices:
+            indices[mid] = len(unicos)
+            unicos.append(medidor)
+            continue
+        idx = indices[mid]
+        atual = unicos[idx]
+        if medidor == atual:
+            continue
+        if _chave_medidor(medidor) > _chave_medidor(atual):
+            unicos[idx] = medidor
+        avisos.append(f"{nome}: medidor duplicado {medidor.get('id')!r} com leituras diferentes; mantido o de maior uso")
+    return unicos
+
+
 def _medidores(provedor, agora, origem, avisos):
     nome = provedor.get("name") or provedor.get("id") or "?"
     plano = provedor.get("plan") or ""
@@ -272,6 +305,7 @@ def _medidores(provedor, agora, origem, avisos):
     if medidores is not None and not isinstance(medidores, list):
         avisos.append(f"{nome}: meters inválido (esperada uma lista)")
         return
+    validos = []
     for i, medidor in enumerate(medidores or [{}]):
         if not isinstance(medidor, dict) or any(
             medidor.get(campo) is not None and not isinstance(medidor[campo], str)
@@ -289,6 +323,10 @@ def _medidores(provedor, agora, origem, avisos):
         ):
             avisos.append(f"{nome}/{medidor_nome}: windows inválido, medidor ignorado")
             continue
+        validos.append(medidor)
+    for medidor in _deduplicar_medidores(nome, validos, avisos):
+        medidor_nome = medidor.get("label") or medidor.get("id") or nome
+        janelas_brutas = medidor.get("windows")
         via_claude = None
         if claude_code:
             via_claude = "Claude Code"
@@ -386,7 +424,17 @@ def ler_cotas():
             avisos.append(f"{nome}: notes inválido, ignorado")
             prov = {**prov, "notes": []}
         medidores = list(_medidores(prov, agora, "maestri", avisos))
-        avisos.extend(f"{nome}: {nota}" for nota in (prov.get("notes") or []))
+        brutos = prov.get("meters")
+        ids_medidores = {
+            (m.get("id") or "").casefold()
+            for m in (brutos if isinstance(brutos, list) else [])
+            if isinstance(m, dict) and isinstance(m.get("id"), str)
+        }
+        for nota in (prov.get("notes") or []):
+            m = RE_NOTA_MEDIDOR_DUPLICADO.match(str(nota).strip())
+            if m and m.group(1).casefold() in ids_medidores:
+                continue
+            avisos.append(f"{nome}: {nota}")
         if codex:
             plano = (prov.get("plan") or "").casefold()
             if plano in ("", "free") or prov.get("state") == "failed":

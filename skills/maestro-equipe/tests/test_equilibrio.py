@@ -1405,6 +1405,66 @@ class TestEquilibrio(unittest.TestCase):
         self.assertEqual(len(retidas), 1)
         self.assertIn("Claude Pro 41% vs Gemini Models 26%", retidas[0])
 
+    def test_medidor_duplicado_identico_silencioso_e_divergente_avisa(self):
+        agora = datetime.now(timezone.utc)
+        medidor_padrao = {
+            "id": "codex", "label": "Codex", "windows": [
+                {"durationSeconds": 18000, "usedPercent": 0, "resetsAt": (agora + timedelta(hours=4)).isoformat()},
+                {"durationSeconds": 604800, "usedPercent": 5, "resetsAt": (agora + timedelta(days=6)).isoformat()},
+            ],
+        }
+        medidor_lm = {
+            "id": "codex", "label": "Codex", "windows": [
+                {"durationSeconds": 18000, "usedPercent": 4, "resetsAt": (agora + timedelta(hours=4)).isoformat()},
+                {"durationSeconds": 604800, "usedPercent": 17, "resetsAt": (agora + timedelta(days=4)).isoformat()},
+            ],
+        }
+        self.status.write_text(json.dumps({"providers": [
+            {
+                "id": "codex", "name": "Codex", "plan": "plus", "state": "ready",
+                "lastSuccessAt": agora.isoformat(),
+                "meters": [medidor_padrao, dict(medidor_padrao)],
+                "notes": ['meters/1: duplicate meter id "codex" skipped'],
+            },
+            {
+                "id": "account-lm", "name": "lm", "plan": "team", "state": "ready",
+                "lastSuccessAt": agora.isoformat(),
+                "meters": [medidor_lm, dict(medidor_lm)],
+                "notes": ['meters/1: duplicate meter id "codex" skipped'],
+            },
+        ]}), encoding="utf-8")
+        pools, avisos = cotas.ler_cotas()
+        self.assertEqual(len(pools), 2)
+        self.assertEqual(avisos, [])
+        resumo = "\n".join(cotas.resumo_linhas(pools, avisos))
+        self.assertIn("Codex conta Padrão [plus] / Codex: 5h 0%", resumo)
+        self.assertIn("semanal 5%", resumo)
+        self.assertIn("Codex conta lm [team] / Codex: 5h 4%", resumo)
+        self.assertIn("semanal 17%", resumo)
+
+        medidor_lm_maior = {
+            "id": "codex", "label": "Codex", "windows": [
+                {"durationSeconds": 18000, "usedPercent": 12, "resetsAt": (agora + timedelta(hours=4)).isoformat()},
+                {"durationSeconds": 604800, "usedPercent": 30, "resetsAt": (agora + timedelta(days=4)).isoformat()},
+            ],
+        }
+        self.status.write_text(json.dumps({"providers": [
+            {
+                "id": "codex", "name": "Codex", "plan": "plus", "state": "ready",
+                "lastSuccessAt": agora.isoformat(),
+                "meters": [medidor_padrao],
+            },
+            {
+                "id": "account-lm", "name": "lm", "plan": "team", "state": "ready",
+                "lastSuccessAt": agora.isoformat(),
+                "meters": [medidor_lm, medidor_lm_maior],
+            },
+        ]}), encoding="utf-8")
+        pools_div, avisos_div = cotas.ler_cotas()
+        self.assertEqual(len(pools_div), 2)
+        self.assertEqual(pools_div[1]["uso_max"], 30)
+        self.assertTrue(any("medidor duplicado 'codex'" in a for a in avisos_div))
+
 
 if __name__ == "__main__":
     unittest.main()
