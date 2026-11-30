@@ -1,7 +1,7 @@
 """Prepara o kit do Maestro nesta máquina e imprime o comando do preset.
 
 Uso:
-    python instalar.py [--modelo opus] [--effort medium] [--nome Maestro]
+    python instalar.py [--modelo opus] [--effort EFFORT (opcional; omitido por padr?o)] [--nome Maestro]
 
 Gera settings.gerado.json (ao lado deste arquivo) com o hook PreToolUse
 apontando para guarda.py com caminhos absolutos, e imprime:
@@ -25,7 +25,7 @@ def main() -> int:
     sys.stdout.reconfigure(encoding="utf-8")
     ap = argparse.ArgumentParser()
     ap.add_argument("--modelo", default="opus")
-    ap.add_argument("--effort", default="medium")
+    ap.add_argument("--effort", help="effort expl?cito para incluir no comando")
     ap.add_argument("--nome", default="Maestro")
     args = ap.parse_args()
 
@@ -44,8 +44,9 @@ def main() -> int:
     destino = AQUI / "settings.gerado.json"
     destino.write_text(json.dumps(settings, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
 
+    effort = f" --effort {args.effort}" if args.effort else ""
     comando = (
-        f'claude --model {args.modelo} --effort {args.effort} '
+        f'claude --model {args.modelo}{effort} '
         f'--append-system-prompt-file "{caminho(AQUI / "sistema.md")}" '
         f'--settings "{caminho(destino)}"'
     )
