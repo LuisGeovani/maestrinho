@@ -85,6 +85,7 @@ Versão vigente: **GPT-6.2** (17/11/2026). Efforts no Codex: `low`, `medium`, `h
 
 - Planos: Free/Go = Luna (cota mensal pequena); Plus/Business = todos (por 5 h: Astra 6–50, Sol 17–180, Terra 35–285, Luna 350–3000); Pro sem janela de 5 h.
 - Codex: `-m <slug>`, `-c model_reasoning_effort=<nível>`, `-s workspace-write`, `-a on-request`, `--add-dir`. Proíba computer use no papel (a CLI não tem chave para desligar).
+- Legados tolerados (não usar): `gpt-6-astra`, `gpt-6-sol`, `gpt-6.1-sol`.
 
 ## Modelos abertos (OpenCode)
 

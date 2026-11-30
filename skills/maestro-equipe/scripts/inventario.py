@@ -35,6 +35,13 @@ MEDIDORES_GEMINI_CONFIRMADOS = {
     "gemini-pro-orchestrator-g1-pro": "gemini-4-argon",
 }
 MEDIDORES_GEMINI_CONHECIDOS = ("Gemini Models", "Gemini 4 Argon")
+OPENCODE_EXCLUIDOS_POLITICA = (
+    "opencode/big-pickle",
+    "opencode/iceman-free",
+    "opencode/flint-40b-free",
+    "opencode/inkling-2-small-free",
+)
+CLAUDE_ALIASES = ("fable", "opus", "sonnet", "haiku")
 
 
 def rodar(args, timeout=30):
@@ -287,6 +294,162 @@ def graphify_status(casa=None):
     return linha, faltam
 
 
+def _normalizar_opencode(ident):
+    ident = ident.strip().lower()
+    return ident if "/" in ident else f"opencode/{ident}"
+
+
+def catalogo_modelos(caminho=None):
+    """Lê references/modelos.md e devolve conjuntos de IDs por ferramenta."""
+    from maestri_batch import normalizar_texto
+
+    arquivo = Path(caminho) if caminho else Path(__file__).resolve().parent.parent / "references" / "modelos.md"
+    texto = arquivo.read_text(encoding="utf-8")
+    catalogo = {
+        "claude": set(),
+        "agy": set(),
+        "codex": set(),
+        "codex_legados": set(),
+        "opencode": set(),
+        "opencode_excluidos": set(OPENCODE_EXCLUIDOS_POLITICA),
+    }
+    secao = None
+    for linha in texto.splitlines():
+        if linha.startswith("## "):
+            cab = normalizar_texto(linha[3:].strip())
+            if cab.startswith("claude"):
+                secao = "claude"
+            elif cab.startswith("gemini"):
+                secao = "agy"
+            elif cab.startswith("gpt"):
+                secao = "codex"
+            elif cab.startswith("modelos abertos"):
+                secao = "opencode"
+            else:
+                secao = None
+            continue
+        if secao == "claude":
+            m = re.search(r"--model\s+([a-z0-9|_-]+)", linha, re.I)
+            if m:
+                catalogo["claude"].update(p.strip().lower() for p in m.group(1).split("|") if p.strip())
+            continue
+        if secao == "codex" and "legados tolerados" in normalizar_texto(linha):
+            catalogo["codex_legados"].update(c.strip().lower() for c in re.findall(r"`([^`]+)`", linha) if c.strip())
+            continue
+        if not secao or not linha.startswith("|") or linha.startswith("|---"):
+            continue
+        celulas = [c.strip() for c in linha.strip().strip("|").split("|")]
+        if not celulas or normalizar_texto(celulas[0]) == "modelo":
+            continue
+        primeira = celulas[0]
+        if secao == "agy":
+            crase = re.findall(r"`([^`]+)`", primeira)
+            if crase:
+                catalogo["agy"].update(c.lower() for c in crase)
+                continue
+            negrito = re.search(r"\*\*([^*]+)\*\*", primeira)
+            titulo = negrito.group(1).strip() if negrito else primeira
+            if "claude" in titulo.lower() and "/" in titulo:
+                versao_m = re.search(r"(\d+\.\d+)", titulo)
+                ver = versao_m.group(1).replace(".", "-") if versao_m else ""
+                for nome in re.findall(r"\b(opus|sonnet|haiku|fable)\b", titulo, re.I):
+                    catalogo["agy"].add(f"claude-{nome.lower()}-{ver}" if ver else f"claude-{nome.lower()}")
+            else:
+                catalogo["agy"].add(re.sub(r"\s+", "-", titulo.lower()))
+        elif secao == "codex":
+            limpo = re.sub(r"\*\*|\([^)]*\)", "", primeira).strip().lower()
+            m_barra = re.match(r"^(gpt-[\d.]+)\s+([a-z/]+)$", limpo)
+            if m_barra:
+                prefixo, subs = m_barra.groups()
+                catalogo["codex"].update(f"{prefixo}-{s}" for s in subs.split("/") if s)
+            elif limpo:
+                catalogo["codex"].add(limpo.split()[0])
+        elif secao == "opencode":
+            ids = [_normalizar_opencode(c) for c in re.findall(r"`([^`]+)`", primeira)]
+            if not ids:
+                continue
+            norm_linha = normalizar_texto(linha)
+            if "treino" in norm_linha:
+                catalogo["opencode_excluidos"].update(ids)
+            elif "gratis" in norm_linha:
+                catalogo["opencode"].update(ids)
+    if not catalogo["claude"]:
+        catalogo["claude"].update(CLAUDE_ALIASES)
+    return catalogo
+
+
+def _extrair_agy(saida):
+    if not saida or saida.startswith("falhou") or saida == "nenhum":
+        return None
+    itens = re.split(r",\s*(?![^\[]*\])", saida)
+    return [re.sub(r"\[[^\]]*\]$", "", item.strip()).lower() for item in itens if item.strip()]
+
+
+def _extrair_codex(saida):
+    if not saida or saida.startswith(("sem cache", "cache vazio")):
+        return None
+    bruto = saida.split(" | ", 1)[0]
+    itens = re.split(r",\s*(?![^\[]*\])", bruto)
+    return [re.sub(r"\[[^\]]*\]$", "", item.strip()).lower() for item in itens if item.strip()]
+
+
+def _extrair_opencode(saida):
+    if not saida or saida.startswith("falhou"):
+        return None, 0
+    m = re.match(r"^(\d+)\s+modelos;\s+gr[aá]tis:\s*(.+)$", saida.strip(), re.I)
+    if not m:
+        return None, 0
+    total = int(m.group(1))
+    lista = m.group(2).strip()
+    gratis = [] if lista == "nenhum" else [_normalizar_opencode(i) for i in lista.split(",") if i.strip()]
+    return gratis, max(0, total - len(gratis))
+
+
+def comparar_catalogo(vivos, indisponiveis=(), *, pagos_opencode=0, opencode_listado=False, catalogo=None):
+    """Compara modelos ao vivo contra references/modelos.md e devolve a seção == Catálogo."""
+    try:
+        from maestri_batch import modelo_roteamento_conhecido
+
+        cat = catalogo if catalogo is not None else catalogo_modelos()
+    except (ImportError, OSError, UnicodeError) as exc:
+        return ["== Catálogo", f"comparação indisponível: {type(exc).__name__}: {exc}"]
+    fora, sumidos = [], []
+    excluidos = sorted(set(vivos.get("opencode", ())) & cat["opencode_excluidos"])
+    for cli in ("claude", "agy", "codex", "opencode"):
+        if cli not in vivos:
+            continue
+        atuais = set(vivos[cli])
+        if cli == "opencode":
+            atuais -= cat["opencode_excluidos"]
+        elif cli == "codex":
+            atuais -= cat.get("codex_legados", set())
+        esperados = cat[cli]
+        novos = sorted(atuais - esperados)
+        ausentes = sorted(esperados - atuais)
+        if novos:
+            itens = [f"{m}" if modelo_roteamento_conhecido(m) else f"{m} (batch bloqueia)" for m in novos]
+            fora.append(f"{CLIS[cli]}: {', '.join(itens)}")
+        if ausentes:
+            sumidos.append(f"{CLIS[cli]}: {', '.join(ausentes)}")
+
+    linhas = ["== Catálogo"]
+    if not fora and not sumidos and not indisponiveis:
+        linhas.append("ok")
+    else:
+        if fora:
+            linhas.append("fora do catálogo: " + "; ".join(fora))
+        if sumidos:
+            linhas.append("sumidos: " + "; ".join(sumidos))
+        if indisponiveis:
+            linhas.append("listagem indisponível: " + ", ".join(indisponiveis))
+    if opencode_listado:
+        detalhe = f"OpenCode: {pagos_opencode} pagos ignorados"
+        if excluidos:
+            detalhe += f"; excluído por política: {', '.join(excluidos)}"
+        linhas.append(detalhe)
+    return linhas
+
+
 def main() -> int:
     sys.stdout.reconfigure(encoding="utf-8")
     rapido = "--rapido" in sys.argv
@@ -303,10 +466,18 @@ def main() -> int:
     if faltam_graphify:
         linhas.append("Graphify: FALTA em " + ", ".join(faltam_graphify))
     linhas.append("== Modelos")
+    vivos, indisponiveis, pagos_opencode, opencode_listado = {}, [], 0, False
     if achados["claude"]:
         linhas.append("Claude Code: aliases fable, opus, sonnet, haiku (versões em references/modelos.md)")
+        vivos["claude"] = list(CLAUDE_ALIASES)
     if achados["agy"]:
-        linhas.append("Antigravity: " + ("(pulado)" if rapido else modelos_agy(achados["agy"])))
+        saida_agy = "(pulado)" if rapido else modelos_agy(achados["agy"])
+        linhas.append("Antigravity: " + saida_agy)
+        extraidos = None if rapido else _extrair_agy(saida_agy)
+        if extraidos is None:
+            indisponiveis.append(CLIS["agy"])
+        else:
+            vivos["agy"] = extraidos
         flash = medidor_gemini("gemini-3.8-flash", medidores_agy)
         consulta = " · consulta de disponibilidade pulada (--rapido)" if rapido else ""
         linhas.append(f"Gemini 3.8 Flash (gemini-3.8-flash): {flash}{consulta}")
@@ -314,9 +485,25 @@ def main() -> int:
         linhas.append(config_agy())
     if achados["codex"]:
         cache = modelos_codex_cache()
-        linhas.append("Codex: " + modelos_codex(cache))
+        saida_codex = modelos_codex(cache)
+        linhas.append("Codex: " + saida_codex)
+        extraidos = _extrair_codex(saida_codex)
+        if extraidos is None:
+            indisponiveis.append(CLIS["codex"])
+        else:
+            vivos["codex"] = extraidos
     if achados["opencode"]:
-        linhas.append("OpenCode: " + ("(pulado)" if rapido else modelos_opencode(achados["opencode"])))
+        saida_opencode = "(pulado)" if rapido else modelos_opencode(achados["opencode"])
+        linhas.append("OpenCode: " + saida_opencode)
+        extraidos, pagos_opencode = (None, 0) if rapido else _extrair_opencode(saida_opencode)
+        if extraidos is None:
+            indisponiveis.append(CLIS["opencode"])
+        else:
+            vivos["opencode"] = extraidos
+            opencode_listado = True
+    linhas += comparar_catalogo(
+        vivos, indisponiveis, pagos_opencode=pagos_opencode, opencode_listado=opencode_listado,
+    )
     if achados["maestri"]:
         nome, agentes = nome_do_maestro(achados["maestri"])
         linhas.append("== Maestri")

@@ -1,5 +1,7 @@
+import io
 import tempfile
 import unittest
+from contextlib import redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
@@ -86,6 +88,91 @@ class TestPresetsInventario(unittest.TestCase):
         self.assertNotIn("Preset sugerido", texto)
         self.assertNotIn("Codex Luna", texto)
         self.assertNotIn("Agy Flash", texto)
+
+
+class TestCatalogoInventario(unittest.TestCase):
+    def test_novo_modelo_e_sumido_detectados(self):
+        cat = inventario.catalogo_modelos()
+        vivos = {
+            "claude": list(inventario.CLAUDE_ALIASES),
+            "agy": sorted((cat["agy"] - {"gemini-4-carbon"}) | {"gemini-pro-orchestrator"}),
+            "codex": sorted(cat["codex"] | {"gpt-7-sol"}),
+        }
+        linhas = inventario.comparar_catalogo(vivos, catalogo=cat)
+        texto = "\n".join(linhas)
+        self.assertIn("== Catálogo", linhas)
+        self.assertIn("fora do catálogo:", texto)
+        self.assertIn("Antigravity: gemini-pro-orchestrator", texto)
+        self.assertIn("Codex: gpt-7-sol", texto)
+        self.assertIn("sumidos: Antigravity: gemini-4-carbon", texto)
+
+    def test_cli_indisponivel_nao_acusa_sumido(self):
+        cat = inventario.catalogo_modelos()
+        vivos = {"claude": list(inventario.CLAUDE_ALIASES)}
+        linhas = inventario.comparar_catalogo(vivos, indisponiveis=["Antigravity", "Codex"], catalogo=cat)
+        texto = "\n".join(linhas)
+        self.assertNotIn("sumidos:", texto)
+        self.assertIn("listagem indisponível: Antigravity, Codex", texto)
+
+    def test_opencode_filtra_pagos_e_excluidos_por_politica(self):
+        cat = inventario.catalogo_modelos()
+        gratis, pagos = inventario._extrair_opencode(
+            "86 modelos; grátis: opencode/deepseek-v4.1-flash-free, opencode/big-pickle, opencode/seaglass-alpha-free"
+        )
+        self.assertEqual(pagos, 83)
+        vivos = {"opencode": gratis}
+        linhas = inventario.comparar_catalogo(vivos, pagos_opencode=pagos, opencode_listado=True, catalogo=cat)
+        texto = "\n".join(linhas)
+        self.assertIn("OpenCode: opencode/seaglass-alpha-free", texto)
+        self.assertNotIn("fora do catálogo: OpenCode: opencode/big-pickle", texto)
+        self.assertIn("OpenCode: 83 pagos ignorados; excluído por política: opencode/big-pickle", texto)
+
+    def test_claude_compara_apenas_aliases_e_ok_sem_divergencia(self):
+        cat = inventario.catalogo_modelos()
+        self.assertEqual(cat["claude"], {"fable", "opus", "sonnet", "haiku"})
+        vivos = {k: sorted(cat[k]) for k in ("claude", "agy", "codex", "opencode")}
+        linhas = inventario.comparar_catalogo(vivos, catalogo=cat)
+        self.assertEqual(linhas, ["== Catálogo", "ok"])
+
+    def test_falha_import_ou_leitura_catalogo_preserva_saida_e_codigo_zero(self):
+        saida = io.StringIO()
+        with (
+            patch.object(sys, "argv", ["inventario.py", "--rapido"]),
+            patch.object(inventario, "ler_cotas", return_value=([], [])),
+            patch.object(inventario.shutil, "which", return_value=None),
+            patch.object(inventario, "graphify_status", return_value=("Graphify: ok", [])),
+            patch.dict(sys.modules, {"maestri_batch": None}),
+            redirect_stdout(saida),
+            patch.object(sys.stdout, "reconfigure", create=True),
+        ):
+            codigo = inventario.main()
+        self.assertEqual(codigo, 0)
+        texto = saida.getvalue()
+        self.assertIn("== CLIs", texto)
+        self.assertIn("== Catálogo\ncomparação indisponível:", texto)
+        self.assertIn("== Cotas", texto)
+
+        with patch.object(inventario, "catalogo_modelos", side_effect=OSError("sem acesso")):
+            linhas = inventario.comparar_catalogo({"claude": ["opus"]})
+        self.assertEqual(linhas, ["== Catálogo", "comparação indisponível: OSError: sem acesso"])
+
+    def test_codex_sem_niveis_nao_gera_fora_nem_sumido(self):
+        cat = inventario.catalogo_modelos()
+        extraidos = inventario._extrair_codex("gpt-6.2-sol[], gpt-6.2-astra[low..high]")
+        self.assertEqual(extraidos, ["gpt-6.2-sol", "gpt-6.2-astra"])
+        vivos = {"codex": sorted((cat["codex"] - {"gpt-6.2-sol"}) | set(extraidos))}
+        linhas = inventario.comparar_catalogo(vivos, catalogo=cat)
+        self.assertEqual(linhas, ["== Catálogo", "ok"])
+
+    def test_codex_suprime_legados_tolerados_e_alerta_slug_novo(self):
+        cat = inventario.catalogo_modelos()
+        self.assertEqual(cat["codex_legados"], {"gpt-6-astra", "gpt-6-sol", "gpt-6.1-sol"})
+        vivos_legados = {"codex": sorted(cat["codex"] | cat["codex_legados"])}
+        self.assertEqual(inventario.comparar_catalogo(vivos_legados, catalogo=cat), ["== Catálogo", "ok"])
+
+        vivos_novo = {"codex": sorted(cat["codex"] | cat["codex_legados"] | {"gpt-7-sol"})}
+        linhas = inventario.comparar_catalogo(vivos_novo, catalogo=cat)
+        self.assertEqual(linhas, ["== Catálogo", "fora do catálogo: Codex: gpt-7-sol"])
 
 
 if __name__ == "__main__":
