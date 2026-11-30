@@ -25,6 +25,59 @@ RODAPE_SEIXO = r"""⚠ Heads up, you have less than 50% of your 5h limit left. R
   b60b34e2ef18
   ← for agents · ? for shortcuts                                                   ⚠ 2 warnings · f2 to view
 """
+AGY_CINZA_LOW = """  Antigravity CLI 1.5.20
+  luisgeovanixl@gmail.com (Google AI Pro)
+  Gemini 4 Hydrogen (Low)
+  ~/Documents/Desenvolvimento Web/maestrinho/.maestri/roles/b1d7e238-28f1-44f6-baea-67b438d80ab5
+
+
+ ┃ Gemini 4 Carbon now available!
+ ┃ Both Carbon and Argon are now included as part of the entire Gemini entitlement, so you can use them for
+ ┃ much longer.
+ ┃ esc to dismiss
+─────────────────────────────────────────────────────────────────────────────────────────────────────────────
+> Auto mode: edits & safe commands auto-approved (shift+tab to cycle)
+─────────────────────────────────────────────────────────────────────────────────────────────────────────────
+? for shortcuts                                                                auto · Gemini 4 Hydrogen · low
+"""
+AGY_CINZA_MENU = """Switch Model
+
+  Search:\x20\x20
+          ────────────────────
+
+  Gemini 4 Neon
+  Gemini 4 Carbon
+  Gemini 4 Argon
+> Gemini 4 Hydrogen     (current)
+  Orchestrator
+  Gemini 3.8 Flash
+  Claude Opus 5.5
+  Claude Sonnet 5.5
+  GPT-OSS 120B (Medium)
+
+  Effort  ◂      ◉──────────○──────────○──────────○      ▸
+                low      medium      high       xhigh\x20\x20\x20
+            Faster responses, lighter reasoning — great for simpler tasks
+
+Keyboard: ↑/↓ Navigate  ←/→ Effort  enter Select  esc Go Back
+
+                                                                               auto · Gemini 4 Hydrogen · low
+"""
+AGY_CINZA_MENU_MEDIUM = """> /model
+  ⎿  Exited /model command
+
+─────────────────────────────────────────────────────────────────────────────────────────────────────────────
+>
+─────────────────────────────────────────────────────────────────────────────────────────────────────────────
+""" + AGY_CINZA_MENU.replace(
+    "◉──────────○", "●━━━━━━━━━━◉", 1,
+).replace(
+    "Faster responses, lighter reasoning — great for simpler tasks",
+    "Balanced speed and reasoning quality for most tasks",
+)
+AGY_CINZA_APOS_ESC = AGY_CINZA_LOW.replace(
+    "\n ┃ Gemini 4 Carbon", "\n> /model\n  ⎿  Exited /model command\n\n ┃ Gemini 4 Carbon",
+)
 CAPTURAS_REAIS = (
     ("Seixo caminho completo", "codex",
      r"  GPT-6.1 Terra medium · ~\Documents\Desenvolvimento Web\maestrinho\.maestri\roles\18e898a0-4995-43ac-b407-b60b34e2ef18",
@@ -188,6 +241,54 @@ class TestEffort(unittest.TestCase):
             (r"\r", final, 0),
         ), (final, "low"))
 
+    def test_antigravity_cinza_abre_menu_sem_dispensar_aviso(self):
+        final = AGY_CINZA_LOW.replace("Hydrogen (Low)", "Hydrogen (Medium)").replace(" · low", " · medium")
+        for inicial in (AGY_CINZA_LOW, AGY_CINZA_APOS_ESC):
+            with self.subTest(apos_esc=inicial == AGY_CINZA_APOS_ESC):
+                self.assertEqual(self.verificar(
+                    "agy", "medium", inicial,
+                    (r"/model\r", AGY_CINZA_MENU, 0),
+                    ("\x1b[C", AGY_CINZA_MENU_MEDIUM, 0),
+                    (r"\r", final, 0),
+                ), (final, "medium"))
+
+    def test_antigravity_cinza_le_apenas_o_marcador_selecionado_pela_coluna(self):
+        self.assertEqual(batch._nivel_slider(AGY_CINZA_MENU, "agy"), "low")
+        self.assertEqual(batch._nivel_slider(AGY_CINZA_MENU_MEDIUM, "agy"), "medium")
+        menu_high = AGY_CINZA_MENU_MEDIUM.replace("◉──────────○", "●━━━━━━━━━━◉", 1)
+        self.assertEqual(batch._nivel_slider(menu_high, "agy"), "high")
+        self.assertIsNone(batch._nivel_slider(AGY_CINZA_MENU_MEDIUM.replace("◉", "●"), "agy"))
+
+    def test_antigravity_cinza_fecha_menu_quando_a_troca_falha(self):
+        menu_ilegivel = AGY_CINZA_MENU_MEDIUM.replace("◉", "●")
+        outro_modelo = AGY_CINZA_MENU.replace("> Gemini 4 Hydrogen", "  Gemini 4 Hydrogen").replace(
+            "  Orchestrator", "> Orchestrator",
+        )
+        abrir = (r"/model\r", AGY_CINZA_MENU, 0)
+        mover = ("\x1b[C", AGY_CINZA_MENU_MEDIUM, 0)
+        fechar = ("\x1b", AGY_CINZA_APOS_ESC, 0)
+        casos = {
+            "menu anterior à troca": (AGY_CINZA_MENU_MEDIUM, fechar),
+            "outro modelo": (AGY_CINZA_LOW, (r"/model\r", outro_modelo, 0), fechar),
+            "falha ao abrir com menu visível": (AGY_CINZA_LOW, (r"/model\r", AGY_CINZA_MENU, 1), fechar),
+            "slider ilegível": (AGY_CINZA_LOW, abrir, ("\x1b[C", menu_ilegivel, 0), fechar),
+            "slider parado": (AGY_CINZA_LOW, abrir, ("\x1b[C", AGY_CINZA_MENU, 0), fechar),
+            "falha ao mover": (AGY_CINZA_LOW, abrir, ("\x1b[C", AGY_CINZA_MENU, 1), fechar),
+            "falha ao enviar Enter": (AGY_CINZA_LOW, abrir, mover, (r"\r", AGY_CINZA_MENU_MEDIUM, 1), fechar),
+            "menu persistiu após Enter": (AGY_CINZA_LOW, abrir, mover, (r"\r", AGY_CINZA_MENU_MEDIUM, 0), fechar),
+            "menu fechou sem confirmar": (AGY_CINZA_LOW, abrir, mover, (r"\r", AGY_CINZA_APOS_ESC, 0)),
+        }
+        for caso, (inicial, *passos) in casos.items():
+            with self.subTest(caso=caso):
+                self.assertEqual(self.verificar("agy", "medium", inicial, *passos), (None, "low"))
+
+    def test_antigravity_cinza_preserva_rascunho_e_prompt_ocupado(self):
+        rascunho = AGY_CINZA_LOW.replace(" (shift+tab to cycle)", " (shift+tab to cycle) rascunho")
+        ocupado = AGY_CINZA_LOW.replace("esc to dismiss", "esc to interrupt")
+        for tela in (rascunho, ocupado):
+            with self.subTest(tela=tela):
+                self.assertEqual(self.verificar("agy", "medium", tela), (None, "low"))
+
     def test_falhas_de_tecla_rodape_ausente_e_ferramenta_sem_suporte(self):
         self.assertEqual(self.verificar("opencode", "low", "┃ Build · DeepSeek Free OpenCode"),
                          ("┃ Build · DeepSeek Free OpenCode", None))
@@ -214,6 +315,7 @@ class TestEffort(unittest.TestCase):
         self.assertEqual(self.verificar(
             "agy", "low", inicial,
             (r"/model\r", menu, 0),
+            ("\x1b", inicial, 0),
         ), (None, "high"))
 
     def test_batch_retem_so_a_secao_sem_confirmacao_e_registra_alerta(self):
@@ -224,24 +326,33 @@ class TestEffort(unittest.TestCase):
                 "### Incerto | E1\nTamanho: P\nRoteamento: Sol high\n"
                 "### Certo | E2\nTamanho: P\nRoteamento: Terra medium\n"
                 "### Grátis | E3\nTamanho: P\nRoteamento: deepseek-v4.1-flash-free low\n"
-                "### SemEffort | E4\nTamanho: P\nRoteamento: Sol\n",
+                "### SemEffort | E4\nTamanho: P\nRoteamento: Sol\n"
+                "### Cinza | E5\nTamanho: P\nRoteamento: Gemini 4 Hydrogen medium\n",
                 encoding="utf-8",
             )
             (raiz / ".maestri").mkdir()
             (raiz / ".maestri" / "equipe.md").write_text(
                 "| Terminal | Ferramenta | Modelo |\n|---|---|---|\n"
-                "| Grátis | OpenCode | deepseek-v4.1-flash-free |\n",
+                "| Grátis | OpenCode | deepseek-v4.1-flash-free |\n"
+                "| Cinza | Antigravity | Gemini 4 Hydrogen |\n",
                 encoding="utf-8",
             )
             listagem = ('You:\n  - name: "Maestro", maestro: true\nConnected agents:\n'
                         '  - name: "Incerto", cli: "codex"\n  - name: "Certo", cli: "codex"\n'
-                        '  - name: "Grátis", cli: "opencode"\n  - name: "SemEffort", cli: "codex"\n')
+                        '  - name: "Grátis", cli: "opencode"\n  - name: "SemEffort", cli: "codex"\n'
+                        '  - name: "Cinza", cli: "antigravity"\n')
             incerto = TerminalSimulado(CODEX_MEDIUM, (
                 (r"/model\r", CODEX_MODELO, 0),
                 (r"\r", codex_nivel(3), 0),
                 ("s", CODEX_MEDIUM, 0),
             ))
+            cinza = TerminalSimulado(AGY_CINZA_LOW, (
+                (r"/model\r", AGY_CINZA_MENU, 0),
+                ("\x1b[C", AGY_CINZA_MENU, 0),
+                ("\x1b", AGY_CINZA_APOS_ESC, 0),
+            ))
             terminais = {
+                "Cinza": cinza,
                 "Incerto": incerto, "Certo": TerminalSimulado(RODAPE_SEIXO),
                 "Grátis": TerminalSimulado("┃ Build · DeepSeek Free OpenCode"),
                 "SemEffort": TerminalSimulado(""),
@@ -267,9 +378,14 @@ class TestEffort(unittest.TestCase):
                   patch.object(batch.subprocess, "run", side_effect=cli),
                   patch.object(batch.time, "sleep")):
                 self.assertEqual(batch.main(), 1)
-            alerta = "EFFORT pendente Incerto: atual medium, pedido high"
-            self.assertIn(alerta, saida.getvalue())
-            self.assertIn(alerta, (raiz / ".maestri" / "alertas.log").read_text(encoding="utf-8"))
+            log = (raiz / ".maestri" / "alertas.log").read_text(encoding="utf-8")
+            for alerta in (
+                "EFFORT pendente Incerto: atual medium, pedido high",
+                "EFFORT pendente Cinza: atual low, pedido medium",
+            ):
+                self.assertIn(alerta, saida.getvalue())
+                self.assertIn(alerta, log)
+            self.assertEqual(cinza.tela, AGY_CINZA_APOS_ESC)
             self.assertEqual(len(envios), 1)
             self.assertEqual(list(envios[0]), ["Certo", "Grátis"])
             self.assertIn("Grátis (E3) custo 0 (P)", saida.getvalue())
