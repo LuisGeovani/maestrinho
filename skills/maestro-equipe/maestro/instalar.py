@@ -3,14 +3,15 @@
 Uso:
     python instalar.py [--modelo opus] [--effort EFFORT (opcional; omitido por padrão)] [--nome Maestro]
 
-Gera settings.gerado.json (ao lado deste arquivo) com o hook PreToolUse
-apontando para guarda.py com caminhos absolutos, e imprime:
+Gera settings.gerado.json (ao lado deste arquivo) com os hooks do kit
+apontando para os scripts com caminhos absolutos, e imprime:
 - o comando do terminal do Maestro (claude com --append-system-prompt-file e --settings);
 - a linha `maestri preset create` para cadastrar o preset com o modo Maestro ligado.
 Não altera nada fora desta pasta. Rode de novo se mover a skill de lugar.
 """
 import argparse
 import json
+import shutil
 import sys
 from pathlib import Path
 
@@ -32,20 +33,29 @@ def main() -> int:
     args = ap.parse_args()
 
     python = caminho(Path(sys.executable))
-    guarda = caminho(AQUI / "guarda.py")
-    settings = {
-        "hooks": {
-            "PreToolUse": [
-                {
-                    "matcher": "*",
-                    "hooks": [{"type": "command", "command": f'"{python}" "{guarda}"', "timeout": 15}],
-                }
-            ]
-        }
+    eventos = {
+        "SessionStart": ("startup|resume|clear|compact", "inicio.py"),
+        "PreToolUse": ("*", "guarda.py"),
+        "PostToolUse": ("Bash|PowerShell", "guarda.py"),
     }
+    settings = {"hooks": {
+        evento: [{
+            "matcher": matcher,
+            "hooks": [{
+                "type": "command",
+                "command": f'"{python}" "{caminho(AQUI / script)}"'
+                + (" --portao" if evento == "PreToolUse" else ""),
+                "timeout": 15,
+            }],
+        }]
+        for evento, (matcher, script) in eventos.items()
+    }}
     destino = AQUI / "settings.gerado.json"
     settings_json = json.dumps(settings, indent=2, ensure_ascii=False) + "\n"
     if not args.dry_run:
+        if destino.exists():
+            if destino.read_text(encoding="utf-8") != settings_json:
+                shutil.copy2(destino, destino.with_suffix(".json.bak"))
         destino.write_text(settings_json, encoding="utf-8")
 
     effort = f" --effort {args.effort}" if args.effort else ""

@@ -18,7 +18,10 @@ import os
 import re
 import shlex
 import sys
+from collections import namedtuple
 from pathlib import Path
+
+from inicio import COMANDO, INVENTARIO, marcador, raiz
 
 SKILL = Path(__file__).resolve().parent.parent
 SCRIPTS = SKILL / "scripts"
@@ -28,6 +31,9 @@ MSG = (
     "despache isto a um terminal (scripts/maestri_batch.py) ou peça um resumo a um Batedor. "
     "Se o usuário quer mesmo que você faça, explique e peça que ele rode o comando ou desligue o kit."
 )
+
+MSG_INICIO = f"Inicie a sessão no Bash ou PowerShell rodando primeiro: {COMANDO}"
+DICA_GRAFO = 'Para localizar um arquivo ou conceito, use graphify query "<termo>".'
 
 FERRAMENTAS_TRABALHO = {
     "Grep": "busca no código",
@@ -50,6 +56,16 @@ GIT_CONTEUDO = {"grep", "blame", "apply", "am"}
 GIT_SO_COM_RESUMO = {"diff", "show"}
 GIT_FLAGS_RESUMO = {"--stat", "--shortstat", "--numstat", "--name-only", "--name-status", "--check", "--summary"}
 REDIR_LIVRE = {"/dev/null", "$null", "nul"}
+SHELLS = ("Bash", "PowerShell")
+PYTHON = ("python", "python3", "py")
+TOKEN_SHELL = re.compile(r"""
+    (?P<espaco>[^\S\n]+)
+    | (?P<comentario>\#[^\n]*)
+    | (?P<redir>(?:\d+|\*)?(?:>>?|<<?<?)&?|&>>?)
+    | (?P<separador>&&|\|\||[;&|()\n])
+    | (?P<palavra>(?:'[^']*'|"(?:\\.|[^"\\])*"|\\.|[^\s;&|<>()'"\\])+)
+""", re.X)
+Segmento = namedtuple("Segmento", "args redirecionamentos cwd")
 
 
 def _norm(caminho, cwd):
@@ -141,16 +157,46 @@ def expandir_variaveis(cmd):
     return re.sub(r"\$(?:\{(\w+)\}|(\w+))", lambda m: valores.get(m.group(1) or m.group(2), m.group(0)), cmd)
 
 
-def tokens(cmd):
-    # barra invertida de caminho do Windows vira /, sem mexer em \" e \\
+def segmentos(cmd, cwd):
+    """Separa comandos literais e acompanha a pasta para os próximos segmentos."""
+    # Preserva a distinção entre operadores e palavras entre aspas.
     cmd = re.sub(r"\\(?=[\w .:\-])", "/", cmd)
-    lex = shlex.shlex(cmd.replace("\n", " ; "), posix=True, punctuation_chars=";&|<>()")
-    lex.whitespace_split = True
-    lex.commenters = ""
-    try:
-        return list(lex)
-    except ValueError:  # aspas desbalanceadas
-        return None
+    saida, args, redirecionamentos, pastas = [], [], [], []
+    operador, pos = None, 0
+    for token in TOKEN_SHELL.finditer(cmd + "\n"):
+        if token.start() != pos:
+            return None
+        pos = token.end()
+        tipo, texto = token.lastgroup, token.group()
+        if tipo == "palavra":
+            palavra = shlex.split(texto)[0]
+            if operador is None:
+                args.append(palavra)
+            else:
+                redirecionamentos.append((operador, palavra))
+                operador = None
+        elif tipo == "redir":
+            if operador is not None:
+                return None
+            operador = texto
+        elif tipo == "separador":
+            if operador is not None:
+                return None
+            args = sem_prefixos(args)
+            saida.append(Segmento(args, redirecionamentos, cwd))
+            if texto in {";", "\n", "&&"} and len(args) == 2 and programa(args[0]) in ("cd", "set-location"):
+                cwd = _norm(args[1], cwd)
+            if texto == "(":
+                pastas.append(cwd)
+            elif texto == ")" and pastas:
+                cwd = pastas.pop()
+            args, redirecionamentos = [], []
+    return saida if pos == len(cmd) + 1 else None
+
+
+def preparar_comando(cmd, shell):
+    cmd = sem_heredoc(cmd)
+    return expandir_variaveis(cmd) if shell == "Bash" else cmd
 
 
 def programa(tok):
@@ -180,10 +226,39 @@ def _arquivos_lidos(prog, args):
     return arquivos
 
 
-def checar_segmento(seg, cwd):
-    """Devolve None se liberado, ou o motivo do bloqueio."""
+def sem_prefixos(seg):
     while seg and (re.match(r"^[A-Za-z_]\w*=", seg[0]) or seg[0] in ("&", "") or seg[0] in PALAVRAS_SHELL):
         seg = seg[1:]
+    return seg
+
+
+def alvo_despacho(caminho, cwd):
+    p = _norm(caminho, cwd)
+    partes = [parte.lower() for parte in p.parts] if p else []
+    return any(partes[i:i + 2] == [".maestri", "despachos"] for i in range(len(partes)))
+
+
+def inventario_executado(cmd, cwd, shell="Bash"):
+    for args, _, pasta in segmentos(preparar_comando(cmd, shell), cwd) or ():
+        if not args or programa(args[0]) not in PYTHON:
+            continue
+        argumentos = iter(args[1:])
+        for arg in argumentos:
+            if arg.startswith(("-c", "-m")) or arg == "-":
+                break
+            if arg in {"-W", "-X", "--check-hash-based-pycs"}:
+                next(argumentos, None)
+            elif arg == "--" or not arg.startswith("-"):
+                script = next(argumentos, None) if arg == "--" else arg
+                if _norm(script, pasta) == INVENTARIO:
+                    return True
+                break
+    return False
+
+
+def checar_segmento(seg, cwd, pendente=False, tem_grafo=False):
+    """Devolve None se liberado, ou o motivo do bloqueio."""
+    seg = sem_prefixos(seg)
     if not seg:
         return None
     if seg[0] in ("for", "select", "case", "foreach"):  # for n in A B C: só a lista de valores
@@ -192,6 +267,9 @@ def checar_segmento(seg, cwd):
     if prog == "sed" and not any(a.startswith("-i") or a == "--in-place" for a in args):
         prog = "sed-leitura"
     if prog == "maestri":
+        sub = next((a.lower() for a in args if not a.startswith("-")), "")
+        return MSG_INICIO if pendente and sub in {"ask", "recruit"} else None
+    if prog == "graphify" and args and args[0] in {"query", "path", "explain"}:
         return None
     if prog == "git":
         sub = next((a for a in args if not a.startswith("-")), "")
@@ -202,71 +280,89 @@ def checar_segmento(seg, cwd):
         if sub == "log" and {"-p", "--patch"} & set(args):
             return "git log -p (ler diff)"
         return None
-    if prog in ("python", "python3", "py"):
+    if prog in PYTHON:
         if {"-c", "-m"} & set(args):
             return "python -c/-m (código solto)"
         script = next((a for a in args if not a.startswith("-")), None)
         sp = _norm(script, cwd) if script else None
+        if pendente and sp == SCRIPTS / "maestri_batch.py":
+            return MSG_INICIO
         ok = sp is not None and sp.suffix == ".py" and _dentro(sp, SKILL)
         return None if ok else "python fora dos scripts da skill"
     if prog in NEUTROS:
         return None
     if prog == "mkdir":
         alvos = [a for a in args if not a.startswith("-")]
+        if pendente and any(alvo_despacho(a, cwd) for a in alvos):
+            return MSG_INICIO
         return None if alvos and all(escrita_permitida(a, cwd) for a in alvos) else "mkdir fora de .maestri/"
     if prog in LEITORES or prog in FILTROS:
-        ruins = [a for a in _arquivos_lidos(prog, args) if not leitura_permitida(a, cwd)]
-        return f"{prog} em arquivo do projeto ({ruins[0]})" if ruins else None
+        alvos = _arquivos_lidos(prog, args)
+        if tem_grafo and not alvos and prog in {"ls", "dir", "get-childitem"}:
+            alvos = ["."]
+        ruins = [a for a in alvos if not leitura_permitida(a, cwd)]
+        if not ruins:
+            return None
+        motivo = f"{prog} em arquivo do projeto ({ruins[0]})"
+        return f"{motivo}. {DICA_GRAFO}" if tem_grafo and prog in {"ls", "grep", "dir", "get-childitem"} else motivo
+    if prog == "find" and tem_grafo:
+        return f"comando de trabalho 'find'. {DICA_GRAFO}"
     return f"comando de trabalho '{prog}'"
 
 
-def checar_comando(cmd, cwd, shell="Bash"):
-    cmd = sem_heredoc(cmd)
-    if shell == "Bash":
-        cmd = expandir_variaveis(cmd)
+def checar_comando(cmd, cwd, shell="Bash", pendente=False, tem_grafo=False):
+    cmd = preparar_comando(cmd, shell)
     internos = re.findall(r"\$\(([^()]*)\)", cmd)
     if shell == "Bash":
         internos += re.findall(r"`([^`]*)`", cmd)
     for interno in internos:
         if interno.strip():
-            motivo = checar_comando(interno, cwd, shell)
+            motivo = checar_comando(interno, cwd, shell, pendente, tem_grafo)
             if motivo:
                 return motivo
-    toks = tokens(cmd)
-    if toks is None:
-        return "comando que não consegui analisar (aspas desbalanceadas)"
-    segmento, i = [], 0
-    while i < len(toks):
-        t = toks[i]
-        if re.fullmatch(r"[<>&]+", t) and ">" in t:  # >, >>, >&, &>
-            alvo = toks[i + 1] if i + 1 < len(toks) else ""
-            livre = t.endswith("&") or re.fullmatch(r"\d", alvo) or alvo.lower() in REDIR_LIVRE
-            if not livre and not escrita_permitida(alvo, cwd):
+    partes = segmentos(cmd, cwd)
+    if partes is None:
+        return "comando que não consegui analisar (aspas ou redirecionamento)"
+    for args, redirecionamentos, pasta in partes:
+        for operador, alvo in redirecionamentos:
+            if ">" not in operador:
+                continue
+            livre = operador.endswith("&") or alvo.lower() in REDIR_LIVRE
+            if pendente and not livre and alvo_despacho(alvo, pasta):
+                return MSG_INICIO
+            if not livre and not escrita_permitida(alvo, pasta):
                 return f"redirecionamento para arquivo do projeto ({alvo})"
-            i += 2
-            continue
-        if t in ("<", "<<", "<<<"):
-            i += 2
-            continue
-        if t in (";", "&&", "||", "|", "&", "(", ")"):
-            motivo = checar_segmento(segmento, cwd)
-            if motivo:
-                return motivo
-            segmento = []
-            i += 1
-            continue
-        if re.fullmatch(r"\d", t) and i + 1 < len(toks) and toks[i + 1].startswith(">"):
-            i += 1  # o 2 de 2>&1
-            continue
-        segmento.append(t)
-        i += 1
-    return checar_segmento(segmento, cwd)
+        motivo = checar_segmento(args, pasta, pendente, tem_grafo)
+        if motivo:
+            return motivo
+    return None
 
 
-def decidir(chamada):
+def alvo_busca(nome, entrada, cwd):
+    base = entrada.get("path")
+    if nome != "Glob" or not entrada.get("pattern"):
+        return base
+    padrao = entrada["pattern"].replace("\\", "/")
+    literal = re.split(r"[*?\[{]", padrao, maxsplit=1)[0]
+    pasta = base or cwd
+    if literal == padrao:
+        return _norm(literal, pasta)
+    if ".." in padrao[len(literal):].split("/"):
+        return None
+    prefixo, separador, _ = literal.rpartition("/")
+    return _norm(prefixo + separador or ".", pasta)
+
+
+def decidir(chamada, pendente=False):
     nome = chamada.get("tool_name", "")
     entrada = chamada.get("tool_input") or {}
     cwd = chamada.get("cwd") or os.getcwd()
+    tem_grafo = (raiz(cwd) / "graphify-out").is_dir()
+    if nome in {"Grep", "Glob"}:
+        if leitura_permitida(alvo_busca(nome, entrada, cwd), cwd):
+            return None
+        if tem_grafo:
+            return f"{FERRAMENTAS_TRABALHO[nome]}. {DICA_GRAFO}"
     if nome in FERRAMENTAS_TRABALHO:
         return FERRAMENTAS_TRABALHO[nome]
     if nome.startswith("mcp__"):
@@ -276,9 +372,11 @@ def decidir(chamada):
         return None if leitura_permitida(alvo, cwd) else f"leitura de arquivo do projeto ({alvo}); peça um resumo ao Batedor"
     if nome in ("Write", "Edit", "MultiEdit"):
         alvo = entrada.get("file_path")
+        if pendente and alvo_despacho(alvo, cwd):
+            return MSG_INICIO
         return None if escrita_permitida(alvo, cwd) else f"edição de arquivo do projeto ({alvo})"
-    if nome in ("Bash", "PowerShell"):
-        return checar_comando(entrada.get("command", ""), cwd, nome)
+    if nome in SHELLS:
+        return checar_comando(entrada.get("command", ""), cwd, nome, pendente, tem_grafo)
     return None
 
 
@@ -364,9 +462,23 @@ def main():
         chamada = json.loads(sys.stdin.buffer.read().decode("utf-8", "replace") or "{}")
     except json.JSONDecodeError:
         return 0
-    motivo = decidir(chamada)
+    cwd = chamada.get("cwd") or os.getcwd()
+    estado = marcador(chamada, raiz(cwd))
+    if chamada.get("hook_event_name") == "PostToolUse":
+        entrada = chamada.get("tool_input") or {}
+        shell = chamada.get("tool_name")
+        if (estado is not None and shell in SHELLS
+                and not entrada.get("run_in_background")
+                and inventario_executado(entrada.get("command", ""), cwd, shell)):
+            estado.parent.mkdir(parents=True, exist_ok=True)
+            estado.touch()
+        return 0
+    # Presets antigos chamam este script sem instalar o PostToolUse.
+    pendente = "--portao" in sys.argv and estado is not None and not estado.is_file()
+    motivo = decidir(chamada, pendente=pendente)
     if motivo:
-        sys.stderr.buffer.write(MSG.format(motivo=motivo).encode("utf-8"))
+        mensagem = motivo if motivo == MSG_INICIO or DICA_GRAFO in motivo else MSG.format(motivo=motivo)
+        sys.stderr.buffer.write(mensagem.encode("utf-8"))
         return 2
     return 0
 

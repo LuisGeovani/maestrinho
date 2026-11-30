@@ -265,7 +265,8 @@ class TestEquilibrio(unittest.TestCase):
         gemini["meters"] = gemini["meters"][1:2]
         gemini["meters"][0]["windows"][0]["usedPercent"] = 10
         self.status.write_text(json.dumps({"providers": [codex, gemini]}), encoding="utf-8")
-        pools, avisos = cotas.ler_cotas()
+        with patch.object(cotas, "_cotas_rollout", return_value=[]):
+            pools, avisos = cotas.ler_cotas()
         texto = "### Prumo | T3\nTamanho: P\nRoteamento: Sol medium\n"
         aceitas, retidas, _ = self.avaliar(texto, pools)
         return aceitas, retidas, cotas.resumo_linhas(pools, avisos)[0]

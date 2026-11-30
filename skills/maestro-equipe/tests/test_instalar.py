@@ -1,4 +1,6 @@
 import io
+import json
+import shutil
 import runpy
 import subprocess
 import tempfile
@@ -55,6 +57,33 @@ class TestInstalar(unittest.TestCase):
             comando = next(line.strip() for line in saida.getvalue().splitlines()
                            if line.strip().startswith("claude --model"))
             self.assertNotIn("--effort", comando)
+
+    def test_atualiza_hooks_sem_duplicar_e_preserva_backup(self):
+        with tempfile.TemporaryDirectory() as temp:
+            pasta = Path(temp)
+            instalador = pasta / SCRIPT.name
+            shutil.copy2(SCRIPT, instalador)
+            destino = pasta / "settings.gerado.json"
+            anterior = '{"hooks": {"PreToolUse": []}}'
+            destino.write_text(anterior, encoding="utf-8")
+            resultados = []
+            for _ in range(2):
+                subprocess.run([sys.executable, str(instalador)], cwd=pasta,
+                               capture_output=True, check=True)
+                resultados.append(destino.read_bytes())
+
+            self.assertEqual(resultados[0], resultados[1])
+            hooks = json.loads(resultados[0])["hooks"]
+            self.assertEqual(set(hooks), {"PreToolUse", "PostToolUse", "SessionStart"})
+            for regras in hooks.values():
+                self.assertEqual(len(regras), 1)
+                self.assertEqual(len(regras[0]["hooks"]), 1)
+            self.assertTrue(hooks["PreToolUse"][0]["hooks"][0]["command"].endswith(" --portao"))
+            self.assertEqual(hooks["PostToolUse"][0]["matcher"], "Bash|PowerShell")
+            inicio = hooks["SessionStart"][0]
+            self.assertEqual(inicio["matcher"], "startup|resume|clear|compact")
+            self.assertIn("inicio.py", inicio["hooks"][0]["command"])
+            self.assertEqual(destino.with_suffix(".json.bak").read_text(encoding="utf-8"), anterior)
 
     def test_effort_explicito_aparece_no_comando(self):
         instalar = runpy.run_path(str(SCRIPT), run_name="instalar_test")
