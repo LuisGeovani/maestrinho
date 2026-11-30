@@ -27,13 +27,6 @@ CLIS = {
     "opencode": "OpenCode",
     "maestri": "Maestri",
 }
-PRESETS_CODEX = {
-    "Codex Luna": ("gpt-6-luna", "high"),
-    "Codex Terra": ("gpt-6.1-terra", "medium"),
-    "Codex Sol": ("gpt-6.2-sol", "medium"),
-    "Codex Astra": ("gpt-6.2-astra", "high"),
-}
-PRESETS_SUGERIDOS = {**PRESETS_CODEX, "Agy Flash": ("gemini-3.8-flash-low", None)}
 ENV_MAESTRI_CODEX = {"MAESTRI_CLI", "MAESTRI_DATA_DIR", "MAESTRI_PIPE", "MAESTRI_TERMINAL_ID", "MAESTRI_WORKSPACE_ID"}
 MEDIDORES_GEMINI_CONFIRMADOS = {
     "gemini-4-hydrogen": "gemini-models",
@@ -108,20 +101,6 @@ def modelos_codex(modelos=None):
         if mm:
             padrao = f" | padrão: {mm.group(1)} {me.group(1) if me else ''}".rstrip()
     return (", ".join(partes) or "cache vazio ou ilegível") + padrao
-
-
-def degraus_codex(modelos):
-    por_id = {m.get("slug"): m for m in modelos}
-    partes = []
-    for nome, (modelo, _) in PRESETS_CODEX.items():
-        m = por_id.get(modelo)
-        if m is None or m.get("visibility") == "hide":
-            estado = "não listado no cache"
-        else:
-            niveis = [n["effort"] for n in m.get("supported_reasoning_levels", []) if n.get("effort")]
-            estado = f"listado no cache{', effort ' + '/'.join(niveis) if niveis else ''}"
-        partes.append(f"{nome.removeprefix('Codex ')} ({modelo}, {estado})")
-    return "GPT no Codex: " + " · ".join(partes)
 
 
 def modelos_opencode(exe):
@@ -265,11 +244,7 @@ def presets_com_caminho_fixo(exe, plano_claude="", medidores_agy=()):
               if suspeitos else ["Presets: nenhum com caminho fixo"])
     if vinculos:
         linhas += ["Preset → ferramenta → pool"] + vinculos
-    presentes = {nome.casefold() for nome in nomes}
-    for nome, (modelo, effort) in PRESETS_SUGERIDOS.items():
-        if nome.casefold() not in presentes:
-            ferramenta, pool = ferramenta_e_pool(f"{'codex' if effort else 'agy'} --model {modelo}", plano_claude, medidores_agy)
-            linhas.append(f"Preset sugerido: {nome} → {ferramenta} → {pool} ({modelo}{', ' + effort if effort else ''})")
+    linhas.append("Recrutamento por modelo/effort: scripts/recrutar.py <Nome> --ferramenta <claude|codex|agy|opencode> --modelo <id> [--effort <nível>]")
     return linhas
 
 
@@ -340,7 +315,6 @@ def main() -> int:
     if achados["codex"]:
         cache = modelos_codex_cache()
         linhas.append("Codex: " + modelos_codex(cache))
-        linhas.append(degraus_codex(cache))
     if achados["opencode"]:
         linhas.append("OpenCode: " + ("(pulado)" if rapido else modelos_opencode(achados["opencode"])))
     if achados["maestri"]:

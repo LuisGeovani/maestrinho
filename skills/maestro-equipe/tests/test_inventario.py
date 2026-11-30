@@ -46,5 +46,23 @@ class TestGraphifyInventario(unittest.TestCase):
         self.assertEqual(faltam, ["graphify CLI", "claude", "codex", "opencode", "antigravity"])
 
 
+class TestPresetsInventario(unittest.TestCase):
+    def test_lista_presets_basicos_sem_sugerir_pares_effort_e_indica_recrutar(self):
+        with patch.object(inventario, "rodar", side_effect=[
+            ('Presets:\n"Codex"\n"OpenCode Gratis"\n', ""),
+            ('Command: codex -c "shell_environment_policy.set.MAESTRI_PIPE=x"\n', ""),
+            ("Command: opencode --model deepseek-v4.1-flash-free\n", ""),
+        ]):
+            linhas = inventario.presets_com_caminho_fixo("maestri", "Pro")
+
+        texto = "\n".join(linhas)
+        self.assertIn('"Codex" → Codex → Codex', texto)
+        self.assertIn('"OpenCode Gratis" → OpenCode → grátis', texto)
+        self.assertIn("scripts/recrutar.py", texto)
+        self.assertNotIn("Preset sugerido", texto)
+        self.assertNotIn("Codex Luna", texto)
+        self.assertNotIn("Agy Flash", texto)
+
+
 if __name__ == "__main__":
     unittest.main()
