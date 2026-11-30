@@ -1308,20 +1308,43 @@ def _extrair_modelo_peso(texto, *, opencode=False, pool=""):
 
 
 def _caminhos_distintos(linhas):
-    """Conta caminhos de arquivo distintos no corpo da seção (ignorando metadados e URLs)."""
-    caminhos = set()
+    """Devolve os caminhos de alteração declarados no Tamanho e na Ação."""
+    tamanho = next((linha for linha in linhas if RE_TAMANHO.match(linha)), "")
+    if re.search(r"\b(?:so\s+leitura|revisao|verificacao)\b", normalizar_texto(tamanho)):
+        return set()
+    trechos = re.findall(r"\(([^()]*)\)", tamanho)
+    em_acao = False
     for linha in linhas:
-        if RE_TAMANHO.match(linha) or RE_ROTEAMENTO.match(linha) or RE_MOTIVO_POOL.match(linha):
-            continue
-        sem_urls = RE_URL.sub(" ", linha)
+        texto = linha.strip()
+        if re.match(r"^Ação(?:\s+em\b|\s*[,+\(][^:]*:|\s*:|\s*$)", texto, re.I):
+            em_acao = True
+        elif re.match(
+            r"^(?:(?:Contexto|Propósito|Intenção|Formato|Papel e limites|Pronto quando|Valide com|"
+            r"Aceite e prova|Testes?|Roteamento|Motivo pool|Tamanho):|Relatório\b|---$)",
+            texto, re.I,
+        ):
+            em_acao = False
+        if em_acao:
+            trechos.append(texto)
+
+    caminhos = set()
+    for trecho in trechos:
+        sem_urls = RE_URL.sub(" ", trecho)
+        sem_leituras = re.sub(
+            r"\b(?:leia|veja|consulte)\b.*?(?=\.\s|"
+            r"\b(?:corrija|ajuste|edite|crie|altere|remova|atualize|modifique|adicione|implemente)\b|$)",
+            " ", sem_urls, flags=re.I,
+        )
         spans = []
-        for m in RE_CAMINHO_BARRA.finditer(sem_urls):
-            trecho = m.group(0).strip("`\"'.,;:()[]")
-            if ("\\" in trecho or re.match(r"^(?:[A-Za-z]:|\.{1,2}[\\/])", trecho)
-                    or RE_ARQUIVO_EXT.search(trecho) or trecho.endswith("/")):
-                caminhos.add(re.sub(r"^(?:\./)+", "", trecho.replace("\\", "/")).casefold())
+        for m in RE_CAMINHO_BARRA.finditer(sem_leituras):
+            caminho = m.group(0).rstrip(".")
+            if ("\\" in caminho or re.match(r"^(?:[A-Za-z]:|\.{1,2}[\\/])", caminho)
+                    or RE_ARQUIVO_EXT.search(caminho) or caminho.endswith("/")):
                 spans.append((m.start(), m.end()))
-        for m in RE_ARQUIVO_EXT.finditer(sem_urls):
+                caminho = re.sub(r"^(?:\./)+", "", caminho.replace("\\", "/")).casefold()
+                if ".maestri" not in caminho.split("/"):
+                    caminhos.add(caminho.removeprefix("skills/maestro-equipe/"))
+        for m in RE_ARQUIVO_EXT.finditer(sem_leituras):
             if any(ini <= m.start() and m.end() <= fim for ini, fim in spans):
                 continue
             caminhos.add(m.group(0).strip("`\"'.,;:()[]").casefold())

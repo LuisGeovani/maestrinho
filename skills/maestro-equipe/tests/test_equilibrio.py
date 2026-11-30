@@ -1084,10 +1084,10 @@ class TestEquilibrio(unittest.TestCase):
             "### Tocha | T1\nTamanho: M\nFaça o teste.\n"
             "Roteamento: Sonnet medium | descartado: Luna high porque integra o teste.\n"
             "### Malho | T4\nTamanho: P\nRoteamento: Hydrogen high\n"
-            "Veja https://exemplo.com/a/b/c.html e P/M/G.\n"
+            "Ação: Veja https://exemplo.com/a/b/c.html e P/M/G.\n"
             "Altere skills/maestro-equipe/scripts/maestri_batch.py, "
             "skills/maestro-equipe/scripts/cotas.py, "
-            ".maestri/equipe.md e tests/test_equilibrio.py.\n"
+            "references/comunicacao.md, .maestri/equipe.md e tests/test_equilibrio.py.\n"
             "### Ferro | T5\nTamanho: G\n"
             "Indivisível: auditoria conjunta.\n"
             "Roteamento: Argon high | descartado: Hydrogen high porque integra a auditoria.\n"
@@ -1099,6 +1099,58 @@ class TestEquilibrio(unittest.TestCase):
         self.assertEqual(codigo, 1)
         self.assertIn("Malho | T4: Tamanho: P com 4 caminhos distintos no corpo", saida)
         self.assertIn("Custo por seção: Tocha (T1) custo 120 (M) · Malho (T4) custo 60 (P) · Ferro (T5) custo 540 (G)", saida)
+
+    def test_tamanho_p_despachos_reais_nao_avisam(self):
+        pasta = Path(__file__).resolve().parents[3] / ".maestri" / "despachos"
+        arquivos = ("EFF-3.md", "EFF-6.md", "KIT-4.md", "PEN-2R.md", "PEN-3.md")
+        if not all((pasta / arquivo).is_file() for arquivo in arquivos):
+            self.skipTest("fixtures de despacho local indisponíveis")
+        pools = self.cotas_do_caso()
+        for arquivo in arquivos:
+            with self.subTest(arquivo=arquivo):
+                _, _, avisos = self.avaliar((pasta / arquivo).read_text(encoding="utf-8-sig"), pools)
+                self.assertNotIn("Tamanho: P com", avisos)
+
+    def test_tamanho_p_conta_so_caminhos_de_tamanho_e_acao(self):
+        linhas = [
+            "Tamanho: P (scripts/a.py)",
+            "Propósito: motivo.py",
+            "Contexto: contexto.py",
+            "Ação em skills/maestro-equipe/scripts/a.py:",
+            "- Leia leitura.py, veja exemplo.md e consulte referencia.md.",
+            "- Consulte apoio.py. Altere scripts/b.py e .maestri/despachos/fora.md.",
+            "Relatório .maestri/relatorios/resultado.md: inclua resultado.log",
+            "Anexo fora da ação: anexo.py",
+        ]
+        self.assertEqual(batch._caminhos_distintos(linhas), {"scripts/a.py", "scripts/b.py"})
+        for rotulo in ("só leitura", "revisão de texto", "verificação curta"):
+            with self.subTest(rotulo=rotulo):
+                self.assertEqual(batch._caminhos_distintos([
+                    f"Tamanho: P ({rotulo})", "Ação: a.py b.py c.py d.py",
+                ]), set())
+
+    def test_tamanho_p_reconhece_cabecalhos_acao_com_qualificador(self):
+        for cabecalho, acao in (
+            ("Ação, 2 passagens:", "a.py b.py c.py d.py"),
+            ("Ação (passagem 1):", "a.py b.py c.py d.py"),
+            ("Ação em `a.py`:", "b.py c.py d.py"),
+        ):
+            with self.subTest(cabecalho=cabecalho):
+                self.assertEqual(
+                    batch._caminhos_distintos(["Tamanho: P", cabecalho, acao]),
+                    {"a.py", "b.py", "c.py", "d.py"},
+                )
+
+    def test_tamanho_p_preserva_alteracoes_apos_leitura_na_mesma_frase(self):
+        for leitura in ("Leia", "Veja", "Consulte"):
+            for alteracao in ("corrija", "ajuste", "edite", "crie", "altere", "remova", "adicione", "implemente"):
+                with self.subTest(leitura=leitura, alteracao=alteracao):
+                    self.assertEqual(
+                        batch._caminhos_distintos([
+                            "Tamanho: P", f"Ação: {leitura} ref.md e {alteracao} a.py, b.py, c.py e d.py.",
+                        ]),
+                        {"a.py", "b.py", "c.py", "d.py"},
+                    )
 
     def test_cotas_lote_compartilhado_indeterminado_e_rotulos_contas(self):
         agora = datetime.now(timezone.utc)
