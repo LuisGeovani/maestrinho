@@ -91,7 +91,8 @@ class TestCriarPapel(unittest.TestCase):
                 encoding="utf-8",
             )
             self.assertNotEqual(proc.returncode, 0)
-            self.assertIn("despacho", proc.stderr.lower())
+            self.assertIn("--effort", proc.stderr)
+            self.assertIn("definido pelo Maestro em cada despacho", proc.stderr)
 
 
 if __name__ == "__main__":
