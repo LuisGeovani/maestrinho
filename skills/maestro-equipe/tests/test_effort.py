@@ -163,6 +163,17 @@ class TestEffort(unittest.TestCase):
             with self.subTest(captura=nome):
                 self.assertEqual(self.verificar(cli, effort, texto), (texto, effort))
 
+    def test_antigravity_le_effort_com_tasks_e_nao_envia_teclas(self):
+        for total in (1, 3):
+            with self.subTest(total=total):
+                tela = (
+                    '● [15:14:52] maestri ask "Maestro" "INI-R1 pronto: ..." running\n'
+                    f"auto · Gemini 4 Hydrogen · medium · {total} task(s) · /tasks"
+                )
+                self.assertEqual(batch.effort_atual(tela, "agy"), "medium")
+                self.assertEqual(list(batch._modelos_rodape(tela)), ["Gemini 4 Hydrogen"])
+                self.assertEqual(self.verificar("antigravity", "medium", tela), (tela, "medium"))
+
     def test_codex_le_rodape_com_avisos_no_prompt_atual(self):
         extras = "".join(f"  ⚠ aviso adicional {i}\n" for i in range(1, 5))
         for texto in (RODAPE_SEIXO, RODAPE_SEIXO + extras):
@@ -251,6 +262,20 @@ class TestEffort(unittest.TestCase):
                     ("\x1b[C", AGY_CINZA_MENU_MEDIUM, 0),
                     (r"\r", final, 0),
                 ), (final, "medium"))
+
+    def test_antigravity_confirma_effort_apos_troca_com_prompt_ocupado(self):
+        final = "esc to interrupt\nauto · Gemini 4 Hydrogen · medium · 1 task(s) · /tasks"
+        self.assertEqual(self.verificar(
+            "agy", "medium", AGY_CINZA_LOW,
+            (r"/model\r", AGY_CINZA_MENU, 0),
+            ("\x1b[C", AGY_CINZA_MENU_MEDIUM, 0),
+            (r"\r", final, 0),
+        ), (final, "medium"))
+
+    def test_antigravity_effort_igual_fecha_menu_e_confirma_sem_troca(self):
+        inicial = AGY_CINZA_MENU_MEDIUM.replace(" · low", " · medium")
+        final = AGY_CINZA_LOW.replace(" · low", " · medium")
+        self.assertEqual(self.verificar("agy", "medium", inicial, ("\x1b", final, 0)), (final, "medium"))
 
     def test_antigravity_cinza_le_apenas_o_marcador_selecionado_pela_coluna(self):
         self.assertEqual(batch._nivel_slider(AGY_CINZA_MENU, "agy"), "low")

@@ -34,9 +34,12 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import unicodedata
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import suppress
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -116,11 +119,12 @@ MODELO_CLAUDE = r"claude[-\s]+(?:opus|sonnet|haiku|fable)(?:[-\s]+\d+(?:\.\d+)?)
 MODELO_RODAPE = rf"{MODELO_AGY}|{MODELO_CODEX_RODAPE}|{MODELO_CLAUDE}|[\w./-]+-free"
 CONTEXTO_CODEX_RODAPE = r"\d+%\s+(?:context\s+)?left"
 CAMINHO_CODEX_RODAPE = r"(?:[a-z]:[\\/]|~[\\/]|\.{1,2}[\\/]|/|\\\\)[^·]*"
+TAREFAS_RODAPE_AGY = r"\s*·\s*(\d+ task\(s\))\s*·\s*/tasks"
 RE_RODAPES = (
     re.compile(rf"({MODELO_RODAPE})\s*·\s*({EFFORT_RODAPE})", re.I),
     re.compile(
         rf"(?:\? for shortcuts\s{{2,}}|esc to cancel\s{{2,}})?"
-        rf"auto\s*·\s*({MODELO_AGY})\s*·\s*({EFFORT_RODAPE})",
+        rf"auto\s*·\s*({MODELO_AGY})\s*·\s*({EFFORT_RODAPE})(?:{TAREFAS_RODAPE_AGY})?",
         re.I,
     ),
     re.compile(rf"({MODELO_AGY})\s+\(({EFFORT_RODAPE})\)\s+auto(?:\s+mode)?(?:\s+shift\+tab)?", re.I),
@@ -135,8 +139,9 @@ RE_RODAPE_OPENCODE_GRATIS = re.compile(r"┃\s+Build\s*·\s*[\w. -]+\s+Free\s+Op
 RE_EFFORT_CODEX = re.compile(rf"({MODELO_CODEX_RODAPE})\s+({EFFORT_RODAPE})", re.I)
 RE_EFFORT_AGY_CLAUDE = re.compile(
     rf"(?:\? for shortcuts\s{{2,}}|esc to cancel\s{{2,}})?auto\s*·\s*"
-    rf"({MODELO_CLAUDE})\s*·\s*({EFFORT_RODAPE})", re.I,
+    rf"({MODELO_CLAUDE})\s*·\s*({EFFORT_RODAPE})(?:{TAREFAS_RODAPE_AGY})?", re.I,
 )
+RE_TAREFAS_AGY = re.compile(TAREFAS_RODAPE_AGY + r"\s*$", re.I | re.M)
 RE_EFFORT_CLAUDE_RODAPE = re.compile(rf"[○◯◐●◉◌◑◒◔◕◍]\s*({EFFORT_RODAPE})\s*·\s*/effort\b", re.I)
 RE_EFFORT_CLAUDE_BANNER = re.compile(
     rf"^[\s│┃║╎|\u2580-\u259f]*(?:Claude )?(?:Haiku|Sonnet|Opus|Fable)\s+\d+(?:\.\d+)?\s+"
@@ -431,14 +436,19 @@ class Alertas:
         self.contagens = dict.fromkeys(("pronto", "parcial", "bloqueado", "sem relatório"), 0)
         self.marca_envio = f"{os.getpid()}-{time.time_ns()}"
         self.inicio_envios = None
+        self.trava = threading.Lock()
 
     def marcar_envios(self, agentes, ids):
-        try:
-            self.inicio_envios = self.caminho.stat().st_size
-        except OSError:
-            self.inicio_envios = 0
-        for agente in agentes:
-            self.gravar("ENVIO", agente, ids[agente] or "-", self.marca_envio)
+        with self.trava:
+            if self.inicio_envios is None:
+                try:
+                    self.inicio_envios = self.caminho.stat().st_size
+                except OSError:
+                    self.inicio_envios = 0
+            for agente in agentes:
+                self.permissoes.pop(agente, None)
+                self.telas.pop(agente, None)
+                self.gravar("ENVIO", agente, ids[agente] or "-", self.marca_envio)
 
     def envios_posteriores(self):
         if self.inicio_envios is None:
@@ -460,6 +470,7 @@ class Alertas:
             terminal, _ = destino.rsplit(maxsplit=1)
             if marca == self.marca_envio:
                 nossos.add(terminal)
+                posteriores.pop(terminal, None)
             elif terminal in nossos:
                 posteriores[terminal] = campos[1]
         return posteriores
@@ -515,11 +526,12 @@ class Alertas:
     def contar(self, status):
         if status in ("aprovado", "reprovado"):
             status = "pronto"
-        if status == "substituído":
-            self.contagens.setdefault(status, 0)
-        if status in self.contagens and status != "sem relatório":
-            self.contagens[status] += 1
-            self.contagens["sem relatório"] -= 1
+        with self.trava:
+            if status == "substituído":
+                self.contagens.setdefault(status, 0)
+            if status in self.contagens and status != "sem relatório":
+                self.contagens[status] += 1
+                self.contagens["sem relatório"] -= 1
 
     def fim(self):
         detalhe = " | ".join(f"{status} {n}" for status, n in self.contagens.items())
@@ -865,6 +877,7 @@ def registrar_lideres(raiz, registros):
     if not registros:
         return None
     caminho = raiz / ".maestri" / "lideres.json"
+    temporario = None
     try:
         if caminho.exists():
             conteudo = json.loads(caminho.read_text(encoding="utf-8-sig"))
@@ -874,9 +887,18 @@ def registrar_lideres(raiz, registros):
             conteudo = {}
         conteudo.update(registros)
         caminho.parent.mkdir(parents=True, exist_ok=True)
-        caminho.write_text(json.dumps(conteudo, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        with tempfile.NamedTemporaryFile(mode="w", dir=caminho.parent, prefix="lideres-",
+                                         encoding="utf-8", delete=False) as arquivo:
+            temporario = Path(arquivo.name)
+            json.dump(conteudo, arquivo, ensure_ascii=False, indent=2)
+            arquivo.write("\n")
+        temporario.replace(caminho)
     except (OSError, UnicodeError, json.JSONDecodeError) as exc:
         return f"falha ao gravar {caminho}: {exc}"
+    finally:
+        if temporario is not None:
+            with suppress(OSError):
+                temporario.unlink(missing_ok=True)
     return None
 
 
@@ -1283,9 +1305,17 @@ def garantir_effort(exe, agente, cli, pedido):
         saida, _ = rodar([exe, "ask", agente, "--raw", valor], timeout=5)
         return saida is not None
 
+    def menu_aberto(texto):
+        if cli == "codex":
+            return any(menu.search(texto) for menu in (RE_MENU_MODELO_CODEX, RE_MENU_NIVEL_CODEX, RE_MENU_RAPIDO_CODEX))
+        return (cli == "agy" and RE_MENU_AGY.search(texto)) or _nivel_slider(texto, cli) is not None
+
     def fechar_menu_agy(texto):
-        if cli == "agy" and RE_MENU_AGY.search(texto):
+        if cli == "agy" and menu_aberto(texto):
             tecla("\x1b")
+
+    def nivel_confirmado(texto):
+        return not menu_aberto(texto) and effort_atual(texto, cli) == pedido
 
     def ocioso(texto):
         if cli == "agy":
@@ -1300,12 +1330,12 @@ def garantir_effort(exe, agente, cli, pedido):
     atual = effort_atual(texto, cli, aceitar_banner=True)
     if cli not in ("codex", "claude", "agy") or pedido not in PESOS_EFFORT:
         return None, atual
-    menu_aberto = ((cli == "codex" and (RE_MENU_MODELO_CODEX.search(texto) or RE_MENU_NIVEL_CODEX.search(texto)
-                                       or RE_MENU_RAPIDO_CODEX.search(texto)))
-                   or (cli == "agy" and RE_MENU_AGY.search(texto))
-                   or (cli != "codex" and _nivel_slider(texto, cli) is not None))
-    if menu_aberto:
+    if menu_aberto(texto):
         fechar_menu_agy(texto)
+        if cli == "agy" and atual == pedido:
+            texto = _esperar_tela_effort(ler, nivel_confirmado)
+            if nivel_confirmado(texto):
+                return texto, atual
         return None, atual
     if atual == pedido:
         return texto, atual
@@ -1317,12 +1347,13 @@ def garantir_effort(exe, agente, cli, pedido):
         if cli == "agy":
             fechar_menu_agy(ler())
         return None, atual
-    texto = _esperar_tela_effort(ler, lambda t: ocioso(t) and effort_atual(t, cli) == pedido)
-    if cli == "agy" and RE_MENU_AGY.search(texto):
+    texto = _esperar_tela_effort(ler, nivel_confirmado)
+    if menu_aberto(texto):
         fechar_menu_agy(texto)
-        return None, atual
+        if cli == "agy" and effort_atual(texto, cli) == pedido:
+            texto = _esperar_tela_effort(ler, nivel_confirmado)
     confirmado = effort_atual(texto, cli)
-    return (texto if confirmado == pedido and ocioso(texto) else None), confirmado or atual
+    return (texto if nivel_confirmado(texto) else None), confirmado or atual
 
 
 def _modelo_rodape_agy(exe, agente, telas=None):
@@ -1661,6 +1692,7 @@ def avaliar_equilibrio(exe, formacao, secoes, pools, resumo_custos=None, contas=
 
     for secao in secoes:
         agente, ident = secao["agente"], secao["id"] or "-"
+        chave = secao.get("chave", agente)
         familia, pool, modelo_nome = destino(agente)
         motivo = next((m.group(1).strip() for linha in secao["linhas"] if (m := RE_MOTIVO_POOL.match(linha))), None)
         tamanho, roteamento, effort_nome, degrau, custo = custo_e_degrau(secao, modelo_nome)
@@ -1678,7 +1710,7 @@ def avaliar_equilibrio(exe, formacao, secoes, pools, resumo_custos=None, contas=
             print(f"aviso: {agente} | {ident}: modelo não identificado (sem trava de custo)")
 
         if resumo_custos is not None:
-            resumo_custos[agente] = (ident, custo, tamanho, degrau)
+            resumo_custos[chave] = (ident, custo, tamanho, degrau)
 
         if effort_nome is None:
             print(f"aviso: {agente} | {ident}: seção sem effort no Roteamento não será enviada", flush=True)
@@ -1790,7 +1822,7 @@ def avaliar_equilibrio(exe, formacao, secoes, pools, resumo_custos=None, contas=
             continue
         if retida:
             continue
-        aceitas[agente] = (ident, familia, pool, motivo or "", custo, tamanho, uso_pool, degrau)
+        aceitas[chave] = (ident, familia, pool, motivo or "", custo, tamanho, uso_pool, degrau)
     return aceitas, retencoes
 
 
@@ -1803,7 +1835,8 @@ def imprimir_equilibrio(retencoes, distribuicao, custos=None):
         print(retencao)
     if custos:
         partes = []
-        for agente, dados in custos.items():
+        for chave, dados in custos.items():
+            agente = chave[0] if isinstance(chave, tuple) else chave
             custo, tamanho = (dados[1], dados[2]) if len(dados) in (3, 4) else (dados[4], dados[5])
             partes.append(f"{agente} ({dados[0]}) {_texto_custo(custo, tamanho)}")
         if partes:
@@ -2045,7 +2078,7 @@ def main() -> int:
     ap.add_argument("--mostrar", action="store_true", help="mostra os prompts que passariam pela trava, sem enviar")
     ap.add_argument("--linhas", type=int, default=8, help="linhas finais da tela quando não houve ask back")
     ap.add_argument("--timeout", type=int, default=45, help="minutos de espera por lote")
-    ap.add_argument("--espera", type=int, default=30, help="minutos de espera pelo relatório de quem ainda não terminou")
+    ap.add_argument("--espera", type=int, default=30, help="minutos de espera pelo relatório por etapa da fila")
     ap.add_argument("--ocioso-min", type=int, default=2, help="minutos de prompt ocioso para alertar")
     ap.add_argument("--parado-min", type=int, default=10, help="minutos de tela idêntica para alertar")
     args = ap.parse_args()
@@ -2079,12 +2112,14 @@ def despachar(args, raiz, alertas):
     if not secoes:
         print("ERRO: nenhuma seção '### Agente | ID' no despacho.")
         return 2
-    vistos, ids_vistos = set(), set()
-    for s in secoes:
-        if s["agente"] in vistos:
-            print(f"ERRO: {s['agente']} aparece duas vezes; junte as tarefas numa seção só.")
+    ids_vistos, filas = set(), {}
+    for indice, s in enumerate(secoes):
+        agente = s["agente"]
+        s["chave"] = chave = agente, indice
+        if args.sem_rodape and agente in filas:
+            print(f"ERRO: --sem-rodape exige uma seção por terminal. {agente} aparece mais de uma vez.")
             return 2
-        vistos.add(s["agente"])
+        filas.setdefault(agente, []).append(chave)
         if not args.sem_rodape:
             if not s["id"]:
                 print(f"ERRO: a seção de {s['agente']} não tem ID ('### {s['agente']} | PJ-T1').")
@@ -2127,7 +2162,7 @@ def despachar(args, raiz, alertas):
     custos_todas = {}
     contas = contas_list(listagem)
     agentes = agentes_list(listagem)
-    equipes, bloqueios, ids = {}, {}, {s["agente"]: s["id"] for s in secoes}
+    equipes, bloqueios, ids = {}, {}, {s["chave"]: s["id"] for s in secoes}
     plano_claude = next((p["plano"].title() for p in pools
                          if p["via_claude"] == "Claude Code" and p["plano"]), "")
     medidores = dict.fromkeys(p["medidor"] for p in pools if p["provedor"].casefold() == "antigravity")
@@ -2142,31 +2177,31 @@ def despachar(args, raiz, alertas):
         )
 
     for s in secoes:
-        nome = s["agente"]
+        nome, chave = s["agente"], s["chave"]
         if orcamento_sub is not None:
             if nome not in membros_sub:
-                bloqueios[nome] = "destino fora da equipe do Líder"
+                bloqueios[chave] = "destino fora da equipe do Líder"
             elif equipe_no_contexto or contem_equipe(s):
-                bloqueios[nome] = "Equipe: não é permitida em sub-rodada"
+                bloqueios[chave] = "Equipe: não é permitida em sub-rodada"
             continue
         try:
             equipe = ler_equipe(s, agentes, maestro, sem_rodape=args.sem_rodape)
         except ValueError as exc:
-            bloqueios[s["agente"]] = str(exc)
+            bloqueios[chave] = str(exc)
             continue
         if equipe is None:
             continue
         _, _, effort, degrau, _ = custo_e_degrau(s, None)
         if effort and degrau != "intermediário":
-            bloqueios[nome] = f"Líder deve ser intermediário; encontrado {degrau}"
+            bloqueios[chave] = f"Líder deve ser intermediário; encontrado {degrau}"
             continue
-        equipes[nome] = equipe
-    validas = [s for s in secoes if s["agente"] not in bloqueios]
+        equipes[chave] = equipe
+    validas = [s for s in secoes if s["chave"] not in bloqueios]
     aceitas, retencoes = avaliar_equilibrio(
         exe, formacao, validas, pools, resumo_custos=custos_todas, contas=contas,
         agentes_maestri=agentes, orcamento_sub=orcamento_sub,
     )
-    secoes = [s for s in secoes if s["agente"] in aceitas]
+    secoes = [s for s in secoes if s["chave"] in aceitas]
     if not args.mostrar:
         faltam = [s["agente"] for s in secoes if s["agente"] not in conectados]
         if faltam:
@@ -2181,11 +2216,11 @@ def despachar(args, raiz, alertas):
         if comum:
             corpo = comum + "\n\n" + corpo
         agente = s["agente"]
-        ids[agente] = s["id"]
+        chave = s["chave"]
         try:
             canal = ler_canais(s, agentes, maestro, sem_rodape=args.sem_rodape)
         except ValueError as exc:
-            bloqueios[agente] = str(exc)
+            bloqueios[chave] = str(exc)
             continue
         avisar_criterios(exe, agente, s["id"], corpo, ferramentas.get(agente), agente in conectados)
         rodape = RODAPE
@@ -2196,32 +2231,86 @@ def despachar(args, raiz, alertas):
                 1,
             )
         if canal:
-            canais[agente] = canal
+            canais[chave] = canal
             corpo += "\n" + rodape_canais(s["id"], agente, canal, raiz)
             rodape = rodape.replace(
                 "   PENDENCIAS:",
                 "   CONVERSAS: <n perguntas> em .maestri/conversas/{id}.md ou nenhuma (campo opcional).\n"
                 "   PENDENCIAS:",
             )
-        equipe = equipes.get(agente)
+        equipe = equipes.get(chave)
         if equipe:
             corpo += "\n" + rodape_lider(s["id"], equipe, raiz)
         if not args.sem_rodape:
             arquivo = pasta / f"{s['id']}.md"
             corpo += "\n" + rodape.format(arquivo=arquivo, id=s["id"], maestro=maestro)
-        prompts[s["agente"]] = corpo
-        _, _, efforts[agente], _, _ = custo_e_degrau(s, None)
+        prompts[chave] = corpo
+        _, _, efforts[chave], _, _ = custo_e_degrau(s, None)
 
-    for agente, motivo in bloqueios.items():
-        print(f"== {agente} ({ids[agente] or '-'}): NÃO ENVIADO, {motivo}")
+    for chave, motivo in bloqueios.items():
+        print(f"== {chave[0]} ({ids[chave] or '-'}): NÃO ENVIADO, {motivo}")
 
     if args.mostrar:
-        for a, p in prompts.items():
-            custo_txt = _texto_custo(aceitas[a][4], aceitas[a][5])
-            print(f"===== {a} ({len(p)} caracteres | {custo_txt})\n{p}\n")
-        imprimir_equilibrio(retencoes, (aceitas[a] for a in prompts), custos=custos_todas)
+        for chave, prompt in prompts.items():
+            custo_txt = _texto_custo(aceitas[chave][4], aceitas[chave][5])
+            print(f"===== {chave[0]} ({len(prompt)} caracteres | {custo_txt})\n{prompt}\n")
+        imprimir_equilibrio(retencoes, (aceitas[c] for c in prompts), custos=custos_todas)
         return int(bool(bloqueios))
 
+    trava_conexoes = threading.Lock()
+    trava_saida = threading.Lock()
+
+    def imprimir(*valores, **opcoes):
+        with trava_saida:
+            print(*valores, **opcoes)
+
+    def executar(chaves):
+        def por_agente(dados):
+            return {chave[0]: dados[chave] for chave in chaves if chave in dados}
+
+        return executar_lote(
+            args, raiz, alertas, exe, maestro, ferramentas, destino_lider, tem_graphify,
+            trava_conexoes, imprimir, *(por_agente(dados) for dados in (ids, prompts, efforts, canais, equipes, aceitas)),
+        )
+
+    def executar_fila(fila):
+        anterior_falhou = None
+        envios, conexoes = [], []
+        for chave in fila:
+            agente, ident = chave[0], ids[chave] or "-"
+            if anterior_falhou is not None:
+                imprimir(f"== {agente} ({ident}): NÃO ENVIADO (anterior {anterior_falhou} falhou)")
+                continue
+            if chave not in prompts:
+                anterior_falhou = ident
+                continue
+            falhou, enviados, criadas, concluidos = executar([chave])
+            envios.extend(enviados)
+            conexoes.extend(criadas)
+            if falhou or agente not in concluidos:
+                anterior_falhou = ident
+        return anterior_falhou is not None, envios, conexoes, set()
+
+    independentes = [fila[0] for fila in filas.values() if len(fila) == 1 and fila[0] in prompts]
+    sequenciais = [fila for fila in filas.values() if len(fila) > 1]
+    if not sequenciais:
+        resultados = [executar(independentes)] if independentes else []
+    else:
+        print(f"Filas por terminal: --espera de até {args.espera} min por etapa.", flush=True)
+        with ThreadPoolExecutor(max_workers=len(sequenciais) + bool(independentes)) as executor:
+            futuros = [executor.submit(executar_fila, fila) for fila in sequenciais]
+            if independentes:
+                futuros.append(executor.submit(executar, independentes))
+            resultados = [futuro.result() for futuro in futuros]
+    resumir_conexoes_criadas([conexao for _, _, grupo, _ in resultados for conexao in grupo])
+    imprimir_equilibrio(retencoes, [envio for _, grupo, _, _ in resultados for envio in grupo], custos=custos_todas)
+    return int(bool(bloqueios or retencoes or any(falhou for falhou, _, _, _ in resultados)))
+
+
+def executar_lote(args, raiz, alertas, exe, maestro, ferramentas, destino_lider, tem_graphify,
+                  trava_conexoes, imprimir, ids, prompts, efforts, canais, equipes, aceitas):
+    pasta = raiz / ".maestri" / "relatorios"
+    bloqueios, concluidos = {}, set()
     pasta.mkdir(parents=True, exist_ok=True)
     bloqueios_abertura, banners_anteriores = {}, {}
     log_permissoes = pasta.parent / "permissoes.log"
@@ -2234,9 +2323,16 @@ def despachar(args, raiz, alertas):
         cli = ferramentas.get(agente)
         texto, atual = garantir_effort(exe, agente, cli, efforts[agente])
         if texto is None:
-            detalhe = f"EFFORT pendente {agente}: atual {atual or 'desconhecido'}, pedido {efforts[agente]}"
+            tarefas = (RE_TAREFAS_AGY.search(sondar_tela(exe, agente) or "")
+                       if cli in ("agy", "antigravity") else None)
+            if tarefas and not tarefas[1].startswith("0 "):
+                detalhe = f"terminal ocupado com {tarefas[1]} em background"
+            elif atual == efforts[agente]:
+                detalhe = "terminal sem prompt confirmado após fechar o menu de effort"
+            else:
+                detalhe = f"EFFORT pendente {agente}: atual {atual or 'desconhecido'}, pedido {efforts[agente]}"
             bloqueios_abertura[agente] = detalhe
-            alertas.gravar("EFFORT", agente, ids[agente], detalhe)
+            alertas.gravar("EFFORT" if detalhe.startswith("EFFORT") else "ERRO", agente, ids[agente], detalhe)
         elif not args.sem_rodape:
             try:
                 banners_anteriores[agente] = assinatura_banner(texto, cli)
@@ -2251,44 +2347,43 @@ def despachar(args, raiz, alertas):
         t.join()
     bloqueios.update(bloqueios_abertura)
     for agente, motivo in bloqueios_abertura.items():
-        print(f"== {agente} ({ids[agente] or '-'}): NÃO ENVIADO, {motivo}")
+        imprimir(f"== {agente} ({ids[agente] or '-'}): NÃO ENVIADO, {motivo}")
         prompts.pop(agente)
-    criadas = []
-    for agente, canal in canais.items():
-        if agente not in prompts:
-            continue
-        motivo = conectar_canais(exe, pasta.parent, ids[agente], agente, canal["pares"], criadas)
-        if motivo:
-            bloqueios[agente] = motivo
-            print(f"== {agente} ({ids[agente]}): NÃO ENVIADO, {motivo}")
-            alertas.gravar("ERRO", agente, ids[agente], motivo)
-            prompts.pop(agente)
-    registros_lideres = {}
-    criado = datetime.now(timezone.utc).isoformat()
-    for agente, equipe in equipes.items():
-        if agente not in prompts:
-            continue
-        motivo = conectar_canais(exe, pasta.parent, ids[agente], agente, equipe["membros"], criadas)
-        if motivo:
-            bloqueios[agente] = motivo
-            print(f"== {agente} ({ids[agente]}): NÃO ENVIADO, {motivo}")
-            alertas.gravar("ERRO", agente, ids[agente], motivo)
-            prompts.pop(agente)
-            continue
-        registros_lideres[agente] = {"id": ids[agente], "equipe": equipe["membros"],
-                                    "orcamento": equipe["orcamento"], "criado": criado}
-    erro_lideres = registrar_lideres(raiz, registros_lideres)
-    if erro_lideres:
-        for agente in registros_lideres:
-            bloqueios[agente] = erro_lideres
-            print(f"== {agente} ({ids[agente]}): NÃO ENVIADO, {erro_lideres}")
-            alertas.gravar("ERRO", agente, ids[agente], erro_lideres)
-            prompts.pop(agente, None)
-        registros_lideres.clear()
+    with trava_conexoes:
+        criadas = []
+        for agente, canal in canais.items():
+            if agente not in prompts:
+                continue
+            motivo = conectar_canais(exe, pasta.parent, ids[agente], agente, canal["pares"], criadas)
+            if motivo:
+                bloqueios[agente] = motivo
+                imprimir(f"== {agente} ({ids[agente]}): NÃO ENVIADO, {motivo}")
+                alertas.gravar("ERRO", agente, ids[agente], motivo)
+                prompts.pop(agente)
+        registros_lideres = {}
+        criado = datetime.now(timezone.utc).isoformat()
+        for agente, equipe in equipes.items():
+            if agente not in prompts:
+                continue
+            motivo = conectar_canais(exe, pasta.parent, ids[agente], agente, equipe["membros"], criadas)
+            if motivo:
+                bloqueios[agente] = motivo
+                imprimir(f"== {agente} ({ids[agente]}): NÃO ENVIADO, {motivo}")
+                alertas.gravar("ERRO", agente, ids[agente], motivo)
+                prompts.pop(agente)
+                continue
+            registros_lideres[agente] = {"id": ids[agente], "equipe": equipe["membros"],
+                                        "orcamento": equipe["orcamento"], "criado": criado}
+        erro_lideres = registrar_lideres(raiz, registros_lideres)
+        if erro_lideres:
+            for agente in registros_lideres:
+                bloqueios[agente] = erro_lideres
+                imprimir(f"== {agente} ({ids[agente]}): NÃO ENVIADO, {erro_lideres}")
+                alertas.gravar("ERRO", agente, ids[agente], erro_lideres)
+                prompts.pop(agente, None)
+            registros_lideres.clear()
     if not prompts:
-        resumir_conexoes_criadas(criadas)
-        imprimir_equilibrio(retencoes, (), custos=custos_todas)
-        return 1
+        return True, [], criadas, concluidos
     relatorios = {}
     if not args.sem_rodape:
         for agente in prompts:
@@ -2296,7 +2391,7 @@ def despachar(args, raiz, alertas):
             anterior = data_relatorio(arquivo)
             relatorios[agente] = arquivo, anterior
             if anterior is not None:
-                print(f"aviso: {arquivo.name} já existia e será sobrescrito pelo produtor; prefira um ID novo por rodada")
+                imprimir(f"aviso: {arquivo.name} já existia e será sobrescrito pelo produtor; prefira um ID novo por rodada")
     inicio = time.time()
     alertas.marcar_envios(prompts, ids)
     canais_por_agente = {a: canal["pares"] for a, canal in canais.items()}
@@ -2323,7 +2418,7 @@ def despachar(args, raiz, alertas):
                and menciona_id(out, ids[a]) and texto_nao_enviado(out)]
     enter_falhou = set()
     for a in parados:
-        print(f"aviso: o despacho para {a} ficou na caixa de entrada sem envio; mandei Enter e estou esperando o relatório")
+        imprimir(f"aviso: o despacho para {a} ficou na caixa de entrada sem envio; mandei Enter e estou esperando o relatório")
         p = subprocess.run([exe, "ask", a, "--raw", "\\r"], capture_output=True, stdin=subprocess.DEVNULL)
         if p.returncode != 0:
             enter_falhou.add(a)
@@ -2344,7 +2439,7 @@ def despachar(args, raiz, alertas):
         if err in (None, CONFIRMACAO_PERDIDA) and not relatorio_recebido(relatorio, inicio):
             pendentes[agente] = relatorio
     if pendentes:
-        print(f"aguardando {', '.join(sorted(pendentes))}: até {args.espera} min no total,"
+        imprimir(f"aguardando {', '.join(sorted(pendentes))}: até {args.espera} min nesta etapa,"
               " relatório a cada 10 s, tela a cada 30 s", flush=True)
         sem_relatorio = esperar_terminar(exe, pendentes, inicio, args.espera, prompts=prompts,
                                          ferramentas=ferramentas, log=log_permissoes,
@@ -2352,14 +2447,14 @@ def despachar(args, raiz, alertas):
                                          canais=canais_por_agente, alertas=alertas, autorizar_sub=autorizar_sub,
                                          substituidos=substituidos)
         if sem_relatorio:
-            print(f"aviso: sem relatório em {args.espera} min: {', '.join(sorted(sem_relatorio))}", flush=True)
+            imprimir(f"aviso: sem relatório em {args.espera} min: {', '.join(sorted(sem_relatorio))}", flush=True)
 
     confirmados_por_relatorio = {a: aceitas[a] for a, relatorio in relatorios.items()
                                  if a not in envios and a not in substituidos and relatorio_recebido(relatorio, inicio)}
     registrar_envios(pasta.parent, inicio, confirmados_por_relatorio, canais=canais)
     envios.update(confirmados_por_relatorio)
-    falhou = bool(bloqueios or retencoes)
-    print(f"Maestro: {maestro} | relatórios em {pasta} | {round(time.time() - inicio)} s")
+    falhou = bool(bloqueios)
+    imprimir(f"Maestro: {maestro} | relatórios em {pasta} | {round(time.time() - inicio)} s")
     for agente in prompts:
         out, err = resultados.get(agente, (None, "sem retorno"))
         ident = ids[agente] or "-"
@@ -2368,20 +2463,20 @@ def despachar(args, raiz, alertas):
             try:
                 total = contar_perguntas(raiz, ident)
             except (OSError, UnicodeError) as exc:
-                print(f"== {agente} ({ident}): CANAL contagem indisponível ({exc})")
+                imprimir(f"== {agente} ({ident}): CANAL contagem indisponível ({exc})")
                 falhou = True
             else:
                 estourou = total > canal["max"]
                 aviso = " | CANAL estourou teto" if estourou else ""
-                print(f"== {agente} ({ident}): CANAL {total}/{canal['max']} perguntas{aviso}")
+                imprimir(f"== {agente} ({ident}): CANAL {total}/{canal['max']} perguntas{aviso}")
                 falhou = falhou or estourou
         if err and err != CONFIRMACAO_PERDIDA:
-            print(f"== {agente} ({ident}): ERRO {err}")
+            imprimir(f"== {agente} ({ident}): ERRO {err}")
             alertas.gravar("ERRO", agente, ident, err)
             falhou = True
             continue
         if agente in substituidos:
-            print(f"== {agente} ({ident}): substituído por {substituidos[agente]}")
+            imprimir(f"== {agente} ({ident}): substituído por {substituidos[agente]}")
             alertas.contar("substituído")
             continue
         if recebido := relatorio_recebido(relatorios.get(agente), inicio):
@@ -2391,16 +2486,19 @@ def despachar(args, raiz, alertas):
             alertas.contar(status)
             extra = resumo_veredito(conteudo) + aviso_graphify(conteudo, tem_graphify)
             nome = str(arq) if recebido == arq else f"{recebido.name} (retomada)"
-            print(f"== {agente} ({ident}): {status}{extra} | relatório: {nome}")
-            falhou = falhou or achado is None or status == "bloqueado"
+            imprimir(f"== {agente} ({ident}): {status}{extra} | relatório: {nome}")
+            if achado is not None and status != "bloqueado":
+                concluidos.add(agente)
+            else:
+                falhou = True
             continue
         if err == CONFIRMACAO_PERDIDA:
             detalhe = "atividade do ID observada" if out else "entrega ainda indeterminada"
-            print(f"== {agente} ({ident}): PENDENTE, {err} ({detalhe}). Confira com maestri check \"{agente}\".")
+            imprimir(f"== {agente} ({ident}): PENDENTE, {err} ({detalhe}). Confira com maestri check \"{agente}\".")
             falhou = True
             continue
         if not args.sem_rodape and ids[agente] and arq.exists():
-            print(f"== {agente} ({ident}): o relatório existente é ANTERIOR a este despacho (use um ID novo por rodada)")
+            imprimir(f"== {agente} ({ident}): o relatório existente é ANTERIOR a este despacho (use um ID novo por rodada)")
         # O retorno do --batch pode ser de minutos atrás: para quem passou pela espera, a tela atual.
         try:
             texto_out = (sondar_tela(exe, agente) or "") if agente in sem_relatorio else (out or "")
@@ -2409,21 +2507,20 @@ def despachar(args, raiz, alertas):
         except Exception as exc:
             registrar_erro_destravador(log_permissoes, agente, "permissão", exc)
             alertas.gravar("ERRO", agente, ident, f"permissão: {type(exc).__name__}: {exc}")
-            print(f"== {agente} ({ident}): PENDENTE, confira com maestri check \"{agente}\"")
+            imprimir(f"== {agente} ({ident}): PENDENTE, confira com maestri check \"{agente}\"")
             falhou = falhou or not args.sem_rodape
             continue
         if pendente:
-            print(f"== {agente} ({ident}): PENDENTE, pedido de permissão na tela (maestri check \"{agente}\")")
+            mensagem = f"== {agente} ({ident}): PENDENTE, pedido de permissão na tela (maestri check \"{agente}\")"
             if achado:
-                print("\n".join("   " + l[:200] for l in achado[0]))
+                mensagem += "\n" + "\n".join("   " + l[:200] for l in achado[0])
+            imprimir(mensagem)
         else:
             cauda = [l for l in texto_out.splitlines() if l.strip() and not RE_MOLDURA.search(l.strip())][-args.linhas:]
-            print(f"== {agente} ({ident}): terminou sem relatório; últimas linhas:")
-            print("\n".join("   " + l[:200] for l in cauda))
+            imprimir(f"== {agente} ({ident}): terminou sem relatório; últimas linhas:",
+                     "\n".join("   " + l[:200] for l in cauda), sep="\n")
         falhou = falhou or not args.sem_rodape
-    resumir_conexoes_criadas(criadas)
-    imprimir_equilibrio(retencoes, envios.values(), custos=custos_todas)
-    return 1 if falhou else 0
+    return falhou, list(envios.values()), criadas, concluidos
 
 
 if __name__ == "__main__":
