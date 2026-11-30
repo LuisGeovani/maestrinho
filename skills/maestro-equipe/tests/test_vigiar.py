@@ -244,3 +244,48 @@ class TestVigiar(unittest.TestCase):
             self.assertEqual(vigiar.vigiar(self.log, "R1"), 0)
         dormir.assert_called_once_with(1)
         self.assertEqual(saida.getvalue(), fim_apos_truncar)
+
+    def test_truncamento_seguido_de_crescimento_maior_entrega_primeiro_fim(self):
+        self.log.write_bytes(b"old history\n")
+        primeiro_fim = b"12:00:01 VIG FIM - -: novo apos truncamento\n"
+        segundo_fim = b"12:00:02 VIG FIM - -: seguinte\n"
+        chamadas = 0
+
+        def trocar_e_crescer(_):
+            nonlocal chamadas
+            chamadas += 1
+            if chamadas == 1:
+                self.log.write_bytes(primeiro_fim)
+            else:
+                with self.log.open("ab") as log:
+                    log.write(segundo_fim)
+
+        with (patch.object(vigiar.time, "sleep", side_effect=trocar_e_crescer) as dormir,
+              redirect_stdout(io.StringIO()) as saida):
+            self.assertEqual(vigiar.vigiar(self.log, "VIG"), 0)
+        dormir.assert_called_once_with(1)
+        self.assertEqual(saida.getvalue(), primeiro_fim.decode("utf-8"))
+
+    def test_crescimento_normal_por_append_nao_rele_historico(self):
+        historico = b"12:00:00 VIG ERRO Sol T1: historico anterior\n"
+        fim_novo = b"12:00:01 VIG FIM - -: fim novo\n"
+        self.log.write_bytes(historico)
+        codigo, saida, dormir = self._rodar_apos_abertura("VIG", [fim_novo])
+        self.assertEqual(codigo, 0)
+        dormir.assert_called_once_with(1)
+        self.assertEqual(saida, fim_novo.decode("utf-8"))
+
+    def test_truncamento_preservando_prefixo_e_detectado_pela_ancora(self):
+        self.log.write_bytes(b"x" * 256 + b"\n" + b"h" * 100 + b"\n")
+        fim_novo = b"12:00:01 VIG FIM - -: recuperado\n"
+
+        def regravar(_):
+            self.log.write_bytes(b"x" * 256 + b"\n" + fim_novo + b"z" * 100 + b"\n")
+
+        with (patch.object(vigiar.time, "sleep", side_effect=regravar) as dormir,
+              patch.object(vigiar.time, "monotonic", side_effect=[0, 0, 61]),
+              redirect_stdout(io.StringIO()) as saida):
+            codigo = vigiar.vigiar(self.log, "VIG", timeout=1)
+        self.assertEqual(codigo, 0)
+        dormir.assert_called_once_with(1)
+        self.assertEqual(saida.getvalue(), fim_novo.decode("utf-8"))
