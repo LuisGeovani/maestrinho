@@ -95,14 +95,14 @@ class TestCatalogoInventario(unittest.TestCase):
         cat = inventario.catalogo_modelos()
         vivos = {
             "claude": list(inventario.CLAUDE_ALIASES),
-            "agy": sorted((cat["agy"] - {"gemini-4-carbon"}) | {"gemini-pro-orchestrator"}),
+            "agy": sorted((cat["agy"] - {"gemini-4-carbon"}) | {"gemini-pro-orchestrator-teste"}),
             "codex": sorted(cat["codex"] | {"gpt-7-sol"}),
         }
         linhas = inventario.comparar_catalogo(vivos, catalogo=cat)
         texto = "\n".join(linhas)
         self.assertIn("== Catálogo", linhas)
         self.assertIn("fora do catálogo:", texto)
-        self.assertIn("Antigravity: gemini-pro-orchestrator", texto)
+        self.assertIn("Antigravity: gemini-pro-orchestrator-teste", texto)
         self.assertIn("Codex: gpt-7-sol", texto)
         self.assertIn("sumidos: Antigravity: gemini-4-carbon", texto)
 
@@ -117,13 +117,13 @@ class TestCatalogoInventario(unittest.TestCase):
     def test_opencode_filtra_pagos_e_excluidos_por_politica(self):
         cat = inventario.catalogo_modelos()
         gratis, pagos = inventario._extrair_opencode(
-            "86 modelos; grátis: opencode/deepseek-v4.1-flash-free, opencode/big-pickle, opencode/seaglass-alpha-free"
+            "86 modelos; grátis: opencode/deepseek-v4.1-flash-free, opencode/big-pickle, opencode/modelo-teste-free"
         )
         self.assertEqual(pagos, 83)
         vivos = {"opencode": gratis}
         linhas = inventario.comparar_catalogo(vivos, pagos_opencode=pagos, opencode_listado=True, catalogo=cat)
         texto = "\n".join(linhas)
-        self.assertIn("OpenCode: opencode/seaglass-alpha-free", texto)
+        self.assertIn("OpenCode: opencode/modelo-teste-free", texto)
         self.assertNotIn("fora do catálogo: OpenCode: opencode/big-pickle", texto)
         self.assertIn("OpenCode: 83 pagos ignorados; excluído por política: opencode/big-pickle", texto)
 
