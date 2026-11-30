@@ -84,6 +84,52 @@ class TestConfiancaDePasta(unittest.TestCase):
         self.assertIn("pedido de confiança", motivo)
         raw.assert_not_called()
 
+    def test_dialogo_de_tres_opcoes_aprova_com_cursor_no_primeiro_sim(self):
+        tela = self.dialogo_de_tres_opcoes(1)
+        motivo, raw = self.esperar(tela, "› Ask Codex", "› Ask Codex")
+        self.assertIsNone(motivo)
+        self.assertEqual(raw.call_args.args[0], ["maestri", "ask", "Seixo", "--raw", r"\r"])
+
+    def test_dialogo_de_tres_opcoes_retem_com_cursor_negativo_ou_ambiguo(self):
+        for cursor, segunda in ((3, "Yes, for this session"), (2, "More information"), (0, "Yes, for this session")):
+            with self.subTest(cursor=cursor, segunda=segunda):
+                motivo, raw = self.esperar(self.dialogo_de_tres_opcoes(cursor, segunda))
+                self.assertIn("pedido de confiança", motivo)
+                raw.assert_not_called()
+
+    def test_confianca_global_ou_permanente_requer_conferencia_manual(self):
+        for opcao in (
+            "Yes, trust any folder",
+            "Yes, trust all folders",
+            "Yes, trust all workspaces",
+            "Yes, always trust",
+            "Yes, don't ask again",
+            "Yes, don’t ask again",
+            "Sim, confiar em todas as pastas",
+            "Sim, confiar sempre",
+            "Sim, não perguntar de novo",
+            "Sim, nunca perguntar",
+        ):
+            with self.subTest(opcao=opcao):
+                motivo, raw = self.esperar(self.dialogo_de_tres_opcoes(2, opcao))
+                self.assertIn("conferência manual", motivo)
+                self.assertIn('maestri check "Seixo"', motivo)
+                raw.assert_not_called()
+
+    def test_confianca_desta_pasta_ou_sessao_aprova_pasta_de_papel(self):
+        for cursor in (1, 2):
+            with self.subTest(cursor=cursor):
+                tela = self.dialogo_de_tres_opcoes(cursor)
+                motivo, raw = self.esperar(tela, "› Ask Codex", "› Ask Codex")
+                self.assertIsNone(motivo)
+                raw.assert_called_once()
+                self.assertEqual(raw.call_args.args[0], ["maestri", "ask", "Seixo", "--raw", r"\r"])
+
+    def dialogo_de_tres_opcoes(self, cursor, segunda="Yes, for this session"):
+        pasta = r"C:\projeto\.maestri\roles\18e898a0-4995-43ac-b407-b60b34e2ef18"
+        opcoes = ("Yes, trust this folder", segunda, "No, exit")
+        menu = "\n".join(f"{'›' if i == cursor else ' '} {i}. {opcao}" for i, opcao in enumerate(opcoes, 1))
+        return f"Folder access\n{pasta}\n\nTrust this folder?\n{menu}\nPress enter to continue"
 
 class TestDestravar(unittest.TestCase):
     def setUp(self):

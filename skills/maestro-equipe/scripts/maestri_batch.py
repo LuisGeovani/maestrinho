@@ -271,9 +271,16 @@ PRONTO = ("for shortcuts", "shift+tab", "Ask anything", "Ask Codex", "Try \"", "
 RE_CONFIANCA = re.compile(r"^(?:trust (?:this|the) (?:folder|contents|files)|do you trust)\b[^?]*\?", re.I)
 RE_PASTA_PAPEL = re.compile(r"\.maestri[\\/]+roles[\\/]+[0-9a-f\-]{8,}", re.I)
 RE_SIM_CONFIANCA = re.compile(r"^(?P<cursor>[>›❯])?\s*(?:\d+\.\s*)?(?:yes|trust|sim|confiar)\b", re.I)
+RE_CONFIANCA_GLOBAL = re.compile(
+    r"\b(?:(?:any|all)\s+(?:folders?|workspaces?)|always|permanently|"
+    r"(?:don['’]t|do not|never)\s+ask\s+again|todas\s+as\s+pastas|sempre|"
+    r"não\s+perguntar\s+de\s+novo|nunca\s+perguntar)\b",
+    re.I,
+)
 RE_NAO_CONFIANCA = re.compile(
     r"^[>›❯]?\s*(?:\d+\.\s*)?(?:no|não|quit|cancel|exit|deny|don['’]t trust|back to|keep current)\b", re.I,
 )
+RE_OPCAO_NUMERADA_CONFIANCA = re.compile(r"^[>›❯]?\s*\d+\.\s+\S")
 RE_DICA_CONFIANCA = re.compile(
     r"^(?:press\s+enter\b|enter\s+(?:to\s+)?(?:continue|confirm|select)\b"
     r"|esc\s+(?:to\s+)?(?:quit|cancel|back)\b|use\s+(?:the\s+)?arrow\b|[↑↓])", re.I,
@@ -286,9 +293,25 @@ def dialogo_confianca(texto):
     cauda = [linha for linha in linhas if linha][-24:]
     while cauda and RE_DICA_CONFIANCA.match(cauda[-1]):
         cauda.pop()
-    if len(cauda) < 3 or not (sim := RE_SIM_CONFIANCA.match(cauda[-2])) or not RE_NAO_CONFIANCA.match(cauda[-1]):
+    inicio_opcoes = len(cauda)
+    for linha in reversed(cauda):
+        if RE_CONFIANCA.match(linha) or not (
+            RE_OPCAO_NUMERADA_CONFIANCA.match(linha) or RE_SIM_CONFIANCA.match(linha)
+            or RE_NAO_CONFIANCA.match(linha)
+        ):
+            break
+        inicio_opcoes -= 1
+    opcoes = cauda[inicio_opcoes:]
+    if not (2 <= len(opcoes) <= 5 and any(RE_SIM_CONFIANCA.match(linha) for linha in opcoes)
+            and any(RE_NAO_CONFIANCA.match(linha) for linha in opcoes)):
         return None
-    for i in range(len(cauda) - 3, -1, -1):
+    destacadas = [linha for linha in opcoes if linha.startswith((">", "›", "❯"))]
+    sim_destacado = (
+        len(destacadas) == 1
+        and bool(RE_SIM_CONFIANCA.match(destacadas[0]))
+        and not RE_CONFIANCA_GLOBAL.search(destacadas[0])
+    )
+    for i in range(inicio_opcoes - 1, -1, -1):
         if RE_CONFIANCA.match(cauda[i]):
             inicio = i
             cabecalho = next((j for j in range(i - 1, max(-1, i - 5), -1)
@@ -298,7 +321,6 @@ def dialogo_confianca(texto):
                 inicio = cabecalho
             elif i and re.match(r"^(?:>\s*)?you are in\b", cauda[i - 1], re.I):
                 inicio -= 1
-            sim_destacado = bool(sim["cursor"]) and not cauda[-1].startswith((">", "›", "❯"))
             return "\n".join(cauda[inicio:]), sim_destacado
         if cauda[i].startswith((">", "›", "❯")):
             break
@@ -320,14 +342,17 @@ def esperar_pronto(exe, agente, maximo=90):
             # Pasta de papel criada pelo próprio Maestri dentro do projeto, com "sim/confiar"
             # já destacado: aprova sozinho (Antigravity e Codex perguntam na 1ª vez em cada pasta).
             bloco, sim_destacado = dialogo
-            if aprovados < 2 and sim_destacado and RE_PASTA_PAPEL.search(bloco):
+            pasta_papel = RE_PASTA_PAPEL.search(bloco)
+            if aprovados < 2 and sim_destacado and pasta_papel:
                 subprocess.run([exe, "ask", agente, "--raw", "\\r"], capture_output=True, stdin=subprocess.DEVNULL)
                 aprovados += 1
                 print(f"aviso: aprovei a confiança da pasta de papel do Maestri para {agente}")
                 anterior = None
                 time.sleep(6)
                 continue
-            return "pedido de confiança de pasta fora de .maestri/roles: confira com maestri check \"%s\"" % agente
+            motivo = ("pedido de confiança requer conferência manual" if pasta_papel
+                      else "pedido de confiança de pasta fora de .maestri/roles")
+            return f'{motivo}: confira com maestri check "{agente}"'
         if anterior is not None and atual == anterior and any(m in atual for m in PRONTO):
             return None
         anterior = atual
