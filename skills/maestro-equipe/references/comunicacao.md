@@ -39,7 +39,7 @@ Sequência: EX-T2-R depois de EX-T2 porque revisa a entrega
 Conjunto: Gemini e GPT produzem em paralelo e revisam a entrega da outra família.
 ```
 
-Escreva o despacho em `.maestri/despachos/<rodada>.md` (Write) ou passe pelo stdin, e rode **em background**:
+Escreva o despacho em `.maestri/despachos/<rodada>.md` (Write) ou passe pelo stdin, e rode **em background** com o recurso da ferramenta (`run_in_background`), nunca com `&` no shell:
 
 ```
 python <skill>/scripts/maestri_batch.py .maestri/despachos/R03.md
@@ -89,6 +89,8 @@ Nunca:
 Cada produtor, ao terminar (ou ao bloquear):
 1. grava o relatório completo em `.maestri/relatorios/<ID>.md` (TAREFA, STATUS, ARQUIVOS, VALIDAÇÃO, PENDÊNCIAS, VISÃO opcional);
 2. avisa com `maestri ask "<seu nome>" "<ID> <pronto|parcial|bloqueado>: .maestri/relatorios/<ID>.md"`.
+
+O rodapé do relatório reforça que outros arquivos só podem ser gravados se o despacho autorizar.
 
 Por que assim: o aviso curto não tem aspas internas (o PowerShell 5.1 come aspas de argumentos), nem barras invertidas (`\n`/`\t`), nem tamanho para cortar; o relatório completo fica em disco para o revisor ler direto e para auditoria. O aviso resolve o `ask` pendente do lote, então a notificação do background chega com o status.
 
@@ -167,6 +169,7 @@ Enquanto aguarda os relatórios, o batch sonda as telas a cada 30 s. Reconhece m
   - **Ferramenta que escreve em serviço externo** (ex.: editar design no Canva, publicar): preferir `"2"` (só nesta conversa).
   - **Acesso a arquivo fora da pasta:** `maestri ask "<nome>" --raw "1"`.
   - **Comando de shell fora do sandbox** (`curl`, `python`, PowerShell autorizado no escopo): `maestri ask "<nome>" --raw "1"` (uma vez) ou `"2"` (sempre nesta conversa, se o menu oferecer; confirme o número da opção na tela).
+- Terminais Antigravity têm autorização para rodar fora do sandbox nos comandos do escopo do despacho; não tratar como violação.
 
 ## 7. Notas do Maestri como quadro
 

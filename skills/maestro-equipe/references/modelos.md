@@ -15,7 +15,7 @@ Nomes e IDs mudam rápido. Antes de criar presets, confira com `python <skill>/s
 | | **Hydrogen** | código e UI bem especificados em lote, lógica difícil em `high`, QA visual correto e barato, pesquisa ampla, comandos com aprovação | escopo vago e servidor MCP grande em modo Eager (corte por tamanho de schema) |
 | | **Argon** | tarefa longa, redação ou engenharia cuidadosa em `medium`, diff curto | N3 de risco alto |
 | | **Neon** | degrau pesado (peso 30): N3 de risco, Conselho, escalada ou MCP Lazy; exige `Pesado:` | trivial, `high` sem motivo e `xhigh` sem ganho real |
-| GPT | **Luna** | script, configuração e checagem N0–N1 com passos fechados e teste automático obrigatório | engenharia aberta, redação e verificação de fonte/fato |
+| GPT | **Luna** | 1 passo fechado ou leitura N0–N1 | código com teste multi-passo (vai a Sol ou Hydrogen), engenharia aberta, redação e verificação de fonte/fato |
 | | **Terra** | escrita rápida, resumo, conversão de formato e visão | código difícil |
 | | **Sol** | degrau médio GPT: código por especificação, revisão de diff e verificação com shell e prova bruta | tarefa sem critério de aceite e N0–N1 que cabem em Luna ou Terra |
 | | **Astra** | Conselho (voz GPT), N3 de risco e escalada com avaliação | rotina, lotes grandes e uso sem avaliação de custo |
@@ -79,7 +79,7 @@ Versão vigente: **GPT-6.2** (17/11/2026). Efforts no Codex: `low`, `medium`, `h
 | **gpt-6.2-astra** ($8/$40) | Conselho (voz GPT), N3 de risco e escalada com avaliação | rotina (Plus: só 6–50 msgs por 5 h) e uso sem avaliação de custo | medium/high só em Conselho, N3 de risco ou escalada com avaliação; xhigh só com ganho real |
 | **gpt-6.2-sol** ($2/$10) | degrau médio GPT: código por especificação, verificação com shell e **revisão de diff** (a 0,5 pt da Astra por ~1/5 do custo) | N0–N1 simples que cabem em Luna ou Terra | medium (padrão; `low` só sob demanda em código simples); high em lógica ou revisão difícil |
 | **gpt-6.1-terra** ($1/$5) | escrita rápida, resumo, conversão de formato e visão | código difícil (TB 53%) | low em triagem textual; medium em texto/visão |
-| **gpt-6-luna** ($0,10/$0,50) | volume N0–N1: scripts, configs e checagens com passos fechados e teste automático obrigatório | engenharia aberta, redação e verificação de fonte/fato (alucinação 77%, TB 15%) | medium em N0 trivial; high para scripts com teste (peso 1) |
+| **gpt-6-luna** ($0,10/$0,50) | N0–N1 em 1 passo fechado ou leitura | código com teste multi-passo (vai a Sol ou Hydrogen), engenharia aberta, redação e verificação de fonte/fato (alucinação 77%, TB 15%) | medium em N0 trivial; high em 1 passo fechado (peso 1) |
 | gpt-5.6 sol/terra/luna | geração anterior (aparecem no plano Free) | — | — |
 | gpt-reserve | "Luna Reserve": uso extra com 5.6 Luna quando a cota acaba | não é modelo de trabalho | — |
 | codex-auto-review | revisor automático de pedidos de sandbox | não despachar tarefas | — |

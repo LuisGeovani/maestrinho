@@ -68,7 +68,7 @@ Aplique a **Árvore de decisão** acima. **↔** = candidatos aptos no mesmo deg
 
 | Tipo de tarefa | Candidatos por mérito técnico (↔ mesmo degrau; → escalada/preferência técnica) |
 |---|---|
-| Batedor: script, checagem, comando | OpenCode grátis (não sensível) ↔ Luna high (passos fechados + teste) ↔ Haiku 5.5 medium ↔ Hydrogen low/medium |
+| Batedor: script, checagem, comando | OpenCode grátis (não sensível) ↔ Luna high (1 passo fechado) ↔ Haiku 5.5 medium ↔ Hydrogen low/medium |
 | Batedor: leitura e triagem | OpenCode grátis (não sensível) ↔ Gemini 3.8 Flash low (texto N0, medidor confirmado) ↔ Haiku 5.5 low/medium ↔ Terra low ↔ Hydrogen low |
 | Converter binário / abrir URL | Binários: OpenCode grátis ↔ Luna high ↔ Haiku 5.5 medium ↔ Sol medium. URL/shell autorizado: Hydrogen low/medium ↔ Haiku 5.5 medium ↔ Sol medium ↔ Neon medium |
 | Navegador / site | (a) CLI ou API com shell (`gh`, CLI de deploy) no menor par apto → (b) Portal do Maestri → (c) Claude Code `--chrome` só com sessão logada (`Motivo pool: recurso exclusivo: Chrome`) |

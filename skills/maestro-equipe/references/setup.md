@@ -101,7 +101,7 @@ codex -m <modelo> -c model_reasoning_effort=<effort> --add-dir ../../.. -c "shel
 
 - Com `--role`, o Codex abre em `<RAIZ>/.maestri/roles/<id>/`. Use `--add-dir ../../..` para incluir a raiz do projeto, como nos outros presets com papel. Sem `--role`, omita essa opção.
 - O comando de recrutamento roda no PowerShell no Windows (por isso `$env:`); em macOS/Linux use `$MAESTRI_PIPE` etc.
-- **Configuração do usuário:** se os produtores Codex já vêm sem sandbox por decisão do usuário, preserve o preset básico e as regras de escopo do papel e do despacho. Deixe alterações nas regras globais de permissão para pedidos explícitos.
+- **Configuração do usuário:** produtores Codex ficam no modo de aprovação que o usuário escolheu (YOLO em `~/.codex/config.toml`); não proponha sandbox restritivo de novo e preserve o preset básico e as regras de escopo do papel e do despacho. Deixe alterações nas regras globais de permissão para pedidos explícitos.
 - Sandbox no Windows: o sandbox elevado roda como outro usuário e não alcança a pasta do Maestri (doc de troubleshooting do Maestri). Opções: o modo sem sandbox que o usuário já usa, ou o sandbox não elevado em `[windows]` do `~/.codex/config.toml` `[incerto: nome exato do valor; confira em codex doctor]`. Libere comandos que começam com `maestri`.
 - Primeira vez numa pasta de papel: "Trust this folder?" (aprove com `--raw "\r"`).
 - O banner mostra a cota restante ("monthly limit: 8% left"): aplique as faixas da cota de `roteamento.md` §4.
