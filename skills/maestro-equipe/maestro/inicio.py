@@ -63,6 +63,7 @@ def main():
         "- Autor e revisor sempre de famílias diferentes em N2+.\n"
         "- Escolher o menor par modelo×effort apto (`P` e degrau básico quando cabe).\n"
         "- Tarefa `G` de implementação sempre fatiada em `P`/`M`.\n"
+        "- Fatias paralelas dependentes: contrato primeiro num arquivo; correção pequena com `Ciclo direto:`.\n"
         f"- Ler `{EXEMPLOS.as_posix()}` antes do primeiro despacho."
     )
     if (projeto / "graphify-out").is_dir():

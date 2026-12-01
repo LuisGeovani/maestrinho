@@ -66,6 +66,55 @@ Ação: restaurar "Resumo curto" em `SKILL.md:53` e documentar exceção de sub-
 Pronto quando: as duas linhas estiverem corrigidas e sem `?` no lugar de acentos.
 ```
 
+## Exemplo 3 — Contrato primeiro + paralelo com `Ciclo direto:` (`API-1.md` → `API-2.md` → `API-3.md`)
+
+Por que está bem planejado:
+- **Contrato aprovado antes do paralelo:** a rodada 1 fecha endpoints/funções, **tipos**, formatos e erros em `.maestri/contexto/contrato-API.md`; o Maestro aprova o arquivo antes de despachar a rodada 2.
+- **Paralelo sem negociação lateral:** back (`Sol`, GPT) e front (`Prisma`, Gemini) seguem o contrato aprovado; se acharem erro nele, devolvem `STATUS: bloqueado` com `CONTRATO:` em vez de negociar entre si.
+- **Ciclo direto na revisão N2 de risco baixo:** a rodada 3 usa `Ciclo direto: <Autor>` com `Papel e limites: revisor, N2 de risco baixo`, resolvendo ajustes pequenos sem viagem extra pelo Maestro.
+
+```markdown
+## Plano
+Pedido: fechar contrato de API antes de implementar back e front.
+Tarefas: API-T1 (autoria, Sol, GPT)
+Única: back e front dependem do contrato aprovado em .maestri/contexto/contrato-API.md
+Conjunto: GPT redige o contrato para o Maestro aprovar antes do paralelo.
+
+### Sol | API-T1
+Tamanho: P (.maestri/contexto/contrato-API.md)
+Roteamento: gpt-6.2-sol medium | custo 40 | mínimo apto
+Ação: fechar endpoints/funções, tipos, formatos e erros em `.maestri/contexto/contrato-API.md`.
+Pronto quando: contrato salvo e aprovado pelo Maestro.
+```
+
+```markdown
+## Plano
+Pedido: implementar back e front consumindo `.maestri/contexto/contrato-API.md` aprovado.
+Tarefas: API-T2 (autoria, Sol, GPT), API-T3 (autoria, Prisma, Gemini), API-T2-R (revisão, Prisma, Gemini), API-T3-R (revisão, Sol, GPT)
+Paralelo: API-T2, API-T3
+Sequência: API-T2-R depois de API-T2 e API-T3-R depois de API-T3 (rodada 3)
+Conjunto: GPT no back e Gemini no front em paralelo; revisão cruzada na rodada 3.
+
+### Sol | API-T2
+Tamanho: M (src/api/ e tests/api/)
+Roteamento: gpt-6.2-sol medium | custo 120 | descartado: Hydrogen medium porque revisão pede outra família
+Ação: implementar endpoints seguindo `.maestri/contexto/contrato-API.md`; se houver inconsistência no contrato, pare com `STATUS: bloqueado` e `CONTRATO:` (não negocie com o front).
+
+### Prisma | API-T3
+Tamanho: M (src/ui/ e tests/ui/)
+Roteamento: gemini-4-hydrogen medium | custo 90 | mínimo apto
+Ação: implementar tela seguindo `.maestri/contexto/contrato-API.md`; se houver inconsistência no contrato, pare com `STATUS: bloqueado` e `CONTRATO:` (não negocie com o back).
+```
+
+```markdown
+### Prisma | API-T2-R
+Tamanho: P (só leitura; único arquivo escrito: o relatório)
+Roteamento: gemini-4-hydrogen medium | custo 30 | mínimo apto
+Papel e limites: revisor, N2 de risco baixo. SOMENTE LEITURA em `src/api/` e `.maestri/contexto/contrato-API.md`.
+Ciclo direto: Sol
+Ação: revisar `API-T2` contra `.maestri/contexto/contrato-API.md`; ajustes curtos seguem direto com `Sol` (`API-T2-C1`).
+```
+
 ## Erros que o batch ou o usuário pegaram (evite)
 
 - **"Botei os três passos num terminal só por conveniência"** (`REG-T1`): passos independentes devem ir a terminais livres na mesma rodada; o batch confere a estrutura do `## Plano` (campos, IDs, `Paralelo:` em terminais distintos, `Única:`, `-R` para autoria `M`/`G`), mas a boa decomposição continua dever do Maestro.

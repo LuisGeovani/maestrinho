@@ -180,7 +180,7 @@ Enquanto aguarda os relatórios, o batch sonda as telas a cada 30 s. Reconhece m
 - Terminal que voltou ao shell depois de uma atualização da ferramenta: `maestri recruit "Nome" --preset P --replace "Nome"` (mantém papel, conexões e posição; o histórico se perde, então reenvie o contexto).
 - O classificador do modo automático do Claude Code pode bloquear `recruit --replace`, `git commit` ou `push` do Maestro: explique ao usuário e peça que ele aprove ou rode.
 
-## 9. Canais entre produtores (exceção, desligada por padrão)
+## 9. Canais entre produtores (Ciclo direto padrão em correção pequena; consulta limitada)
 
 ### Líder de frente (L1–L3)
 
@@ -194,9 +194,9 @@ O rodapé `LÍDER DE FRENTE` manda ler o código necessário; escrever `.maestri
 
 `Equipe:` não é Ciclo direto. A delegação por batch à equipe é a exceção específica de `Equipe:`; não amplia os canais de consulta abaixo nem autoriza o Líder a conectar terminais.
 
-Por padrão **produtor não fala com produtor**: tudo passa pelo Maestro. O canal é uma **exceção autorizada por despacho** para tirar uma dúvida pontual sem gastar o contexto do Maestro. O Maestro continua decidindo, integrando e é o único que commita; resposta de canal é só leitura e não muda escopo nem contrato.
+**Ciclo direto como padrão em correção pequena:** revisão N1/N2 de risco baixo com apontamentos de tamanho P sai com `Ciclo direto:` ligado; revisor e autor fazem 1 ciclo `-C1` e o veredito chega conferido. O Maestro entra se houver discordância, `-C2` ou risco. `Canais:` para o autor perguntar fato ao Batedor permite no máximo 2 mensagens, registradas no relatório. Sem conversa livre: ela custa nos dois contextos, interrompe o outro terminal e pode gerar acordo sem árbitro e sem registro. O Maestro decide, integra e commita; respostas de consulta são só leitura e não mudam escopo nem contrato.
 
-**Como liga:** o despacho traz a linha `Canais: <Par> (<motivo>)[, <Par2> (<motivo>)] | max <n>` (`max` padrão 2 perguntas por tarefa; `prompts.md` §0). Sem essas linhas, aplicam-se os canais padrão; `Equipe:` autoriza somente a delegação específica de Líder acima.
+**Como liga:** o despacho traz a linha `Canais: <Par> (<motivo>)[, <Par2> (<motivo>)] | max <n>` (`max` até 2 perguntas por tarefa; `prompts.md` §0). Sem essas linhas, aplicam-se os canais padrão; `Equipe:` autoriza somente a delegação específica de Líder acima.
 
 **Fatos confirmados (testes CAN-T1, T2, T2b):**
 - Sem `maestri connect "A" "B"`, `maestri ask` de produtor para produtor falha na hora (`No connection to 'X'. Connect terminals first in the canvas.`, exit 1): **a conexão é o controle de acesso**.

@@ -80,7 +80,7 @@ class TestInicioMaestro(unittest.TestCase):
         bloco = contexto.split("Como planejar:", 1)[1].split("\n\n", 1)[0]
         linhas_bloco = [l for l in bloco.splitlines() if l.strip()]
         self.assertLessEqual(len(linhas_bloco) + 1, 10)
-        for trecho in ("terminais diferentes", "famílias diferentes", "menor par", "fatiada"):
+        for trecho in ("terminais diferentes", "famílias diferentes", "menor par", "fatiada", "contrato primeiro", "Ciclo direto:"):
             self.assertIn(trecho, bloco)
 
     def test_pendencias_ausentes_e_vazias_nao_alteram_contexto(self):
