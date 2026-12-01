@@ -131,7 +131,7 @@ RE_RODAPES = (
     re.compile(
         rf"({MODELO_CODEX_RODAPE})\s+({EFFORT_RODAPE})\s*·\s*"
         rf"(?:{CONTEXTO_CODEX_RODAPE}|(?:{CONTEXTO_CODEX_RODAPE}\s*·\s*)?"
-        rf"{CAMINHO_CODEX_RODAPE}(?:\s*·\s*[^·]+)*)",
+        rf"{CAMINHO_CODEX_RODAPE}(?:\s*·\s*[^·]*)*)",
         re.I,
     ),
 )
@@ -203,7 +203,7 @@ RE_DESTINO_REJEITADO = re.compile(
     re.I,
 )
 RE_FERRAMENTA = re.compile(r"\b(codex|claude(?: code)?|antigravity|agy|opencode)\b", re.I)
-RE_MODELO_CODEX = re.compile(r"\bgpt-\d+(?:\.\d+)?-(?:luna|terra|sol|astra)\b", re.I)
+RE_MODELO_CODEX = re.compile(r"\bgpt[-\s]+\d+(?:\.\d+)?[-\s]+(?:luna|terra|sol|astra)\b", re.I)
 RE_MODELO_AGY_TELA = re.compile(MODELO_AGY, re.I)
 RE_METADADOS = re.compile(r'\b(?:tool|cli|agent[_ ]?type|ferramenta|preset|model)\s*:\s*("[^"]+"|[^,|]+)', re.I)
 RE_TELA_CODEX = re.compile(r"^(?:[^\w\n]|_)*(?:OpenAI Codex\b|Ask Codex\b)", re.I | re.M)
@@ -1293,7 +1293,7 @@ def _trocar_effort_slider(ler, tecla, cli, pedido):
     return False
 
 
-def garantir_effort(exe, agente, cli, pedido):
+def garantir_effort(exe, agente, cli, pedido, *, inferir_codex=False):
     """Retorna a tela confirmada ou None, e o último nível lido no terminal."""
     cli = {"claude code": "claude", "antigravity": "agy"}.get(cli, cli)
 
@@ -1325,6 +1325,10 @@ def garantir_effort(exe, agente, cli, pedido):
         return prompt_ocioso(texto)
 
     texto = ler()
+    if cli is None and inferir_codex:
+        cauda = [linha.strip() for linha in texto.splitlines() if linha.strip()][-6:]
+        if any(RE_RODAPES[3].fullmatch(linha) for linha in cauda):
+            cli = "codex"
     if cli == "opencode":
         return texto, None
     atual = effort_atual(texto, cli, aceitar_banner=True)
@@ -2321,7 +2325,12 @@ def executar_lote(args, raiz, alertas, exe, maestro, ferramentas, destino_lider,
             bloqueios_abertura[agente] = motivo
             return
         cli = ferramentas.get(agente)
-        texto, atual = garantir_effort(exe, agente, cli, efforts[agente])
+        pool = aceitas[agente][2] if agente in aceitas else ""
+        inferir_codex = cli is None and (pool == "Codex" or pool.casefold().startswith("codex "))
+        texto, atual = (
+            garantir_effort(exe, agente, cli, efforts[agente], inferir_codex=True)
+            if inferir_codex else garantir_effort(exe, agente, cli, efforts[agente])
+        )
         if texto is None:
             tarefas = (RE_TAREFAS_AGY.search(sondar_tela(exe, agente) or "")
                        if cli in ("agy", "antigravity") else None)

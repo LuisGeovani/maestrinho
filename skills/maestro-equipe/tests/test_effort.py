@@ -416,6 +416,167 @@ class TestEffort(unittest.TestCase):
             self.assertIn("Grátis (E3) custo 0 (P)", saida.getvalue())
             self.assertNotIn("EFFORT pendente Grátis", saida.getvalue())
 
+    def test_codex_rodape_terra_uma_e_duas_linhas(self):
+        uma_linha = (
+            "  › Ask Codex to do anything\n"
+            r"  GPT-6.1 Terra medium · ~\Documents\Desenvolvimento Web\regex\.maestri\roles\04c1403a-b6ea-445f-ac9c-a16094451a08" "\n"
+            "  ← for agents · ? for shortcuts      ⚠ 2 warnings · f2 to view"
+        )
+        duas_linhas = uma_linha.replace("04c1403a-", "04c1403a-\n  ")
+        com_titulo = (
+            "  › Ask Codex to do anything\n"
+            r"  GPT-6.1 Terra medium · ~\Documents\Desenvolvimento Web\regex\.maestri\roles\04c1403a-b6ea-445f-ac9c-a16094451a08 ·" "\n"
+            "  Resuma conceitos dos documentos\n"
+            "  ← for agents · ? for shortcuts                                                           ⚠ 2 warnings · f2 to view"
+        )
+        sem_modelo = "  › Ask Codex to do anything\n  ← for agents · ? for shortcuts      ⚠ 2 warnings · f2 to view"
+        self.assertEqual(batch.effort_atual(uma_linha, "codex"), "medium")
+        self.assertEqual(batch.effort_atual(duas_linhas, "codex"), "medium")
+        self.assertEqual(batch.effort_atual(com_titulo, "codex"), "medium")
+        self.assertEqual(next(batch._modelos_rodape(com_titulo), None), "GPT-6.1 Terra")
+        self.assertIsNone(batch.effort_atual(sem_modelo, "codex"))
+        self.assertEqual(batch.ferramenta("GPT-6.1 Terra"), "codex")
+
+    def _rodar_batch_cumaru(self, tela, equipe_md):
+        with tempfile.TemporaryDirectory() as pasta:
+            raiz = Path(pasta)
+            (raiz / ".maestri").mkdir()
+            (raiz / ".maestri" / "equipe.md").write_text(equipe_md, encoding="utf-8")
+            despacho = raiz / "teste.md"
+            despacho.write_text(
+                "### Cumaru | GRF-T3\nTamanho: P\nRoteamento: GPT-6.1 Terra medium\n"
+                "Pronto quando: ok\nValide com: `python -m py_compile a.py`\n",
+                encoding="utf-8",
+            )
+            listagem = 'You:\n  - name: "Maestro", maestro: true\nConnected agents:\n  - name: "Cumaru"\n'
+            envios = []
+
+            def cli(args, **_):
+                if args[1:3] == ["check", "Cumaru"]:
+                    return subprocess.CompletedProcess(args, 0, tela.encode("utf-8"), b"")
+                if args[1:4] == ["ask", "Cumaru", "--raw"]:
+                    return subprocess.CompletedProcess(args, 1, b"", b"")
+                if args[1:3] == ["ask", "--batch"]:
+                    envios.append(json.loads(args[3]))
+                    respostas = [{"name": a, "output": "ok"} for a in envios[-1]]
+                    return subprocess.CompletedProcess(args, 0, json.dumps(respostas).encode("utf-8"), b"")
+                raise AssertionError(args)
+
+            argv = ["maestri_batch.py", str(despacho), "--raiz", pasta, "--sem-rodape"]
+            with (patch.object(sys, "argv", argv), redirect_stdout(io.StringIO()) as saida,
+                  patch.object(sys.stdout, "reconfigure", create=True),
+                  patch.object(batch, "maestri_exe", return_value="maestri"),
+                  patch.object(batch, "ler_list", return_value=("Maestro", {"Cumaru"}, listagem)),
+                  patch.object(batch, "ler_cotas", return_value=([], [])),
+                  patch.object(batch, "esperar_pronto", return_value=None),
+                  patch.object(batch.subprocess, "run", side_effect=cli),
+                  patch.object(batch.time, "sleep")):
+                rc = batch.main()
+            return rc, saida.getvalue(), envios
+
+    def test_codex_fora_de_equipe_e_sem_cli_no_list_infere_codex_e_despacha(self):
+        equipe_quebrada = (
+            "| Terminal | Ferramenta | Modelo | Effort |\n|---|---|---|---|\n"
+            "| Buriti | Codex | gpt-6.2-sol | medium |\n"
+            "Cotas: Codex 0%.\n"
+            "| Cumaru | Codex (recrutar.py) | gpt-6-luna | medium |\n"
+        )
+        tela = (
+            "  >_ OpenAI Codex (v0.172.0)\n"
+            "› Ask Codex to do anything\n"
+            r"  GPT-6.1 Terra medium · ~\Documents\Desenvolvimento Web\regex\.maestri\roles\04c1403a-b6ea-445f-ac9c-a16094451a08" "\n"
+            "  ← for agents · ? for shortcuts                                                           ⚠ 2 warnings · f2 to view"
+        )
+        rc, out, envios = self._rodar_batch_cumaru(tela, equipe_quebrada)
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(len(envios), 1)
+        self.assertEqual(list(envios[0]), ["Cumaru"])
+
+    def test_codex_sem_rodape_de_modelo_continua_bloqueando(self):
+        tela_sem_modelo = (
+            "  › Ask Codex to do anything\n"
+            "  ← for agents · ? for shortcuts                                                           ⚠ 2 warnings · f2 to view"
+        )
+        rc, out, envios = self._rodar_batch_cumaru(tela_sem_modelo, "")
+        self.assertEqual(rc, 1)
+        self.assertEqual(envios, [])
+        self.assertIn("EFFORT pendente Cumaru: atual desconhecido, pedido medium", out)
+
+    def test_codex_pool_resolvido_sem_cli_e_rodape_sem_effort_bloqueia(self):
+        equipe_sem_cli = "| Terminal | Ferramenta | Modelo |\n|---|---|---|\n| Cumaru | | Terra |\n"
+        self.assertIsNone(batch.ferramenta("Terra"))
+        casos = (
+            ("sem_effort",
+             "  › Ask Codex to do anything\n"
+             r"  GPT-6.1 Terra · ~\Documents\Desenvolvimento Web\regex\.maestri\roles\04c1403a-b6ea-445f-ac9c-a16094451a08" "\n"
+             "  ← for agents · ? for shortcuts",
+             1, "EFFORT pendente Cumaru: atual desconhecido, pedido medium"),
+            ("linha_solta",
+             "  › Ask Codex to do anything\n  GPT-6.1 Terra · medium\n  ← for agents · ? for shortcuts",
+             1, "EFFORT pendente Cumaru: atual desconhecido, pedido medium"),
+            ("rodape_valido_effort_igual",
+             "  › Ask Codex to do anything\n"
+             r"  GPT-6.1 Terra medium · ~\Documents\Desenvolvimento Web\regex\.maestri\roles\04c1403a-b6ea-445f-ac9c-a16094451a08 ·" "\n"
+             "  Resuma conceitos dos documentos\n"
+             "  ← for agents · ? for shortcuts                                                           ⚠ 2 warnings · f2 to view",
+             0, None),
+            ("rodape_valido_effort_diferente_nao_alterado",
+             "  › Ask Codex to do anything\n"
+             r"  GPT-6.1 Terra low · ~\Documents\Desenvolvimento Web\regex\.maestri\roles\04c1403a-b6ea-445f-ac9c-a16094451a08" "\n"
+             "  ← for agents · ? for shortcuts",
+             1, "EFFORT pendente Cumaru: atual low, pedido medium"),
+        )
+        for nome, tela, esperado_rc, esperado_msg in casos:
+            with self.subTest(caso=nome):
+                rc, out, envios = self._rodar_batch_cumaru(tela, equipe_sem_cli)
+                self.assertEqual(rc, esperado_rc, out)
+                if esperado_rc == 0:
+                    self.assertEqual(len(envios), 1)
+                    self.assertEqual(list(envios[0]), ["Cumaru"])
+                else:
+                    self.assertEqual(envios, [])
+                    self.assertIn(esperado_msg, out)
+
+    def test_pool_gratis_ou_gemini_sem_cli_nao_infere_e_bloqueia(self):
+        casos = (
+            ("Gratis", "deepseek-v4.1-flash-free low", "| Gratis | | gratis |\n", "┃ Build · DeepSeek Free OpenCode"),
+            ("Gem", "Gemini 4 Hydrogen medium", "| Gem | | Gemini 4 Hydrogen |\n", AGY_CINZA_LOW.replace("low", "medium")),
+        )
+        for nome, roteamento, linha_eq, tela in casos:
+            with self.subTest(agente=nome):
+                with tempfile.TemporaryDirectory() as pasta:
+                    raiz = Path(pasta)
+                    (raiz / ".maestri").mkdir()
+                    (raiz / ".maestri" / "equipe.md").write_text(
+                        f"| Terminal | Ferramenta | Modelo |\n|---|---|---|\n{linha_eq}", encoding="utf-8",
+                    )
+                    despacho = raiz / "teste.md"
+                    despacho.write_text(
+                        f"### {nome} | T1\nTamanho: P\nRoteamento: {roteamento}\n", encoding="utf-8",
+                    )
+                    listagem = f'You:\n  - name: "Maestro", maestro: true\nConnected agents:\n  - name: "{nome}"\n'
+                    envios = []
+                    def cli(args, **_):
+                        if args[1:3] == ["check", nome]:
+                            return subprocess.CompletedProcess(args, 0, tela.encode("utf-8"), b"")
+                        if args[1:3] == ["ask", "--batch"]:
+                            envios.append(json.loads(args[3]))
+                            return subprocess.CompletedProcess(args, 0, b"[]", b"")
+                        raise AssertionError(args)
+                    argv = ["maestri_batch.py", str(despacho), "--raiz", pasta, "--sem-rodape"]
+                    with (patch.object(sys, "argv", argv), redirect_stdout(io.StringIO()) as saida,
+                          patch.object(sys.stdout, "reconfigure", create=True),
+                          patch.object(batch, "maestri_exe", return_value="maestri"),
+                          patch.object(batch, "ler_list", return_value=("Maestro", {nome}, listagem)),
+                          patch.object(batch, "ler_cotas", return_value=([], [])),
+                          patch.object(batch, "esperar_pronto", return_value=None),
+                          patch.object(batch.subprocess, "run", side_effect=cli),
+                          patch.object(batch.time, "sleep")):
+                        rc = batch.main()
+                    self.assertEqual(rc, 1)
+                    self.assertEqual(envios, [])
+                    self.assertIn(f"EFFORT pendente {nome}: atual desconhecido", saida.getvalue())
+
 
 if __name__ == "__main__":
     unittest.main()
