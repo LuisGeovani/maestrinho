@@ -5,6 +5,7 @@ import sys
 from pathlib import Path
 
 INVENTARIO = Path(__file__).resolve().parent.parent / "scripts" / "inventario.py"
+EXEMPLOS = Path(__file__).resolve().parent.parent / "references" / "exemplos.md"
 COMANDO = f'python "{INVENTARIO.as_posix()}"'
 
 
@@ -55,7 +56,14 @@ def main():
         "1. Carregue a skill `maestro-equipe`.\n"
         f"2. Rode `{COMANDO}` (scripts/inventario.py).\n"
         "3. Rode `maestri list` e leia a formação em `.maestri/equipe.md`.\n"
-        "Antes de cada despacho: escreva o `## Plano` no arquivo da rodada (tarefas, paralelo, revisão por outra família); o batch retém sem ele."
+        "Antes de cada despacho: escreva o `## Plano` no arquivo da rodada (tarefas, paralelo, revisão por outra família); o batch retém sem ele.\n"
+        "Como planejar:\n"
+        "- Decompor o pedido no `## Plano` antes de qualquer seção `### `.\n"
+        "- Passos independentes em terminais diferentes na mesma rodada.\n"
+        "- Autor e revisor sempre de famílias diferentes em N2+.\n"
+        "- Escolher o menor par modelo×effort apto (`P` e degrau básico quando cabe).\n"
+        "- Tarefa `G` de implementação sempre fatiada em `P`/`M`.\n"
+        f"- Ler `{EXEMPLOS.as_posix()}` antes do primeiro despacho."
     )
     if (projeto / "graphify-out").is_dir():
         contexto += (

@@ -12,6 +12,7 @@ from unittest.mock import patch
 SKILL = Path(__file__).resolve().parents[1]
 KIT = SKILL / "maestro"
 INVENTARIO = f'python "{(SKILL / "scripts" / "inventario.py").as_posix()}"'
+EXEMPLOS = (SKILL / "references" / "exemplos.md").as_posix()
 BATCH = f'python "{(SKILL / "scripts" / "maestri_batch.py").as_posix()}"'
 COTAS = f'python "{(SKILL / "scripts" / "cotas.py").as_posix()}"'
 
@@ -69,6 +70,18 @@ class TestInicioMaestro(unittest.TestCase):
         resultado.check_returncode()
         contexto = json.loads(resultado.stdout)["hookSpecificOutput"]["additionalContext"]
         self.assertIn("Pendências da sessão anterior:\n## Próximo\n- Revisar T1", contexto)
+
+    def test_bloco_como_planejar_curto_e_cita_exemplos(self):
+        resultado = self.hook("inicio.py", evento="SessionStart")
+        resultado.check_returncode()
+        contexto = json.loads(resultado.stdout)["hookSpecificOutput"]["additionalContext"]
+        self.assertIn("Como planejar:", contexto)
+        self.assertIn(EXEMPLOS, contexto)
+        bloco = contexto.split("Como planejar:", 1)[1].split("\n\n", 1)[0]
+        linhas_bloco = [l for l in bloco.splitlines() if l.strip()]
+        self.assertLessEqual(len(linhas_bloco) + 1, 10)
+        for trecho in ("terminais diferentes", "famílias diferentes", "menor par", "fatiada"):
+            self.assertIn(trecho, bloco)
 
     def test_pendencias_ausentes_e_vazias_nao_alteram_contexto(self):
         ausente = self.hook("inicio.py", evento="SessionStart")
