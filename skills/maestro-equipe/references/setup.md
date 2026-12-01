@@ -98,6 +98,7 @@ codex -m <modelo> -c model_reasoning_effort=<effort> --add-dir ../../.. -c "shel
 
 - Com `--role`, o Codex abre em `<RAIZ>/.maestri/roles/<id>/`. Use `--add-dir ../../..` para incluir a raiz do projeto, como nos outros presets com papel. Sem `--role`, omita essa opção.
 - O comando de recrutamento roda no PowerShell no Windows (por isso `$env:`); em macOS/Linux use `$MAESTRI_PIPE` etc.
+- **Configuração do usuário:** se os produtores Codex já vêm sem sandbox por decisão do usuário, preserve o preset básico e as regras de escopo do papel e do despacho. Deixe alterações nas regras globais de permissão para pedidos explícitos.
 - Sandbox no Windows: o sandbox elevado roda como outro usuário e não alcança a pasta do Maestri (doc de troubleshooting do Maestri). Opções: o modo sem sandbox que o usuário já usa, ou o sandbox não elevado em `[windows]` do `~/.codex/config.toml` `[incerto: nome exato do valor; confira em codex doctor]`. Libere comandos que começam com `maestri`.
 - Primeira vez numa pasta de papel: "Trust this folder?" (aprove com `--raw "\r"`).
 - O banner mostra a cota restante ("monthly limit: 8% left"): aplique as faixas da cota de `roteamento.md` §4.
@@ -119,6 +120,7 @@ python <SKILL>/maestro/instalar.py
 
 Gera `maestro/settings.gerado.json` e imprime o comando do Maestro e a linha para cadastrar o preset. Ao atualizar a configuração gerada, salva a versão anterior em `settings.gerado.json.bak`.
 Use o preset que aponta para esse arquivo e reabra o Maestro em cada workspace. Rode o instalador novamente se mover a skill.
+Mantenha `resumeSessionsOnRelaunch` desligado e o preset do Maestro sem `--continue`.
 Em startup, resume, clear e compact, o hook reapresenta o checklist e reinicia o estado da sessão em `.maestri/sessoes-maestro/` (coberto por `.maestri/` no `.gitignore`).
 Rode `python <SKILL>/scripts/inventario.py` no Bash ou PowerShell. Após sucesso, o guarda libera batch, ask, recruit e escrita em `.maestri/despachos/`.
 Com `graphify-out/` na raiz, use `graphify query "<termo>"` para localizar arquivos ou conceitos e inclua a regra do graphify nos despachos.

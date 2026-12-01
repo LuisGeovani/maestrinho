@@ -252,8 +252,8 @@ RE_VEREDITO = re.compile(r"^(?:\*\*)?VEREDITO(?:\*\*)?[ \t]*[:=][ \t]*([^\r\n]*)
 RE_GRAPHIFY = re.compile(r"^(?:\*\*)?GRAPHIFY(?:\*\*)?[ \t]*[:=][ \t]*\S", re.I | re.M)
 LINHA_GRAPHIFY = (
     "GRAPHIFY (obrigatorio): antes de ler codigo ou docs, consulte o grafo na raiz do projeto "
-    "(`graphify query`/skill graphify, `graphify-out/GRAPH_REPORT.md`) e cite no relatorio, "
-    "em `GRAPHIFY:`, o comando usado ou o motivo se falhar."
+    "(`graphify query`/skill graphify, `graphify-out/GRAPH_REPORT.md`; se `graphify` faltar no PATH, "
+    "use `python -m graphify ...`) e cite no relatorio, em `GRAPHIFY:`, o comando usado ou o motivo se falhar."
 )
 FIM_RODAPE = "O aviso e curto de proposito"
 RE_MOLDURA = re.compile(r"^[\s─━═╌┄\-_>❯›?⏵]*$|auto mode|shift\+tab|for shortcuts|bypass permissions|accept edits")

@@ -36,6 +36,11 @@ Regras do molde:
 5. **Canais (exceção, desligada por padrão; `comunicacao.md` §9):** `Canais:` e `Ciclo direto:` ficam em linhas próprias da seção e só entram quando o Maestro autoriza. Cada par citado precisa de motivo concreto (a dúvida que só ele responde). Sem as linhas, o despacho e o rodapé são os de sempre. `Ciclo direto:` nunca em N2 de risco alto nem N3.
 6. **Exemplos de entrada→saída (condicionais):** omita em tarefas claras. Inclua **somente quando o aceite for ambíguo** — e, nesses casos, dê **um caso que deve passar e um que deve ser recusado** (fronteira), separados do material principal.
 
+### Regras fixas de produtor (vindas de lições)
+
+- **Escrita UTF-8 sem PowerShell:** ao editar texto em português ou Unicode, use `apply_patch` ou Python com `encoding="utf-8"` (evite gravar pelo pipeline do PowerShell: `Set-Content`, `Out-File`, `-replace`; ler com `Get-Content` é permitido) e confira `re.findall(r'\w\?\w', texto) == []`.
+- **Prova de validação:** só declare suíte ou comando como OK após rodar e colar a saída literal em `VALIDACAO`; quando o aceite depender da suíte declarada pelo autor, o revisor executa a suíte de novo e registra a saída.
+
 **Exemplo real curto** (baseado em `.maestri/despachos/AUD-R10.md`):
 
 ```text

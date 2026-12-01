@@ -54,6 +54,7 @@ class TestGraphifyRodape(unittest.TestCase):
             self.assertEqual(codigo_com, 0)
             self.assertIn(batch.LINHA_GRAPHIFY, saida_com)
             self.assertIn("na raiz do projeto", saida_com)
+            self.assertIn("python -m graphify", saida_com)
             self.assertIn("GRAPHIFY:", saida_com)
             self.assertIn(batch.FIM_RODAPE, saida_com)
 

@@ -34,7 +34,7 @@ Ordem única, sem família favorita (detalhes em `references/roteamento.md` e `r
 4. Leia só `AGENTS.md`/`CLAUDE.md` do projeto e a memória. Precisa entender o código? Despache ao Batedor um resumo em `.maestri/contexto/projeto.md` (até 40 linhas) e leia só isso.
 5. Sem equipe montada: proponha a formação ao usuário a partir do inventário (`references/setup.md`) e confirme antes de recrutar.
 
-6. O hook injeta as pendências da sessão anterior, quando existem; retome a partir delas (`references/documentos.md`).
+6. Abra o Maestro em sessão nova a cada reabertura do app. Retome o trabalho pelas pendências que o hook injeta (`references/setup.md` §8 e `references/documentos.md`).
 
 ## O ciclo de cada pedido
 
@@ -85,11 +85,16 @@ Aplique a **Árvore de decisão** acima. **↔** = candidatos aptos no mesmo deg
 - **Travas do `maestri_batch.py`** (todos os provedores): veto → equilíbrio → modelo desconhecido → pesado → custo (≥ 100 e motivo válido) → quebra → plano; detalhes em `roteamento.md` §4c.
 - **Linhas obrigatórias em todo despacho:** `Tamanho: P|M|G` (mede alteração; leitura ampla declarada à parte) e `Roteamento: <modelo> <effort> | custo <n> | mínimo apto` (no mínimo apto sem conflito) ou `| descartado: <par mais barato> porque <motivo>` (obrigatório se custo ≥ 100 ou houver alternativa real em conflito). O Maestro decide o effort por tarefa; o batch o ajusta antes do envio. Mudar effort em tarefa em andamento exige nova correção `-C1` com o novo valor. Falha/parcial: diagnóstico antes de retentar (2x: escala por tipo de dificuldade). Paralelo só em trabalho independente (~15x tokens).
 
+- Em rodada repetida ou reenviada, use nome de arquivo novo (R4 → R4b): o vigia pode encerrar no FIM da tentativa anterior; ao retomar, encerre o batch antigo antes de lançar o novo.
+- Ao despachar mudança de trava do batch, autorize escrita em `skills/maestro-equipe/tests/` inteira para ajustar fixtures afetadas.
+- Em `Ciclo direto:`, não fixe o nome do revisor no despacho do autor; se ele mudar, avise o autor antes, preservando a autorização do canal.
+
 ## Comunicação (o essencial; o resto em `references/comunicacao.md`)
 
+- Preserve a configuração de sandbox e aprovações já escolhida pelo usuário para o Codex. Mantenha os limites do papel e do despacho (`references/setup.md` §6).
 - Seu nome para o aviso é o de `You:` no `maestri list`. Nunca assuma "Maestro".
 - Relatório em `.maestri/relatorios/<ID>.md` + aviso curto sem aspas nem barras invertidas. Nunca passe caminho do Windows como argumento de `maestri ask` (o CLI decodifica `\n` e `\t`): use o script.
-- **Com tarefa em andamento, não abra diálogo de pergunta (AskUserQuestion):** o aviso de um terminal pode cair em cima dele. Pergunte em texto no fim da resposta.
+- **Com tarefa em andamento, não entre em modo plano nem abra diálogo (ExitPlanMode ou AskUserQuestion):** o aviso de um terminal pode cair em cima dele. Pergunte em texto no fim da resposta.
 - Permissões: aprove uma vez o que está no escopo (`maestri ask "Nome" --raw "\r"`); negue git de produtor (inclusive commit e push); `gh` só leitura é permitido quando o despacho autoriza, e `gh pr create` só com autorização explícita para aquele PR e branch já enviada; negue pacote não pedido, segredos, escrita fora do escopo, config global e controle do computador; na dúvida, pergunte.
 - Produtor só fala com produtor se o despacho trouxer `Canais:`/`Ciclo direto:` (exceção; `comunicacao.md` §9): você segue decidindo, integrando e commitando; escalada chega como `bloqueado` com `CANAL ...`.
 - Falha do Maestri: `maestri debug` primeiro.
@@ -106,6 +111,7 @@ Seu contexto é o mais caro da equipe. Respostas curtas e em tabela; leia só o 
 | `references/roteamento.md` | classificar tarefa, perfil, effort, cota, escalada, economia |
 | `references/fluxos.md` | pipeline por tipo de pedido, paralelo, floors, Conselho, red team |
 | `references/comunicacao.md` | despacho, relatório, notificações, perguntas, permissões |
+| `references/exemplos.md` | despachos reais bem planejados; leia antes do primeiro despacho |
 | `references/prompts.md` | escrever o despacho por família (Gemini, Claude, GPT, abertos), revisão, consulta |
 | `references/setup.md` | inventário, presets básicos por ferramenta, formação padrão, papéis (`scripts/criar_papel.py`), recrutar, Antigravity/Codex/OpenCode, kit, git, problemas conhecidos |
 | `references/papeis.md` | texto dos papéis dos produtores (fonte do `criar_papel.py`) |
