@@ -57,6 +57,24 @@ Formato: até 15 linhas; VEREDITO aprovado | aprovado com ajustes | reprovado; a
 Aceite e prova: (a) para cada item 1–5, teste que cobre e linha do código; (b) `python -m unittest discover -s skills/maestro-equipe/tests` → OK (cole resumo); (c) `python skills/maestro-equipe/scripts/maestri_batch.py --mostrar .maestri/despachos/AUD-R9.md` → sem retenção (cole linhas de trava/custo). Se a suíte falhar por ambiente, conclua (a) e (c) com STATUS parcial.
 ```
 
+### Molde de tarefa simples (N0/N1)
+
+Para coleta, leitura, checagem ou edição mecânica `P` no degrau básico, use a forma concisa do PACIF (até ~12 linhas, mantendo os elementos obrigatórios em formato compacto): um único entregável, caminhos exatos e fatos já confirmados (nada de "descubra"), `Ação:` em 1–3 itens e `Pronto quando:` literal e verificável.
+
+**Exemplo real curto** (9 linhas, baseado em `.maestri/despachos/CV-7.md`):
+
+```text
+### Seixo | CV-T5-C1
+Tamanho: P (.maestri/entregas/senai-experiencia-cv.md, 2 linhas)
+Roteamento: gpt-6.1-terra low | custo 10 | mínimo apto
+Motivo pool: correção pelo mesmo autor GPT
+Ação: em `.maestri/entregas/senai-experiencia-cv.md`, só estas mudanças:
+1. Projetos e Prêmios: troque os dois tópicos pelos textos aprovados (remova "Participei").
+2. Operador de Computador: troque o tópico redundante por `- Ministrei as aulas da turma do curso.`
+3. Atualize a contagem de caracteres (com acentos corretos em "espaços").
+Pronto quando: as 3 mudanças estiverem no arquivo e nada mais mudar.
+```
+
 ## 1. Gemini (Antigravity: Neon, Hydrogen, Orchestrator, Argon, Gemini 3.8 Flash)
 
 **O que difere no PACIF:** coloque **limites e formato no início** (`Papel e limites` + `Formato`) e a **ação/pergunta específica + aceite e prova depois do contexto longo**, com frase de ancoragem. Use XML ou Markdown (um só), listas curtas, lotes pequenos e caminhos absolutos. **Não** peça "pense passo a passo" (o thinking é nativo; avalie o par `modelo × effort` antes de subir). Como o Gemini tende a ser conciso, nomeie exatamente quais provas colar no relatório. Modos de falha a prevenir: perder escopo em tarefa vaga, editar vizinhos, inventar caminhos/pacotes, entrar em loop de erro.
@@ -180,7 +198,10 @@ Pesquisa: diga as fontes esperadas (oficiais primeiro, um benchmark independente
 
 ## 6. Revisão
 
-Checklist em itens verificáveis (a), (b), (c), nunca "revise tudo". Passe o **caminho do relatório do autor** e o que o Maestro já viu no `git diff --stat`. O **orçamento de achados** (ex.: até 5 apontamentos) vai **só no despacho** — nunca no papel permanente. Todo despacho de revisão exige `VEREDITO: aprovado | aprovado com ajustes | reprovado` e indica a decisão que cada veredito dispara.
+Checklist em itens verificáveis (a), (b), (c), nunca "revise tudo". Passe o **caminho do relatório do autor** e o que o Maestro já viu no `git diff --stat`. O **orçamento de achados** (ex.: até 5 apontamentos) vai **só no despacho** — nunca no papel permanente.
+
+- **Severidade dos apontamentos:** classifique cada achado como `CRÍTICO` (bloqueia o commit), `AJUSTE` (corrige antes do commit; `Ciclo direto:` apenas em revisão N1/N2 de risco baixo e tamanho P, conforme `SKILL.md`) ou `NOTA` (não bloqueia; vira pendência). O `VEREDITO` segue a pior severidade: `reprovado` (há `CRÍTICO`), `aprovado com ajustes` (só `AJUSTE`) ou `aprovado` (sem achados ou só `NOTA`).
+- **Lote de baixo risco:** quando várias tarefas `P` de baixo risco formam um conjunto coeso, uma revisão única ao final pode cobrir todas elas.
 
 ```text
 Tamanho: <P|M>
