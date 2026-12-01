@@ -115,9 +115,67 @@ Ciclo direto: Sol
 Ação: revisar `API-T2` contra `.maestri/contexto/contrato-API.md`; ajustes curtos seguem direto com `Sol` (`API-T2-C1`).
 ```
 
+## Exemplo 4 — Coleta em 3 famílias, autoria, revisão cruzada e correção (`CV-1.md` → `CV-2.md` → `CV-4.md`)
+
+Por que está bem planejado:
+- **Livres antes do pedido:** a linha `Livres:` registra o mapa no planejamento; é prática nova, acrescentada ao exemplo.
+- **Coletas disjuntas:** três fontes seguem no mesmo lote para três terminais e famílias, com Haiku no degrau básico (custo 2–5), Terra (20) e Hydrogen (30).
+- **Autoria e revisão:** GPT redige após as coletas; Gemini revisa depois, com `Canais:` e `Ciclo direto:` para ajustes pequenos.
+
+```markdown
+## Plano
+Livres: Terminal A (Gemini, Hydrogen), Terminal B (Claude, Haiku), Terminal C (GPT, Terra)
+Pedido: coletar fontes para o currículo do usuário.
+Tarefas: CV-T1 (leitura, Terminal A, Gemini), CV-T2 (leitura, Terminal B, Claude), CV-T3 (leitura, Terminal C, GPT)
+Paralelo: CV-T1, CV-T2, CV-T3
+Conjunto: fontes independentes; redação e revisão em rodadas seguintes.
+
+### Terminal A | CV-T1
+Tamanho: P (coleta e relatório)
+Roteamento: gemini-4-hydrogen medium | custo 30 | mínimo apto
+Ação: extrair fatos e preferências de estilo da conversa do usuário, com origem.
+
+### Terminal B | CV-T2
+Tamanho: P (coleta e relatório)
+Roteamento: haiku medium | custo 5 | mínimo apto
+Ação: coletar fontes públicas autorizadas, com prova ou pendência.
+
+### Terminal C | CV-T3
+Tamanho: P (coleta e relatório)
+Roteamento: gpt-6.1-terra medium | custo 20 | mínimo apto
+Ação: inventariar projetos locais autorizados, sem presumir autoria.
+```
+
+```markdown
+## Plano
+Livres: Terminal C (GPT, Terra), Terminal A (Gemini, Hydrogen)
+Pedido: redigir o currículo do usuário a partir das coletas concluídas.
+Tarefas: CV-T4 (autoria, Terminal C, GPT), CV-T4-R (revisão, Terminal A, Gemini)
+Sequência: CV-T4-R depois de CV-T4 porque revisa a entrega (rodada seguinte)
+
+### Terminal C | CV-T4
+Tamanho: P (entrega e relatório)
+Roteamento: gpt-6.1-terra medium | custo 20 | mínimo apto
+Ação: redigir texto sucinto com fatos das coletas e marcar lacunas.
+Conjunto: GPT redige; Gemini revisa fonte e estilo na rodada seguinte.
+```
+
+```markdown
+### Terminal A | CV-T4-R
+Tamanho: P (somente leitura e relatório)
+Roteamento: gemini-4-hydrogen medium | custo 30 | mínimo apto
+Papel e limites: revisor, N1 de risco baixo. SOMENTE LEITURA.
+Autor: Terminal C
+Canais: Terminal C (ciclo direto de ajustes P) | max 2
+Ciclo direto: Terminal C
+Ação: conferir fontes e estilo; ajustes P seguem ao autor para correção.
+Pronto quando: relatório com veredito e ajustes aplicados.
+```
+
 ## Erros que o batch ou o usuário pegaram (evite)
 
 - **"Botei os três passos num terminal só por conveniência"** (`REG-T1`): passos independentes devem ir a terminais livres na mesma rodada; o batch confere a estrutura do `## Plano` (campos, IDs, `Paralelo:` em terminais distintos, `Única:`, `-R` para autoria `M`/`G`), mas a boa decomposição continua dever do Maestro.
+- **Tarefas independentes enfileiradas no mesmo terminal com outros livres:** em outro projeto, essa fila atrasou o trabalho; o batch agora retém fila sem `Sequência:` com motivo forte.
 - **"Despachei antes de ler"** (`REG-T1`): ler `roteamento.md`, `prompts.md` e `exemplos.md` evita `RETIDO (custo)`, `RETIDO (equilíbrio)` e `RETIDO (quebra)`.
 - **Usar modelo pesado/caro para tarefa simples**: usar `Sol`/`Hydrogen medium` em coleta mecânica quando `OpenCode grátis`, `Luna` ou `low` resolvem.
 - **Tarefa `G` de implementação sem fatiar**: feature grande em um único agente gera retrabalho; quebre em fatias `P`/`M` ou use Líder de frente.
