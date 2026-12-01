@@ -122,6 +122,9 @@ class TestCanais(unittest.TestCase):
         with tempfile.TemporaryDirectory() as pasta:
             raiz = Path(pasta)
             (raiz / "teste.md").write_text(
+                "## Plano\nPedido: previa\n"
+                "Tarefas: CAN-1 (autoria, Revisor, GPT), CAN-1-R (revisão, Autor, Gemini), CAN-2 (autoria, Outro, GPT), CAN-2-R (revisão, Autor, Gemini)\n"
+                "Conjunto: teste de canais\n"
                 "### Revisor | CAN-1\nRoteamento: Sol low\nCanais: Autor (contrato)\n"
                 "### Outro | CAN-2\nRoteamento: Sol low\nCanais: Ausente (dados)\n", encoding="utf-8",
             )
@@ -138,6 +141,9 @@ class TestCanais(unittest.TestCase):
         with tempfile.TemporaryDirectory() as pasta:
             raiz = Path(pasta)
             (raiz / "teste.md").write_text(
+                "## Plano\nPedido: vigia\n"
+                "Tarefas: CAN-1 (autoria, Revisor, GPT), CAN-1-R (revisão, Autor, Gemini)\n"
+                "Conjunto: teste\n"
                 "### Revisor | CAN-1\nRoteamento: Sol low\nCanais: Ausente (contrato)\n", encoding="utf-8",
             )
             log = raiz / ".maestri" / "alertas.log"
@@ -191,6 +197,9 @@ class TestCanais(unittest.TestCase):
         with tempfile.TemporaryDirectory() as pasta:
             raiz = Path(pasta)
             (raiz / "teste.md").write_text(
+                "## Plano\nPedido: teste canais\n"
+                "Tarefas: CAN-1 (autoria, Revisor, GPT), CAN-1-R (revisão, Autor, Gemini), LEG-1 (autoria, Outro, GPT), LEG-1-R (revisão, Autor, Gemini)\n"
+                "Conjunto: teste de canais\n"
                 "### Revisor | CAN-1\nRoteamento: Sol low\nCanais: Autor (contrato), Fonte (interface)\n"
                 "### Outro | LEG-1\nRoteamento: Sol low\nExecute a tarefa.\n", encoding="utf-8",
             )
@@ -237,6 +246,9 @@ class TestCanais(unittest.TestCase):
             with self.subTest(motivo=motivo), tempfile.TemporaryDirectory() as pasta:
                 raiz = Path(pasta)
                 (raiz / "teste.md").write_text(
+                    "## Plano\nPedido: teste falha connect\n"
+                    "Tarefas: CAN-1 (autoria, Revisor, GPT), CAN-1-R (revisão, Autor, Gemini)\n"
+                    "Conjunto: teste de falha\n"
                     "### Revisor | CAN-1\nRoteamento: Sol low\nCanais: Autor (contrato), Fonte (interface)\n",
                     encoding="utf-8",
                 )
@@ -254,8 +266,11 @@ class TestCanais(unittest.TestCase):
             raiz = Path(pasta)
             nomes = ("Revisor", "Outro", "Autor", "Fonte")
             (raiz / "teste.md").write_text(
-                "".join(f"### {agente} | ID{i}\nTamanho: P\nRoteamento: Sol low\nExecute.\n"
-                        for i, agente in enumerate(nomes)),
+                "## Plano\nPedido: teste vigia\n"
+                "Tarefas: ID0 (autoria, Revisor, GPT), ID1 (autoria, Outro, GPT), ID2 (autoria, Autor, GPT), ID3 (autoria, Fonte, GPT)\n"
+                "Conjunto: teste de vigia\n"
+                + "".join(f"### {agente} | ID{i}\nTamanho: P\nRoteamento: Sol low\nExecute.\n"
+                          for i, agente in enumerate(nomes)),
                 encoding="utf-8",
             )
             log = raiz / ".maestri" / "alertas.log"

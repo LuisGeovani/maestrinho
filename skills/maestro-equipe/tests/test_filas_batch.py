@@ -53,6 +53,9 @@ class TestFilasBatch(unittest.TestCase):
             raiz = Path(pasta)
             despacho = raiz / "fila.md"
             despacho.write_text(
+                "## Plano\nPedido: fila\n"
+                "Tarefas: A1 (autoria, Neblina, Gemini), B1 (autoria, Cinza, Gemini), A2 (autoria, Neblina, Gemini), A2-R (revisão, B, GPT)\n"
+                "Conjunto: fila de teste\n"
                 "### Neblina | A1\nTamanho: P\nRoteamento: Hydrogen medium\nPrimeira tarefa.\n"
                 "### Cinza | B1\nTamanho: P\nRoteamento: Sol low\nTarefa independente.\n"
                 f"### Neblina | A2\n{segunda}\nSegunda tarefa.\n", encoding="utf-8",

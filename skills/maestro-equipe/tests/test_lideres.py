@@ -49,6 +49,7 @@ class TestLideres(unittest.TestCase):
         with tempfile.TemporaryDirectory() as pasta:
             raiz = Path(pasta)
             (raiz / "teste.md").write_text(
+                "## Plano\nPedido: lider\nTarefas: LID-1 (autoria, Lider, GPT)\nÚnica: teste\nConjunto: teste\n"
                 "### Lider | LID-1\nTamanho: P\nRoteamento: Sol medium | custo 12 | mínimo apto\n"
                 "Equipe: Autor, Fonte | orçamento 80\nAção: implementar.\n", encoding="utf-8",
             )
@@ -88,6 +89,7 @@ class TestLideres(unittest.TestCase):
         with tempfile.TemporaryDirectory() as pasta:
             raiz = Path(pasta)
             (raiz / "teste.md").write_text(
+                "## Plano\nPedido: lider\nTarefas: LID-2 (autoria, Lider, GPT)\nÚnica: teste\nConjunto: teste\n"
                 "### Lider | LID-2\nTamanho: P\nRoteamento: Sol medium | custo 12\n"
                 "Equipe: Ausente, Fonte | orçamento 10\n", encoding="utf-8",
             )
@@ -109,6 +111,7 @@ class TestLideres(unittest.TestCase):
         with tempfile.TemporaryDirectory() as pasta:
             raiz = Path(pasta).resolve()
             (raiz / "teste.md").write_text(
+                "## Plano\nPedido: lider\nTarefas: LID-1 (autoria, Lider, GPT)\nÚnica: teste\nConjunto: teste\n"
                 "### Lider | LID-1\nTamanho: P\nRoteamento: Sol medium\nEquipe: Autor, Fonte | orçamento 40\n",
                 encoding="utf-8",
             )
@@ -146,6 +149,7 @@ class TestLideres(unittest.TestCase):
             with self.subTest(modelo=modelo), tempfile.TemporaryDirectory() as pasta:
                 raiz = Path(pasta)
                 (raiz / "teste.md").write_text(
+                    "## Plano\nPedido: lider\nTarefas: LID-X (autoria, Lider, GPT)\nÚnica: teste\nConjunto: teste\n"
                     f"### Lider | LID-X\nTamanho: P\nRoteamento: {modelo}\n"
                     "Equipe: Autor, Fonte | orçamento 10\n", encoding="utf-8",
                 )
@@ -165,8 +169,11 @@ class TestLideres(unittest.TestCase):
         with tempfile.TemporaryDirectory() as pasta:
             raiz = Path(pasta)
             despacho = raiz / "teste.md"
-            despacho.write_text("### Lider | LID-3\nTamanho: P\nRoteamento: Sol medium\nAção: executar.\n",
-                                encoding="utf-8")
+            despacho.write_text(
+                "## Plano\nPedido: lider\nTarefas: LID-3 (autoria, Lider, GPT)\nÚnica: teste\nConjunto: teste\n"
+                "### Lider | LID-3\nTamanho: P\nRoteamento: Sol medium\nAção: executar.\n",
+                encoding="utf-8",
+            )
             with patch.object(sys, "argv", ["maestri_batch.py", str(despacho), "--raiz", str(raiz), "--mostrar"]), \
                  patch.object(batch, "ler_list", return_value=("Maestro", self.nomes - {"Maestro"}, self.listagem())), \
                  patch.object(batch, "maestri_exe", return_value="maestri"), \
@@ -317,6 +324,7 @@ class TestSubRodada(unittest.TestCase):
     def test_maestro_mantem_fluxo_sem_registro_ou_nome_especial_e_com_pesado_justificado(self):
         self.registros.unlink()
         codigo, saida, enviar = self.rodar(
+            "## Plano\nPedido: pesado\nTarefas: T1 (autoria, Pesado, GPT)\nÚnica: teste\nConjunto: teste\n"
             "### Pesado | T1\nTamanho: P\nRoteamento: Astra low\nPesado: Conselho — justificar.\n",
             maestro=True, arquivo="normal.md", mostrar=False,
         )

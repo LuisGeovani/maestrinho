@@ -736,6 +736,110 @@ def maestro_na_listagem(texto):
     return False
 
 
+def separar_plano(comum):
+    """Remove todos os blocos '## Plano' do texto comum para que nenhum seja enviado aos terminais."""
+    if not comum:
+        return "", ""
+    linhas = comum.splitlines()
+    restante, planos = [], []
+    i = 0
+    while i < len(linhas):
+        if re.match(r"^\s*##\s+Plano\b", linhas[i], re.I):
+            fim = next(
+                (j for j in range(i + 1, len(linhas)) if re.match(r"^\s*##\s+\S", linhas[j])),
+                len(linhas),
+            )
+            planos.append("\n".join(linhas[i:fim]).strip())
+            i = fim
+            continue
+        restante.append(linhas[i])
+        i += 1
+    return "\n".join(restante).strip(), (planos[0] if planos else "")
+
+
+def secao_eh_autoria(ident):
+    return bool(ident) and not re.search(r"-(?:R\d*|C\d+|V\d+)$", ident.strip(), re.I)
+
+
+def avaliar_plano(plano, secoes):
+    """Valida o bloco '## Plano' quando a rodada tem ao menos uma seção de autoria."""
+    autorias = [s for s in secoes if secao_eh_autoria(s.get("id", ""))]
+    if not autorias:
+        return []
+    if not plano or not re.match(r"^\s*##\s+Plano\b", plano, re.I):
+        return ["RETIDO (plano): falta o bloco '## Plano' antes da primeira seção '### '"]
+
+    campos = {}
+    for linha in plano.splitlines()[1:]:
+        m = re.match(r"^\s*([A-Za-zÀ-ÿ]+)\s*:\s*(.*)$", linha)
+        if m:
+            chave = normalizar_texto(m.group(1))
+            valor = m.group(2).strip()
+            if chave in campos and isinstance(campos[chave], list):
+                campos[chave].append(valor)
+            elif chave == "sequencia":
+                campos[chave] = [valor]
+            else:
+                campos[chave] = valor
+
+    faltando = [nome for nome, chave in (("Pedido:", "pedido"), ("Tarefas:", "tarefas"), ("Conjunto:", "conjunto"))
+                if not str(campos.get(chave, "")).strip()]
+    if faltando:
+        return [f"RETIDO (plano): falta {', '.join(faltando)} no bloco '## Plano'"]
+
+    tarefas_bruto = str(campos["tarefas"])
+    tarefas_ids, tarefas_tipos = [], {}
+    for item in re.split(r",\s*(?![^(]*\))", tarefas_bruto):
+        item = item.strip()
+        if not item:
+            continue
+        m_id = re.match(r"^([^\s(]+)(?:\s*\(([^)]*)\))?", item)
+        if m_id:
+            ident_item = m_id.group(1)
+            tarefas_ids.append(ident_item)
+            detalhes = normalizar_texto(m_id.group(2) or "")
+            tipo_item = detalhes.split(",", 1)[0].strip() if detalhes else ""
+            if tipo_item:
+                tarefas_tipos[ident_item.casefold()] = tipo_item
+    tarefas_cf = {t.casefold() for t in tarefas_ids}
+
+    for s in secoes:
+        ident = (s.get("id") or "").strip()
+        if ident and ident.casefold() not in tarefas_cf:
+            return [f"RETIDO (plano): seção {ident} não aparece em Tarefas:"]
+
+    por_id = {(s.get("id") or "").strip().casefold(): s for s in secoes if s.get("id")}
+    paralelo_bruto = str(campos.get("paralelo", "")).strip()
+    if paralelo_bruto:
+        ids_par = [p.strip() for p in re.split(r"[,;\s]+", paralelo_bruto) if p.strip()]
+        terminais_par = {}
+        for pid in ids_par:
+            key = pid.casefold()
+            if key not in por_id:
+                return [f"RETIDO (plano): ID {pid} em Paralelo: não é seção deste arquivo"]
+            term = por_id[key]["agente"].casefold()
+            if term in terminais_par and terminais_par[term] != key:
+                return [f"RETIDO (plano): {terminais_par[term].upper()} e {pid} em Paralelo: usam o mesmo terminal ({por_id[key]['agente']})"]
+            terminais_par[term] = key
+
+    if len(autorias) == 1 and len(tarefas_cf) == 1 and not str(campos.get("unica", "")).strip():
+        return ["RETIDO (plano): rodada com 1 seção de autoria e 1 tarefa exige 'Única: <motivo>'"]
+
+    for s in autorias:
+        tamanho, _, _, _, _ = custo_e_degrau(s, None)
+        if tamanho in ("M", "G"):
+            ident = s["id"].strip()
+            tem_rev = any(
+                re.fullmatch(rf"{re.escape(ident)}-R\d*", t, re.I)
+                and tarefas_tipos.get(t.casefold(), "").startswith("revisao")
+                for t in tarefas_ids
+            )
+            if not tem_rev:
+                return [f"RETIDO (plano): {ident} (Tamanho {tamanho}) exige '{ident}-R' (revisão) em Tarefas:"]
+
+    return []
+
+
 def ler_despacho(texto):
     comum, secoes, atual = [], [], None
     for linha in texto.splitlines():
@@ -1489,6 +1593,7 @@ def contem_equipe(secao):
 
 def validar_conteudo_sub(texto, registro, destino):
     comum, secoes = ler_despacho(texto)
+    comum, _ = separar_plano(comum)
     if not secoes or contem_equipe({"linhas": comum.splitlines()}):
         return False
     soma = 0
@@ -2110,6 +2215,7 @@ def despachar(args, raiz, alertas):
     else:
         texto = Path(args.arquivo).read_text(encoding="utf-8-sig")
     comum, secoes = ler_despacho(texto)
+    comum, plano = separar_plano(comum)
     if alertas:
         alertas.contagens["sem relatório"] = len(secoes)
         alertas.gravar("INICIO", "-", "-", f"{len(secoes)} seções")
@@ -2205,6 +2311,11 @@ def despachar(args, raiz, alertas):
         exe, formacao, validas, pools, resumo_custos=custos_todas, contas=contas,
         agentes_maestri=agentes, orcamento_sub=orcamento_sub,
     )
+    if not args.sem_rodape and orcamento_sub is None:
+        retencoes_plano = avaliar_plano(plano, secoes)
+        if retencoes_plano:
+            retencoes.extend(retencoes_plano)
+            aceitas.clear()
     secoes = [s for s in secoes if s["chave"] in aceitas]
     if not args.mostrar:
         faltam = [s["agente"] for s in secoes if s["agente"] not in conectados]

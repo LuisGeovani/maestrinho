@@ -27,6 +27,10 @@ FORMACAO = """| Terminal | Ferramenta | Modelo | Effort | Perfis | Desde |
 | Agy GPT | Antigravity (preset Agy GPT) | GPT 5 | high | Volume | hoje |
 """
 DESPACHO = """Contexto comum.
+## Plano
+Pedido: teste de equilíbrio do lote
+Tarefas: T1 (autoria, Tocha, Claude), T1-R (revisão, Prumo, GPT), T2 (autoria, Vela, Claude), T2-R (revisão, Prumo, GPT), T3 (autoria, Prumo, GPT), T3-R (revisão, Malho, Gemini), T4 (autoria, Malho, Gemini), T4-R (revisão, Prumo, GPT), T5 (autoria, Ferro, Gemini), T5-R (revisão, Prumo, GPT), T6 (autoria, Pavio, aberto), T6-R (revisão, Prumo, GPT), T7 (autoria, Ausente, Claude), T7-R (revisão, Prumo, GPT)
+Conjunto: cada seção M tem revisão cruzada prevista
 ### Tocha | T1
 Faça o teste.
 Roteamento: Sonnet medium | descartado: Luna high porque integra o fluxo de teste.
@@ -501,7 +505,11 @@ class TestEquilibrio(unittest.TestCase):
 
     def rodar_espera_de_prumo(self, durante_espera):
         self.cotas_do_caso()
-        self.despacho.write_text("### Prumo | T3\nTamanho: P\nRoteamento: Sol medium\n", encoding="utf-8")
+        self.despacho.write_text(
+            "## Plano\nPedido: espera\nTarefas: T3 (autoria, Prumo, GPT)\nÚnica: teste\nConjunto: teste\n"
+            "### Prumo | T3\nTamanho: P\nRoteamento: Sol medium\n",
+            encoding="utf-8",
+        )
 
         def avancar_espera(segundos):
             self.assertEqual(segundos, 10)
@@ -873,6 +881,7 @@ class TestEquilibrio(unittest.TestCase):
 
         # 6) --mostrar exibe custo por seção e RETIDO (custo)
         self.despacho.write_text(
+            "## Plano\nPedido: custo\nTarefas: A1 (autoria, Astra, GPT), A1-R (revisão, Hydrogen, Gemini), H1 (autoria, Hydrogen, Gemini)\nConjunto: teste\n"
             "### Astra | A1\nTamanho: M\nRoteamento: Astra high\nValide com: pytest\n"
             "Pesado: escalada — fixture de teste da trava de custo.\n"
             "### Hydrogen | H1\nTamanho: P\nRoteamento: Hydrogen high\n",

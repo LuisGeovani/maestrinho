@@ -37,7 +37,12 @@ class TestGraphifyRodape(unittest.TestCase):
     def test_rodape_sem_e_com_graphify_out(self):
         with tempfile.TemporaryDirectory() as pasta:
             raiz = Path(pasta)
-            (raiz / "teste.md").write_text("### Autor | G-1\nRoteamento: Sol low\nFazer algo.\n", encoding="utf-8")
+            (raiz / "teste.md").write_text(
+                "## Plano\nPedido: teste\nTarefas: G-1 (autoria, Autor, GPT), G-1-R (revisão, Revisor, Gemini)\n"
+                "Única: teste\nConjunto: teste\n"
+                "### Autor | G-1\nRoteamento: Sol low\nFazer algo.\n",
+                encoding="utf-8",
+            )
 
             codigo_sem, saida_sem = self.rodar_batch(raiz, previa=True)
             self.assertEqual(codigo_sem, 0)
@@ -56,7 +61,12 @@ class TestGraphifyRodape(unittest.TestCase):
         with tempfile.TemporaryDirectory() as pasta:
             raiz = Path(pasta)
             (raiz / "graphify-out").mkdir()
-            (raiz / "teste.md").write_text("### Autor | G-2\nRoteamento: Sol low\nFazer algo.\n", encoding="utf-8")
+            (raiz / "teste.md").write_text(
+                "## Plano\nPedido: teste\nTarefas: G-2 (autoria, Autor, GPT), G-2-R (revisão, Revisor, Gemini)\n"
+                "Única: teste\nConjunto: teste\n"
+                "### Autor | G-2\nRoteamento: Sol low\nFazer algo.\n",
+                encoding="utf-8",
+            )
 
             def escrever_relatorio(_exe, prompts, *_args, **_kwargs):
                 arq = raiz / ".maestri" / "relatorios" / "G-2.md"
@@ -71,7 +81,12 @@ class TestGraphifyRodape(unittest.TestCase):
         with tempfile.TemporaryDirectory() as pasta:
             raiz = Path(pasta)
             (raiz / "graphify-out").mkdir()
-            (raiz / "teste.md").write_text("### Autor | G-3\nRoteamento: Sol low\nFazer algo.\n", encoding="utf-8")
+            (raiz / "teste.md").write_text(
+                "## Plano\nPedido: teste\nTarefas: G-3 (autoria, Autor, GPT), G-3-R (revisão, Revisor, Gemini)\n"
+                "Única: teste\nConjunto: teste\n"
+                "### Autor | G-3\nRoteamento: Sol low\nFazer algo.\n",
+                encoding="utf-8",
+            )
 
             def escrever_com_graphify(_exe, prompts, *_args, **_kwargs):
                 arq = raiz / ".maestri" / "relatorios" / "G-3.md"
@@ -84,7 +99,12 @@ class TestGraphifyRodape(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as pasta:
             raiz = Path(pasta)
-            (raiz / "teste.md").write_text("### Autor | G-4\nRoteamento: Sol low\nFazer algo.\n", encoding="utf-8")
+            (raiz / "teste.md").write_text(
+                "## Plano\nPedido: teste\nTarefas: G-4 (autoria, Autor, GPT), G-4-R (revisão, Revisor, Gemini)\n"
+                "Única: teste\nConjunto: teste\n"
+                "### Autor | G-4\nRoteamento: Sol low\nFazer algo.\n",
+                encoding="utf-8",
+            )
 
             def escrever_sem_pasta(_exe, prompts, *_args, **_kwargs):
                 arq = raiz / ".maestri" / "relatorios" / "G-4.md"

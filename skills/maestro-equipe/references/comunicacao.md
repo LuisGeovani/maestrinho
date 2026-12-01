@@ -9,6 +9,36 @@ Protocolo para o despacho chegar, o produtor saber o que fazer e o retorno volta
 
 ## 2. Despachar
 
+### Bloco de plano
+
+Antes da primeira seção `### `, escreva este bloco em toda rodada com autoria:
+
+```
+## Plano
+Pedido: <1 linha>
+Tarefas: <ID> (<tipo>, <terminal>, <família>), ...
+Paralelo: <IDs desta rodada que rodam juntos>        (opcional)
+Sequência: <ID> depois de <ID> porque <motivo>       (opcional, repetível)
+Única: <motivo>                                       (obrigatório se a rodada tem 1 seção de autoria e Tarefas lista só 1 tarefa)
+Conjunto: <como as famílias cooperam: autor, revisor, testador>
+```
+
+O batch retém sem plano rodadas com autoria (IDs sem `-R`, `-C<n>` ou `-V<n>`). Inclua todo ID de seção em `Tarefas:`; IDs em `Paralelo:` devem ser seções deste arquivo em terminais diferentes. Autoria `M` ou `G` precisa de `<ID>-R` em `Tarefas:`. Passos independentes vão para terminais diferentes na mesma rodada; conveniência não justifica reuni-los num só.
+
+A sub-rodada de um Líder de frente (`<ID>-sub.md`, com orçamento e equipe autorizados) dispensa o bloco: vale o plano do despacho do Líder; o Maestro continua responsável pela revisão cruzada final.
+
+Exemplo, com revisões em rodada posterior:
+
+```
+## Plano
+Pedido: implementar e documentar a regra.
+Tarefas: EX-T1 (autoria, Prisma, Gemini), EX-T2 (autoria, Sol, GPT), EX-T1-R (revisão, Sol, GPT), EX-T2-R (revisão, Prisma, Gemini)
+Paralelo: EX-T1, EX-T2
+Sequência: EX-T1-R depois de EX-T1 porque revisa a entrega
+Sequência: EX-T2-R depois de EX-T2 porque revisa a entrega
+Conjunto: Gemini e GPT produzem em paralelo e revisam a entrega da outra família.
+```
+
 Escreva o despacho em `.maestri/despachos/<rodada>.md` (Write) ou passe pelo stdin, e rode **em background**:
 
 ```
@@ -18,7 +48,12 @@ python <skill>/scripts/maestri_batch.py .maestri/despachos/R03.md
 Formato (texto puro; aspas, acentos e `C:\caminhos` vão como estão):
 
 ```
-Contexto comum opcional: vai no início de todos os prompts.
+## Plano
+Pedido: executar as duas tarefas.
+Tarefas: R03-T1 (autoria, Prisma, Gemini), R03-T2 (autoria, Faísca, GPT), R03-T2-R (revisão, Prisma, Gemini)
+Paralelo: R03-T1, R03-T2
+Sequência: R03-T2-R depois de R03-T2 porque revisa a entrega
+Conjunto: Gemini e GPT produzem; Gemini revisa a autoria GPT.
 ### Prisma | R03-T1
 Tamanho: P
 Roteamento: Hydrogen medium | custo 30 | descartado: Hydrogen low porque exige código N2
@@ -39,7 +74,7 @@ Antes do envio, o script aplica **travas** por seção:
 - **Trava de equilíbrio (`RETIDO (equilíbrio)`):** identifica o pool do destino pela formação em `.maestri/equipe.md` (ou pelo rodapé da tela no Antigravity) e compara contra o pool pago elegível mais folgado. A trava vale igual para todos os pools pagos (Gemini, GPT e Claude): uma diferença de 15 pontos percentuais ou mais retém a seção. Para liberar, comece uma linha da própria seção com `Motivo pool:` seguido da justificativa na mesma linha. OpenCode grátis sempre passa; pool desconhecido ou leitura desatualizada gera aviso.
 - **Trava de custo (`RETIDO (custo)`):** lê as linhas obrigatórias `Tamanho: P|M|G` e `Roteamento: <modelo> <effort> | custo <n> | descartado: <par mais barato> porque <motivo>` (`roteamento.md` §4) e retém como `RETIDO (custo)` quando **`custo ≥ 100` e falta justificativa válida no campo de descarte**. Nesse mesmo limiar, também retém motivo que cita contexto ou mesmo terminal sem raiz real (lógica, julgamento, risco, segurança, família, depura, integra, algoritmo, concorr, ambíg). O script valida **texto não vazio depois de `descartado:` e depois de `porque`, dentro do mesmo campo entre `|`** (inclusive em modelo leve, como `Hydrogen high` M = 180). Para liberar: quebre tarefa `G` em fatias `P`/`M`, escolha um par mais barato, ou preencha esse campo na linha `Roteamento:` explicando qual par mais barato foi descartado e por quê.
 
-Ordem: veto → equilíbrio → modelo desconhecido → pesado → custo → quebra. `RETIDO (modelo desconhecido)` exige cadastrar peso e degrau no catálogo e na lista do batch; `RETIDO (pesado)` exige `Pesado: <N3 de risco|Conselho|escalada|MCP Lazy> — <motivo>` para Neon, Opus, Astra e Fable (escalada após 2 falhas no degrau abaixo); `RETIDO (quebra)` exige `Indivisível: <motivo>` em M/G com 2+ itens numerados entre Ação e aceite. `Autor:` só vale em revisão (papel revisor/revisora ou ID -R/-R<n>); fora dela gera aviso.
+Ordem: veto → equilíbrio → modelo desconhecido → pesado → custo → quebra → plano. `RETIDO (modelo desconhecido)` exige cadastrar peso e degrau no catálogo e na lista do batch; `RETIDO (pesado)` exige `Pesado: <N3 de risco|Conselho|escalada|MCP Lazy> — <motivo>` para Neon, Opus, Astra e Fable (escalada após 2 falhas no degrau abaixo); `RETIDO (quebra)` exige `Indivisível: <motivo>` em M/G com 2+ itens numerados entre Ação e aceite. `Autor:` só vale em revisão (papel revisor/revisora ou ID -R/-R<n>); fora dela gera aviso.
 
 O resumo inclui `Custo por degrau: básico · intermediário · pesado`: básico = Luna, Haiku, Terra, Flash, grátis e Hydrogen low; pesado = Neon, Opus, Astra e Fable; intermediário = resto. O log registra `degrau`. O resumo mostra os envios por família e cada entrega confirmada entra em `.maestri/distribuicao.log` (com custo estimado, tamanho e uso do pool). Com `--mostrar`, o resumo e os prompts refletem o que passaria pelas travas, sem envio nem registro.
 
@@ -153,7 +188,7 @@ Enquanto aguarda os relatórios, o batch sonda as telas a cada 30 s. Reconhece m
 
 O rodapé `LÍDER DE FRENTE` manda ler o código necessário; escrever `.maestri/despachos/<ID>-sub.md` no molde PACIF com `Tamanho:` e `Roteamento:` por fatia, só para a equipe e no menor degrau apto; executar `python <caminho absoluto do maestri_batch.py> .maestri/despachos/<ID>-sub.md` em background e esperar os avisos; validar cada fatia por comando ou teste sem reler diff linha a linha e reenviar correções como seções `<fatia>-C1` em nova versão do mesmo `.maestri/despachos/<ID>-sub.md`, à mesma equipe e dentro do orçamento; o Líder não usa Ciclo direto. Nunca git, recruit, connect ou modelo pesado; soma dos custos ≤ orçamento. Ao fim grave UM relatório ao Maestro com tabela fatia → terminal → custo → status; orçamento estourado ou impasse exige `STATUS: bloqueado`. O Maestro despacha a revisão cruzada final (família ≠ Líder e ≠ trabalhadores quando houver) e faz o commit.
 
-**L2 — sub-rodada:** se `You:` no `maestri list` não tem `maestro: true`, o batch exige entrada em `lideres.json` para esse nome e arquivo `<ID>-sub.md` com o ID da entrada. Cada seção só pode ter membro da equipe como destino; outro gera NÃO ENVIADO. `Equipe:` dentro da sub-rodada é proibida (NÃO ENVIADO). Cada seção fica no máximo no degrau intermediário: pesado gera `RETIDO (pesado)` mesmo com `Pesado:`. Some os custos acumulados na ordem das seções; a primeira que excede o orçamento e todas as seguintes ficam `RETIDO (orçamento): <soma>/<orçamento>`. As demais travas valem igualmente.
+**L2 — sub-rodada:** se `You:` no `maestri list` não tem `maestro: true`, o batch exige entrada em `lideres.json` para esse nome e arquivo `<ID>-sub.md` com o ID da entrada. Cada seção só pode ter membro da equipe como destino; outro gera NÃO ENVIADO. `Equipe:` dentro da sub-rodada é proibida (NÃO ENVIADO). Cada seção fica no máximo no degrau intermediário: pesado gera `RETIDO (pesado)` mesmo com `Pesado:`. Some os custos acumulados na ordem das seções; a primeira que excede o orçamento e todas as seguintes ficam `RETIDO (orçamento): <soma>/<orçamento>`. As demais travas valem igualmente, com exceção do bloco de plano dispensado nesta sub-rodada.
 
 **L3 — destravador do batch do Maestro:** pedido de shell do Líder para `python ...maestri_batch.py .maestri/despachos/<ID>-sub.md`, com caminho do script terminando em `scripts/maestri_batch.py`, só é aprovado se `lideres.json` tiver esse Líder com esse ID. Outro arquivo, outro terminal ou ausência da entrada é negado e logado; `maestri connect`, `recruit` e git de escrita vindos do Líder continuam negados.
 
