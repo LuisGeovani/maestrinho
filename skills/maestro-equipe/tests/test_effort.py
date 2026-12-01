@@ -439,6 +439,45 @@ class TestEffort(unittest.TestCase):
             self.assertIn("Grátis (E3) custo 0 (P)", saida.getvalue())
             self.assertNotIn("EFFORT pendente Grátis", saida.getvalue())
 
+    def test_batch_preserva_caixa_claude_com_texto_e_informa_o_motivo(self):
+        mensagem = (
+            "caixa de entrada com texto (pode ser sugestão do Claude Code); "
+            "desative sugestões no papel ou limpe a caixa"
+        )
+        status = "\n✔ Update installed · Restart to update\n⏵⏵ auto mode on"
+        for rodape in ("", "   ◐ medium · /effort"):
+            with self.subTest(rodape=rodape), tempfile.TemporaryDirectory() as pasta:
+                raiz = Path(pasta)
+                despacho = raiz / "teste.md"
+                despacho.write_text("### Cedro | E1\nTamanho: P\nRoteamento: Sonnet medium\nRevise.\n", encoding="utf-8")
+                listagem = (
+                    'You:\n  - name: "Maestro", maestro: true\nConnected agents:\n'
+                    '  - name: "Cedro", cli: "claude"\n'
+                )
+                terminal = TerminalSimulado("❯ Aguardando o próximo despacho." + status + rodape)
+                argv = ["maestri_batch.py", str(despacho), "--raiz", pasta, "--sem-rodape"]
+                with (
+                    patch.object(sys, "argv", argv),
+                    redirect_stdout(io.StringIO()) as saida,
+                    patch.object(sys.stdout, "reconfigure", create=True),
+                    patch.object(batch, "maestri_exe", return_value="maestri"),
+                    patch.object(batch, "ler_list", return_value=("Maestro", {"Cedro"}, listagem)),
+                    patch.object(batch, "ler_cotas", return_value=([], [])),
+                    patch.object(batch, "esperar_pronto", return_value=None),
+                    patch.object(batch.subprocess, "run", side_effect=lambda args, **_: terminal.executar(args)) as cli,
+                ):
+                    self.assertEqual(batch.main(), 1)
+                self.assertIn(f"NÃO ENVIADO, {mensagem}", saida.getvalue())
+                self.assertNotIn("EFFORT pendente", saida.getvalue())
+                self.assertTrue(cli.called)
+                self.assertTrue(all(chamada.args[0][1] == "check" for chamada in cli.call_args_list))
+        tela = "❯" + status
+        menu = "Effort\n‹ medium ›\ns use this session only · enter save · esc cancel"
+        final = "Set effort level to medium (this session only)\n❯"
+        self.assertEqual(self.verificar(
+            "claude", "medium", tela, (r"/effort\r", menu, 0), ("s", final, 0),
+        ), (final, "medium"))
+
     def test_codex_rodape_terra_uma_e_duas_linhas(self):
         uma_linha = (
             "  › Ask Codex to do anything\n"

@@ -1,11 +1,15 @@
+import json
 import re
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "criar_papel.py"
+sys.path.insert(0, str(SCRIPT.parent))
+import criar_papel
 
 
 class TestCriarPapel(unittest.TestCase):
@@ -136,6 +140,49 @@ class TestCriarPapel(unittest.TestCase):
             (raiz / "AGENTS.md").write_text("# Regras\n", encoding="utf-8")
             texto = self._gerar_claude(raiz, ferramenta="agy")
             self.assertNotIn("@../../../AGENTS.md", texto)
+
+    def test_aplicar_papel_claude_desativa_sugestoes_preservando_settings(self):
+        for ferramenta, settings_iniciais in (
+            (None, None), (None, {"enabledPlugins": {"plugin": True}, "promptSuggestionEnabled": True}),
+            ("agy", {"promptSuggestionEnabled": True}),
+        ):
+            with (
+                self.subTest(ferramenta=ferramenta, settings_iniciais=settings_iniciais),
+                tempfile.TemporaryDirectory() as tmp,
+            ):
+                raiz = Path(tmp)
+                outra_pasta = raiz / ".maestri" / "roles" / "outro"
+                outra_pasta.mkdir(parents=True)
+                (outra_pasta / "role.json").write_text('{"name":"Cedro 2"}', encoding="utf-8")
+                pasta = raiz / ".maestri" / "roles" / "id-cedro"
+                settings = pasta / ".claude" / "settings.local.json"
+                argv = [
+                    str(SCRIPT), "Cedro", "--projeto", "proj-teste", "--raiz", tmp, "--modelo", "Sonnet 5.5",
+                    "--familia", "Claude", "--perfis", "Revisor", "--aplicar",
+                ]
+                if ferramenta:
+                    argv.extend(["--ferramenta", ferramenta])
+
+                def aplicar(*_):
+                    pasta.mkdir()
+                    (pasta / "role.json").write_text('{"name":"Cedro"}', encoding="utf-8")
+                    if settings_iniciais is not None:
+                        settings.parent.mkdir()
+                        settings.write_text(json.dumps(settings_iniciais), encoding="utf-8")
+                    return "create", None
+
+                with (
+                    patch.object(sys, "argv", argv),
+                    patch.object(sys.stdout, "reconfigure"),
+                    patch("builtins.print"),
+                    patch.object(criar_papel, "aplicar", side_effect=aplicar),
+                ):
+                    self.assertEqual(criar_papel.principal(), 0)
+                esperado = dict(settings_iniciais or {})
+                if not ferramenta:
+                    esperado["promptSuggestionEnabled"] = False
+                self.assertEqual(json.loads(settings.read_text(encoding="utf-8")), esperado)
+                self.assertFalse((outra_pasta / ".claude").exists())
 
 
 if __name__ == "__main__":

@@ -81,6 +81,10 @@ class TestLideres(unittest.TestCase):
             self.assertEqual(len(log), 2)
             rodape = prompts["Lider"]
             self.assertIn("LÍDER DE FRENTE", rodape)
+            self.assertIn("Pronto quando: por fatia", rodape)
+            self.assertIn("fatie por frente e entregável (uma seção por produtor e por frente)", rodape)
+            self.assertIn("Reenvie correções como seções <fatia>-C1 da sub-rodada", rodape)
+            self.assertNotIn("Use Ciclo direto", rodape)
             self.assertIn(str(Path(batch.__file__).resolve()), rodape)
             self.assertIn("LID-1-sub.md", rodape)
             self.assertIn("até 80", rodape)

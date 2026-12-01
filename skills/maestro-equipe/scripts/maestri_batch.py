@@ -45,7 +45,8 @@ from pathlib import Path
 
 from cotas import LIMIAR_VETO, LOG_DISTRIBUICAO, formatar_distribuicao, ler_cotas, reset_veto
 from destravar import (
-    RE_ASK, RE_PROMPT_VAZIO, assinatura_banner, banner_abertura, classificar_comando, pedido_permissao, prompt_ocioso,
+    RE_ASK, RE_ATIVIDADE_CAUDA, RE_PROMPT_VAZIO, assinatura_banner, banner_abertura, classificar_comando,
+    pedido_permissao, prompt_ocioso,
 )
 from inventario import (
     CLI_PRESET, MEDIDORES_GEMINI_CONHECIDOS, MODELO_PRESET,
@@ -925,7 +926,7 @@ def ler_canais(secao, agentes, maestro, *, sem_rodape=False):
     if not campos:
         return None
     if "canais" not in campos:
-        raise ValueError("Ciclo direto exige Canais com o autor declarado")
+        raise ValueError("Ciclo direto exige Canais com o par declarado")
     if sem_rodape or not secao["id"]:
         raise ValueError("Canais exige ID e rodapé de relatório")
     lista, separador, limite = campos["canais"].partition("|")
@@ -953,8 +954,15 @@ def ler_canais(secao, agentes, maestro, *, sem_rodape=False):
         if not item[3]:
             break
         lista = lista[item.end():]
-    autor = campos.get("ciclo direto")
-    if autor is not None:
+    canal = {"pares": pares, "max": maximo, "ciclo_direto": None}
+    par_ciclo = campos.get("ciclo direto")
+    if par_ciclo is not None:
+        if par_ciclo not in pares:
+            raise ValueError("o par de Ciclo direto deve estar em Canais")
+        ident = secao["id"]
+        if not secao_e_revisao(secao) and (secao_eh_autoria(ident) or re.search(r"-C[0-9]+$", ident, re.I)):
+            canal["ciclo_direto_autor"] = par_ciclo
+            return canal
         papel = next((linha for linha in secao["linhas"]
                       if re.match(r"^\s*Papel e limites:", linha, re.I)), "")
         risco_baixo = re.search(r"\brisco\s*:?\s+baixo\b", papel, re.I) or any(
@@ -970,9 +978,8 @@ def ler_canais(secao, agentes, maestro, *, sem_rodape=False):
                 "em linha própria com revisor e N1/N2 em Papel e limites. "
                 "Nos demais casos, use -V1 mediado pelo Maestro"
             )
-        if autor not in pares:
-            raise ValueError("o autor de Ciclo direto deve estar em Canais")
-    return {"pares": pares, "max": maximo, "ciclo_direto": autor}
+        canal["ciclo_direto"] = par_ciclo
+    return canal
 
 
 def ler_equipe(secao, agentes, maestro, *, sem_rodape=False):
@@ -1009,12 +1016,13 @@ def rodape_lider(ident, equipe, raiz):
     linhas = [
         "",
         "LÍDER DE FRENTE",
-        "Leia o código necessário e divida a feature em fatias para a equipe, sem criar trabalho fora dela.",
-        f"Grave {arquivo} no molde PACIF, com Tamanho: e Roteamento: por fatia; "
+        "Leia o código necessário e fatie por frente e entregável (uma seção por produtor e por frente).",
+        f"Grave {arquivo} no molde PACIF, com Tamanho:, Roteamento: e Pronto quando: por fatia; "
         "despache somente para: " + membros + ".",
         "Escolha para cada fatia o menor degrau apto.",
         f'Rode python "{script}" {arquivo} em background e espere os avisos.',
-        "Valide cada fatia com comando ou teste; não releia o diff linha a linha. Use Ciclo direto para corrigir.",
+        "Valide cada fatia com comando ou teste; não releia o diff linha a linha. "
+        "Reenvie correções como seções <fatia>-C1 da sub-rodada, à mesma equipe e dentro do orçamento.",
         "Nunca use git, recruit, connect ou modelo pesado. Mantenha o custo total em "
         f"até {equipe['orcamento']}.",
         "Se exceder o orçamento ou chegar a um impasse, encerre com STATUS: bloqueado.",
@@ -1093,8 +1101,16 @@ def rodape_canais(ident, agente, canal, raiz):
         id_autor = re.sub(r"-R[0-9]*$", "", ident, flags=re.I)
         linhas.append(
             f"Ciclo direto único com {autor}: envie os apontamentos no arquivo, dentro do teto do canal. "
-            f"O autor corrige a tarefa original como {id_autor}-C1 e responde no próprio turno. "
+            f"Com autorização de ciclo no próprio despacho, o autor corrige a tarefa original como {id_autor}-C1 "
+            "e responde no próprio turno. Sem essa autorização, o autor só responde em leitura. "
             "Confira a correção antes de gravar o veredito ao Maestro."
+        )
+    if revisor := canal.get("ciclo_direto_autor"):
+        id_autor = re.sub(r"-C[0-9]+$", "", ident, flags=re.I)
+        linhas.append(
+            f"Ciclo direto único com {revisor}: se o despacho de revisão também autorizar o ciclo, "
+            f"aplique a correção {id_autor}-C1 solicitada por {revisor}, dentro do escopo da tarefa. "
+            "Registre a resposta no arquivo da conversa do revisor e responda no próprio turno."
         )
     linhas.append("")
     return "\n".join(linhas)
@@ -1444,6 +1460,20 @@ def _trocar_effort_slider(ler, tecla, cli, pedido):
     return False
 
 
+class CaixaClaudeComTexto(Exception):
+    """A caixa do Claude Code precisa estar vazia antes do envio."""
+
+
+def caixa_claude_com_texto(texto):
+    cauda = [linha.strip() for linha in texto.splitlines() if linha.strip()][-8:]
+    if any(RE_ATIVIDADE_CAUDA.search(linha) for linha in cauda):
+        return False
+    for linha in reversed(cauda):
+        if re.match(r"^[\s│┃║╎]*❯", linha):
+            return not RE_PROMPT_VAZIO.fullmatch(linha.rstrip(" \t│┃║╎"))
+    return False
+
+
 def garantir_effort(exe, agente, cli, pedido, *, inferir_codex=False):
     """Retorna a tela confirmada ou None, e o último nível lido no terminal."""
     cli = {"claude code": "claude", "antigravity": "agy"}.get(cli, cli)
@@ -1513,6 +1543,10 @@ def garantir_effort(exe, agente, cli, pedido, *, inferir_codex=False):
             if nivel_confirmado(texto):
                 return texto, atual
         return None, atual
+    if cli == "claude" and caixa_claude_com_texto(texto):
+        raise CaixaClaudeComTexto(
+            "caixa de entrada com texto (pode ser sugestão do Claude Code); desative sugestões no papel ou limpe a caixa"
+        )
     if atual == pedido:
         return texto, atual
     if not ocioso(texto):
@@ -1917,7 +1951,7 @@ def avaliar_equilibrio(exe, formacao, secoes, pools, resumo_custos=None, contas=
                 continue
 
         campos = {nome.casefold(): valor for nome, valor in campos_do_despacho(secao)}
-        autor = campos.get("ciclo direto")
+        autor = campos.get("ciclo direto") if secao_e_revisao(secao) else None
         autor_campo = campos.get("autor")
         if autor is None and "autor" in campos:
             if secao_e_revisao(secao):
@@ -2534,10 +2568,16 @@ def executar_lote(args, raiz, alertas, exe, maestro, ferramentas, destino_lider,
         cli = ferramentas.get(agente)
         pool = aceitas[agente][2] if agente in aceitas else ""
         inferir_codex = cli is None and (pool == "Codex" or pool.casefold().startswith("codex "))
-        texto, atual = (
-            garantir_effort(exe, agente, cli, efforts[agente], inferir_codex=True)
-            if inferir_codex else garantir_effort(exe, agente, cli, efforts[agente])
-        )
+        try:
+            texto, atual = (
+                garantir_effort(exe, agente, cli, efforts[agente], inferir_codex=True)
+                if inferir_codex else garantir_effort(exe, agente, cli, efforts[agente])
+            )
+        except CaixaClaudeComTexto as exc:
+            detalhe = str(exc)
+            bloqueios_abertura[agente] = detalhe
+            alertas.gravar("ERRO", agente, ids[agente], detalhe)
+            return
         if texto is None:
             tarefas = (RE_TAREFAS_AGY.search(sondar_tela(exe, agente) or "")
                        if cli in ("agy", "antigravity") else None)

@@ -9,15 +9,18 @@ Lê o próprio papeis.md (modelo de papel, linhas de perfil, bloco comum e bloco
 o texto não é copiado para este script. Grava <RAIZ>/.maestri/papeis/<Nome>.md (UTF-8 sem BOM).
 Com --aplicar, roda `maestri role create` (ou `maestri role write`, se `role show` achar o papel)
 e confere com `role show` se o texto não ficou truncado; isso só funciona no terminal Maestro.
+Para Claude Code, também desativa sugestões no .claude/settings.local.json do papel aplicado.
 Nos campos de caminho (<RAIZ>, --pastas, --entrega) vão barras normais: o CLI do Maestri decodifica \\n e \\t
 nos argumentos, e o Windows aceita as duas barras.
 """
 import argparse
+import json
 import os
 import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import unicodedata
 from pathlib import Path
 
@@ -173,6 +176,47 @@ def achar_maestri():
     return exe
 
 
+def gravar_settings_claude(raiz, nome):
+    papeis = raiz / ".maestri" / "roles"
+    correspondencias = []
+    for metadados in papeis.glob("*/role.json"):
+        try:
+            papel = json.loads(metadados.read_text(encoding="utf-8-sig"))
+        except (OSError, ValueError):
+            continue
+        if isinstance(papel, dict) and papel.get("name") == nome and metadados.parent.resolve().parent == papeis.resolve():
+            correspondencias.append(metadados.parent)
+    if len(correspondencias) != 1:
+        raise Erro(f'não localizei uma pasta única para o papel Claude Code "{nome}" em {papeis}')
+
+    destino = correspondencias[0] / ".claude" / "settings.local.json"
+    if destino.resolve() != correspondencias[0].resolve() / ".claude" / "settings.local.json":
+        raise Erro(f"settings do papel Claude Code aponta para fora do local esperado: {destino}")
+    try:
+        settings = json.loads(destino.read_text(encoding="utf-8-sig"))
+    except FileNotFoundError:
+        settings = {}
+    except ValueError as e:
+        raise Erro(f"JSON inválido em {destino}: {e}") from e
+    if not isinstance(settings, dict):
+        raise Erro(f"settings do papel deve conter um objeto JSON: {destino}")
+    if settings.get("promptSuggestionEnabled") is False:
+        return destino
+
+    settings["promptSuggestionEnabled"] = False
+    destino.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=destino.parent, delete=False) as temporario:
+        pendente = Path(temporario.name)
+        try:
+            temporario.write((json.dumps(settings, ensure_ascii=False, indent=2) + "\n").encode("utf-8"))
+            temporario.close()
+            pendente.replace(destino)
+        finally:
+            temporario.close()
+            pendente.unlink(missing_ok=True)
+    return destino
+
+
 def rodar(args):
     p = subprocess.run(args, capture_output=True, timeout=60)
     return p.returncode, p.stdout.decode("utf-8", "replace"), p.stderr.decode("utf-8", "replace")
@@ -248,6 +292,9 @@ def principal():
         return 0
     verbo, aviso = aplicar(args.nome, texto)
     print(f'Aplicado: maestri role {verbo} "{args.nome}"')
+    if args.familia == "claude" and not args.ferramenta:
+        settings = gravar_settings_claude(raiz, args.nome)
+        print(f"Sugestões de prompt desativadas em {settings}")
     if aviso:
         print(f"AVISO: {aviso}")
         return 3

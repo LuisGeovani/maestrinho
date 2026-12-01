@@ -15,8 +15,8 @@ import vigiar
 
 
 class TestCanais(unittest.TestCase):
-    def ler_canais(self, corpo):
-        _, secoes = batch.ler_despacho(f"### Revisor | CAN-1\n{corpo}")
+    def ler_canais(self, corpo, *, agente="Revisor", ident="CAN-1-R"):
+        _, secoes = batch.ler_despacho(f"### {agente} | {ident}\n{corpo}")
         return batch.ler_canais(secoes[0], {"Revisor", "Autor", "Fonte", "Maestro"}, "Maestro")
 
     def test_canais_le_pares_motivos_e_teto_padrao(self):
@@ -90,6 +90,28 @@ class TestCanais(unittest.TestCase):
             linhas = (raiz / batch.LOG_DISTRIBUICAO).read_text(encoding="utf-8").splitlines()
             self.assertEqual(json.loads(linhas[0].split("\t")[9]), canal)
             self.assertEqual(len(linhas[1].split("\t")), 10)
+
+    def test_ciclo_direto_autor_e_correcao_autorizam_revisor_nomeado(self):
+        for ident, papel in (("T1", "autor, N1"), ("T1-C1", "autora, N1"), ("T1", "Volume, N1")):
+            with self.subTest(ident=ident, papel=papel):
+                canal = self.ler_canais(
+                    f"Papel e limites: {papel}\nCanais: Revisor (ajuste)\nCiclo direto: Revisor",
+                    agente="Autor", ident=ident,
+                )
+                self.assertEqual(canal["ciclo_direto_autor"], "Revisor")
+                self.assertIsNone(canal["ciclo_direto"])
+                rodape = batch.rodape_canais(ident, "Autor", canal, Path.cwd())
+                self.assertIn("se o despacho de revisão também autorizar o ciclo", rodape)
+                self.assertIn("aplique a correção T1-C1 solicitada por Revisor", rodape)
+                self.assertIn("responda no próprio turno", rodape)
+                self.assertNotIn("T1-C1-C1", rodape)
+
+    def test_ciclo_direto_preserva_exigencias_do_revisor_e_do_canal(self):
+        with self.assertRaisesRegex(ValueError, "Papel e limites: revisor"):
+            self.ler_canais("Canais: Autor (ajuste)\nCiclo direto: Autor", ident="T1-R2")
+        for corpo in ("Ciclo direto: Revisor", "Canais: Fonte (consulta)\nCiclo direto: Revisor"):
+            with self.subTest(corpo=corpo), self.assertRaisesRegex(ValueError, "Canais"):
+                self.ler_canais(corpo, agente="Autor", ident="T1-C1")
 
     def rodar_batch(self, raiz, *, previa=False, retornos=(), enviar_tudo=None, pools=(), destinos=None,
                    sondar_tela=None):
