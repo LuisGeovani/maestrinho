@@ -89,6 +89,90 @@ class TestPlanoBatch(unittest.TestCase):
         self.assertIn("===== Autor", saida)
         self.assertIn("===== Outro", saida)
 
+    def test_fila_exige_dependencia_anterior_por_etapa(self):
+        for sequencia, retido in (
+            ("", True),
+            ("Sequência: T2 depois de T1\n", True),
+            ("Sequência: T1 depois de T2 porque integra a saída\n", True),
+            ("Sequência: T2 depois de T9 porque integra a saída\n", True),
+            ("Sequência: T2 depois de T1 porque mantém o cache\n", True),
+            ("Sequência: t2 depois de t1 porque integra a saída no mesmo terminal\n", False),
+        ):
+            with self.subTest(sequencia=sequencia):
+                _, saida = self.rodar(
+                    "## Plano\nPedido: etapas\n"
+                    "Tarefas: T1 (autoria, Autor, GPT), T2 (autoria, Autor, GPT)\n"
+                    f"{sequencia}Conjunto: etapas\n"
+                    "### Autor | T1\nTamanho: P\nRoteamento: Sol low\nGerar saída.\n"
+                    "### Autor | T2\nTamanho: P\nRoteamento: Sol low\nUsar saída.\n"
+                )
+                self.assertEqual("RETIDO (plano)" in saida, retido)
+                if retido:
+                    self.assertIn("use terminal livre", saida)
+                else:
+                    self.assertEqual(saida.count("===== Autor"), 2)
+
+    def test_unica_rejeita_os_mesmos_motivos_fracos_da_fila(self):
+        for motivo, retido in (
+            ("conveniência", True), ("contexto", True), ("mesmo terminal", True), ("cache", True),
+            ("cache e risco da alteração concorrente", False),
+        ):
+            with self.subTest(motivo=motivo):
+                _, saida = self.rodar(
+                    "## Plano\nPedido: p\nTarefas: T1 (autoria, Autor, GPT)\n"
+                    f"Única: {motivo}\nConjunto: x\n"
+                    "### Autor | T1\nTamanho: P\nRoteamento: Sol low\nFazer.\n"
+                )
+                self.assertEqual("motivo fraco em Única:" in saida, retido)
+                self.assertEqual("===== Autor" in saida, not retido)
+
+    def test_revisao_planejada_compara_familias_e_avisa_quando_omitidas(self):
+        for autor, revisor, retido, aviso in (
+            ("GPT", "gpt", True, False), ("GPT", "Gemini", False, False),
+            ("GPT", "", False, True), ("", "Gemini", False, True),
+        ):
+            with self.subTest(autor=autor, revisor=revisor):
+                _, saida = self.rodar(
+                    "## Plano\nPedido: p\n"
+                    f"Tarefas: T1 (autoria, Autor, {autor}), T1-R2 (revisão, Outro, {revisor})\n"
+                    "Conjunto: x\n### Autor | T1\nTamanho: P\nRoteamento: Sol low\nFazer.\n"
+                )
+                self.assertEqual("RETIDO (plano)" in saida, retido)
+                self.assertEqual("aviso: plano: falta declarar a família" in saida, aviso)
+                self.assertEqual("===== Autor" in saida, not retido)
+
+    def test_livres_opcional_fica_fora_do_prompt(self):
+        for livres in ("", "Livres: Outro (Gemini, básico)\n"):
+            with self.subTest(livres=livres):
+                _, saida = self.rodar(
+                    "## Plano\nPedido: p\nTarefas: T1 (autoria, Autor, GPT)\n"
+                    f"{livres}Única: ajuste em um arquivo\nConjunto: x\n"
+                    "### Autor | T1\nTamanho: P\nRoteamento: Sol low\nFazer.\n"
+                )
+                self.assertNotIn("RETIDO (plano)", saida)
+                self.assertIn("===== Autor", saida)
+                self.assertNotIn("Livres:", saida)
+
+    def test_avisos_de_distribuicao_respeitam_formacao_e_lote(self):
+        for familias, alternativas, perfis, degrau, avisos in (
+            (("GPT", "GPT"), {"Gemini"}, "Batedor N0", "intermediário", (True, True)),
+            (("GPT", "GPT"), {"GPT"}, "Volume", "básico", (False, False)),
+            (("GPT", "Gemini"), {"Claude"}, "Batedor", "básico", (False, False)),
+            (("GPT",), {"Gemini"}, "Batedor", "intermediário", (False, False)),
+        ):
+            with self.subTest(familias=familias, alternativas=alternativas, degrau=degrau):
+                distribuicao = [(f"T{i}", familia) for i, familia in enumerate(familias)]
+                custos = {f"A{i}": (ident, 10, "P", degrau) for i, (ident, _) in enumerate(distribuicao)}
+                saida = io.StringIO()
+                with redirect_stdout(saida):
+                    batch.imprimir_equilibrio([], iter(distribuicao), custos,
+                                              formacao={"Outro": {"perfis": perfis}},
+                                              familias_formacao=alternativas)
+                texto = saida.getvalue()
+                self.assertEqual("aviso: autorias concentradas" in texto, avisos[0])
+                self.assertEqual("aviso: lote sem degrau básico" in texto, avisos[1])
+                self.assertNotIn("RETIDO", texto)
+
     def test_rodada_unica_com_motivo_e_sem_rodape_passam(self):
         unica = (
             "## Plano\nPedido: ajuste único\nTarefas: T1 (autoria, Autor, GPT)\n"

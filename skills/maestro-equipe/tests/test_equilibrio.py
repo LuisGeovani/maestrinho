@@ -114,6 +114,33 @@ class TestEquilibrio(unittest.TestCase):
             aceitas, retidas = batch.avaliar_equilibrio("maestri", batch.ler_formacao(self.raiz), secoes, pools)
         return aceitas, retidas, saida.getvalue()
 
+    def test_familia_alternativa_para_aviso_precisa_estar_conectada_e_sem_veto(self):
+        _, secoes = batch.ler_despacho(
+            "### Autor | T1\nTamanho: P\nRoteamento: Sol low\nParte um.\n"
+            "### Outro autor | T2\nTamanho: P\nRoteamento: Sol low\nParte dois.\n"
+        )
+        formacao = {"Autor": {}, "Outro autor": {}, "Alternativa": {}}
+
+        def destino(exe, linha, plano, medidores, comandos, telas, agente, **kwargs):
+            if agente == "Alternativa":
+                return "Gemini", "Gemini 4 Argon", "argon"
+            return "GPT", "Codex", "sol"
+
+        for conectado, uso, esperado in (
+            (True, 7, {"Gemini"}), (False, 7, set()), (True, 100, set()),
+        ):
+            with self.subTest(conectado=conectado, uso=uso):
+                pools = self.cotas_do_caso(argon=uso)
+                agentes = set(formacao) if conectado else {"Autor", "Outro autor"}
+                familias = set()
+                with patch.object(batch, "destino_do_agente", side_effect=destino), redirect_stdout(Saida()):
+                    aceitas, retidas = batch.avaliar_equilibrio(
+                        "maestri", formacao, secoes, pools, agentes_maestri=agentes, familias_formacao=familias,
+                    )
+                self.assertEqual(len(aceitas), 2)
+                self.assertEqual(retidas, [])
+                self.assertEqual(familias, esperado)
+
     def rodar_lote(self, *flags, falhas=None, saidas=None):
         _, secoes = batch.ler_despacho(self.despacho.read_text(encoding="utf-8"))
         conectados = {secao["agente"] for secao in secoes}

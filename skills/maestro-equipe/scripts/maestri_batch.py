@@ -761,12 +761,25 @@ def secao_eh_autoria(ident):
     return bool(ident) and not re.search(r"-(?:R\d*|C\d+|V\d+)$", ident.strip(), re.I)
 
 
+def motivo_eh_fraco(motivo):
+    texto = normalizar_texto(motivo)
+    fracos = ("convenien", "contexto", "mesmo terminal", "cache")
+    fortes = ("logica", "julgamento", "risco", "seguranca", "familia", "depura",
+              "integra", "algoritmo", "concorr", "ambig")
+    return any(raiz in texto for raiz in fracos) and not any(raiz in texto for raiz in fortes)
+
+
 def avaliar_plano(plano, secoes):
-    """Valida o bloco '## Plano' quando a rodada tem ao menos uma seção de autoria."""
+    """Valida o plano das autorias e das filas por terminal."""
     autorias = [s for s in secoes if secao_eh_autoria(s.get("id", ""))]
-    if not autorias:
+    terminais = {s["agente"].casefold() for s in secoes}
+    tem_fila = len(terminais) < len(secoes)
+    if not autorias and not plano and not tem_fila:
         return []
     if not plano or not re.match(r"^\s*##\s+Plano\b", plano, re.I):
+        if tem_fila:
+            return ["RETIDO (plano): terminal repetido; use terminal livre ou declare a dependência "
+                    "em 'Sequência:' no bloco '## Plano'"]
         return ["RETIDO (plano): falta o bloco '## Plano' antes da primeira seção '### '"]
 
     campos = {}
@@ -788,7 +801,7 @@ def avaliar_plano(plano, secoes):
         return [f"RETIDO (plano): falta {', '.join(faltando)} no bloco '## Plano'"]
 
     tarefas_bruto = str(campos["tarefas"])
-    tarefas_ids, tarefas_tipos = [], {}
+    tarefas_ids, tarefas_tipos, tarefas_familias = [], {}, {}
     for item in re.split(r",\s*(?![^(]*\))", tarefas_bruto):
         item = item.strip()
         if not item:
@@ -797,10 +810,11 @@ def avaliar_plano(plano, secoes):
         if m_id:
             ident_item = m_id.group(1)
             tarefas_ids.append(ident_item)
-            detalhes = normalizar_texto(m_id.group(2) or "")
-            tipo_item = detalhes.split(",", 1)[0].strip() if detalhes else ""
-            if tipo_item:
-                tarefas_tipos[ident_item.casefold()] = tipo_item
+            detalhes = [normalizar_texto(c.strip()) for c in (m_id.group(2) or "").split(",")]
+            chave = ident_item.casefold()
+            tarefas_tipos[chave] = detalhes[0]
+            if len(detalhes) >= 3:
+                tarefas_familias[chave] = detalhes[2]
     tarefas_cf = {t.casefold() for t in tarefas_ids}
 
     for s in secoes:
@@ -822,8 +836,28 @@ def avaliar_plano(plano, secoes):
                 return [f"RETIDO (plano): {terminais_par[term].upper()} e {pid} em Paralelo: usam o mesmo terminal ({por_id[key]['agente']})"]
             terminais_par[term] = key
 
-    if len(autorias) == 1 and len(tarefas_cf) == 1 and not str(campos.get("unica", "")).strip():
+    dependencias = {}
+    for declaracao in campos.get("sequencia", []):
+        m = re.fullmatch(r"(\S+)\s+depois\s+de\s+(\S+)\s+porque\s+(.+)", declaracao, re.I)
+        if m and not motivo_eh_fraco(m[3]):
+            dependencias.setdefault(m[1].casefold(), set()).add(m[2].casefold())
+
+    anteriores = {}
+    for secao in secoes:
+        fila = anteriores.setdefault(secao["agente"].casefold(), set())
+        ident = (secao.get("id") or "").strip()
+        if fila and not fila.intersection(dependencias.get(ident.casefold(), ())):
+            return [
+                f"RETIDO (plano): {ident} repete o terminal {secao['agente']}; use terminal livre "
+                f"ou declare 'Sequência: {ident} depois de <ID anterior no terminal> porque <motivo da dependência>'"
+            ]
+        fila.add(ident.casefold())
+
+    unica = campos.get("unica", "")
+    if len(autorias) == 1 and len(tarefas_cf) == 1 and not unica:
         return ["RETIDO (plano): rodada com 1 seção de autoria e 1 tarefa exige 'Única: <motivo>'"]
+    if unica and motivo_eh_fraco(unica):
+        return ["RETIDO (plano): motivo fraco em Única:; use terminal livre ou declare a restrição real"]
 
     for s in autorias:
         tamanho, _, _, _, _ = custo_e_degrau(s, None)
@@ -836,6 +870,18 @@ def avaliar_plano(plano, secoes):
             )
             if not tem_rev:
                 return [f"RETIDO (plano): {ident} (Tamanho {tamanho}) exige '{ident}-R' (revisão) em Tarefas:"]
+
+    for ident in tarefas_ids:
+        revisao = re.fullmatch(r"(.+)-R\d*", ident, re.I)
+        if not revisao:
+            continue
+        autor = revisao[1]
+        familia_revisor = tarefas_familias.get(ident.casefold())
+        familia_autor = tarefas_familias.get(autor.casefold())
+        if not familia_revisor or not familia_autor:
+            print(f"aviso: plano: falta declarar a família de {autor} ou {ident} em Tarefas:")
+        elif familia_revisor == familia_autor:
+            return [f"RETIDO (plano): {ident} e seu autor {autor} têm a mesma família em Tarefas:; use outra família"]
 
     return []
 
@@ -1773,7 +1819,7 @@ def familias_do_pool(nome, cota):
 
 
 def avaliar_equilibrio(exe, formacao, secoes, pools, resumo_custos=None, contas=None, agentes_maestri=None,
-                      *, orcamento_sub=None):
+                      *, orcamento_sub=None, familias_formacao=None):
     plano_claude = next((p["plano"].title() for p in pools
                          if p["via_claude"] == "Claude Code" and p["plano"]), "")
     medidores = dict.fromkeys(p["medidor"] for p in pools if p["provedor"].casefold() == "antigravity")
@@ -1798,6 +1844,15 @@ def avaliar_equilibrio(exe, formacao, secoes, pools, resumo_custos=None, contas=
                 agente, conta=contas.get(agente, ""), pools_por_nome=por_pool,
             )
         return destinos[agente]
+
+    def veto_e_uso(cota):
+        if not cota:
+            return None, None
+        uso = cota["uso_max"] if cota.get("leitura_fresca", cota["estado"] == "ready") else None
+        veto = cota["veto_despacho"]
+        if not veto and uso is not None and uso >= LIMIAR_VETO:
+            veto = f"janela com uso ≥{LIMIAR_VETO}%"
+        return veto, uso
 
     for secao in secoes:
         agente, ident = secao["agente"], secao["id"] or "-"
@@ -1855,13 +1910,11 @@ def avaliar_equilibrio(exe, formacao, secoes, pools, resumo_custos=None, contas=
                 print(f"aviso: {agente} | {ident}: Autor {autor!r} é o próprio destino; ignorado")
                 autor = None
         cota = por_pool.get(pool)
-        uso_pool = cota["uso_max"] if cota and cota.get("leitura_fresca", cota["estado"] == "ready") else None
-        veto = cota["veto_despacho"] if cota else None
-        if veto or (uso_pool is not None and uso_pool >= LIMIAR_VETO):
-            motivo_veto = veto or f"janela com uso ≥{LIMIAR_VETO}%"
+        veto, uso_pool = veto_e_uso(cota)
+        if veto:
             reset = reset_veto(cota)
             quando = reset.astimezone().isoformat(timespec="minutes") if reset else "desconhecido"
-            retencoes.append(f"RETIDO (veto): {agente} | {ident}: {pool} ({motivo_veto}) | reset {quando}")
+            retencoes.append(f"RETIDO (veto): {agente} | {ident}: {pool} ({veto}) | reset {quando}")
             continue
         retida = False
         if pool == "desconhecido":
@@ -1896,11 +1949,7 @@ def avaliar_equilibrio(exe, formacao, secoes, pools, resumo_custos=None, contas=
         motivo_descartado = RE_MOTIVO_DESCARTADO.search(roteamento or "")
         justificativa_valida = bool(roteamento and RE_JUSTIFICATIVA_CUSTO.search(roteamento))
         if custo is not None and custo >= LIMIAR_CUSTO and justificativa_valida and motivo_descartado:
-            motivo_fraco = normalizar_texto(motivo_descartado.group("motivo"))
-            fracos = ("contexto", "mesmo terminal")
-            fortes = ("logica", "julgamento", "risco", "seguranca", "familia", "depura",
-                      "integra", "algoritmo", "concorr", "ambig")
-            if any(raiz in motivo_fraco for raiz in fracos) and not any(raiz in motivo_fraco for raiz in fortes):
+            if motivo_eh_fraco(motivo_descartado.group("motivo")):
                 retencoes.append(
                     'RETIDO (custo): "contexto carregado" não justifica degrau acima; '
                     "quebre a tarefa ou use o par mais barato"
@@ -1932,6 +1981,15 @@ def avaliar_equilibrio(exe, formacao, secoes, pools, resumo_custos=None, contas=
         if retida:
             continue
         aceitas[chave] = (ident, familia, pool, motivo or "", custo, tamanho, uso_pool, degrau)
+    autorias = [dados[1] for dados in aceitas.values() if secao_eh_autoria(dados[0])]
+    if familias_formacao is not None and len(autorias) >= 2 and len(set(autorias)) == 1:
+        for agente in formacao:
+            if agentes_maestri is not None and agente not in agentes_maestri:
+                continue
+            familia, pool, _ = destino(agente)
+            veto, _ = veto_e_uso(por_pool.get(pool))
+            if familia not in (autorias[0], "desconhecido") and not veto:
+                familias_formacao.add(familia)
     return aceitas, retencoes
 
 
@@ -1939,7 +1997,8 @@ def _texto_custo(custo, tamanho):
     return f"custo {custo} ({tamanho})" if custo is not None else f"custo ? ({tamanho})"
 
 
-def imprimir_equilibrio(retencoes, distribuicao, custos=None):
+def imprimir_equilibrio(retencoes, distribuicao, custos=None, *, formacao=None, familias_formacao=()):
+    distribuicao = list(distribuicao)
     for retencao in retencoes:
         print(retencao)
     if custos:
@@ -1957,6 +2016,18 @@ def imprimir_equilibrio(retencoes, distribuicao, custos=None):
                 contagem[degrau] += 1
         print("Custo por degrau: " + " · ".join(f"{nome} {n}" for nome, n in contagem.items()))
     print("Distribuição do lote: " + formatar_distribuicao(dados[1] for dados in distribuicao))
+    autorias = [dados[1] for dados in distribuicao if secao_eh_autoria(dados[0])]
+    familias = set(autorias)
+    if len(autorias) >= 2 and len(familias) == 1 and familias != {"desconhecido"}:
+        alternativas = set(familias_formacao) - familias
+        if alternativas:
+            print(f"aviso: autorias concentradas em {autorias[0]}; outra família elegível na formação: "
+                  + ", ".join(sorted(alternativas)))
+    if custos and len(custos) >= 2 and not contagem["básico"] and any(
+        re.search(r"\bbatedor\b", normalizar_texto(linha.get(coluna, "")))
+        for linha in (formacao or {}).values() for coluna in ("perfis", "perfil", "papel")
+    ):
+        print("aviso: lote sem degrau básico apesar de haver Batedor na formação")
 
 
 def registrar_envios(pasta, inicio, envios, *, canais=None):
@@ -2270,6 +2341,7 @@ def despachar(args, raiz, alertas):
     for aviso in avisos_cotas:
         print(f"aviso: {aviso}")
     custos_todas = {}
+    familias_formacao = set()
     contas = contas_list(listagem)
     agentes = agentes_list(listagem)
     equipes, bloqueios, ids = {}, {}, {s["chave"]: s["id"] for s in secoes}
@@ -2309,7 +2381,7 @@ def despachar(args, raiz, alertas):
     validas = [s for s in secoes if s["chave"] not in bloqueios]
     aceitas, retencoes = avaliar_equilibrio(
         exe, formacao, validas, pools, resumo_custos=custos_todas, contas=contas,
-        agentes_maestri=agentes, orcamento_sub=orcamento_sub,
+        agentes_maestri=agentes, orcamento_sub=orcamento_sub, familias_formacao=familias_formacao,
     )
     if not args.sem_rodape and orcamento_sub is None:
         retencoes_plano = avaliar_plano(plano, secoes)
@@ -2369,7 +2441,8 @@ def despachar(args, raiz, alertas):
         for chave, prompt in prompts.items():
             custo_txt = _texto_custo(aceitas[chave][4], aceitas[chave][5])
             print(f"===== {chave[0]} ({len(prompt)} caracteres | {custo_txt})\n{prompt}\n")
-        imprimir_equilibrio(retencoes, (aceitas[c] for c in prompts), custos=custos_todas)
+        imprimir_equilibrio(retencoes, (aceitas[c] for c in prompts), custos=custos_todas,
+                            formacao=formacao, familias_formacao=familias_formacao)
         return int(bool(bloqueios))
 
     trava_conexoes = threading.Lock()
@@ -2418,7 +2491,8 @@ def despachar(args, raiz, alertas):
                 futuros.append(executor.submit(executar, independentes))
             resultados = [futuro.result() for futuro in futuros]
     resumir_conexoes_criadas([conexao for _, _, grupo, _ in resultados for conexao in grupo])
-    imprimir_equilibrio(retencoes, [envio for _, grupo, _, _ in resultados for envio in grupo], custos=custos_todas)
+    imprimir_equilibrio(retencoes, (envio for _, grupo, _, _ in resultados for envio in grupo),
+                        custos=custos_todas, formacao=formacao, familias_formacao=familias_formacao)
     return int(bool(bloqueios or retencoes or any(falhou for falhou, _, _, _ in resultados)))
 
 
