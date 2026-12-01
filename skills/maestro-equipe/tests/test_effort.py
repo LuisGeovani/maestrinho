@@ -240,6 +240,29 @@ class TestEffort(unittest.TestCase):
             ("s", final, 0),
         ), (final, "high"))
 
+    def test_claude_confirma_effort_por_mensagem_nova_sem_rodape(self):
+        menu = "Effort\n‹ medium ›\ns use this session only · enter save · esc cancel"
+        final = "❯ /effort\nSet effort level to medium (this session only)\n❯"
+        self.assertEqual(self.verificar(
+            "claude", "medium", "❯", (r"/effort\r", menu, 0), ("s", final, 0),
+        ), (final, "medium"))
+
+    def test_claude_ignora_mensagens_que_nao_confirmam_a_troca(self):
+        menu = "Effort\n‹ medium ›\ns use this session only · enter save · esc cancel"
+        sessao = "Set effort level to medium (this session only)"
+        for antes, aberto, final, esperado in (
+            ("❯", f"{sessao}\n{menu}", f"{sessao}\n❯", None),
+            (f"{sessao}\n❯", menu, f"{sessao}\n❯", None),
+            ("❯", menu, "Set effort level to high (this session only)\n❯", None),
+            ("❯", menu, "Set effort level to medium (saved as your default for new sessions)\n❯", None),
+            ("❯", menu, f"{sessao}\n{menu}", None),
+            ("❯", menu, f"{sessao}\n❯\n○ low · /effort", "low"),
+        ):
+            with self.subTest(antes=antes, aberto=aberto, final=final):
+                self.assertEqual(self.verificar(
+                    "claude", "medium", antes, (r"/effort\r", aberto, 0), ("s", final, 0),
+                ), (None, esperado))
+
     def test_antigravity_le_a_posicao_do_slider_em_cada_passo(self):
         inicial = "›\n  auto · Gemini 4 Hydrogen · high"
         final = "›\n  auto · Gemini 4 Hydrogen · low"

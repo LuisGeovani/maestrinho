@@ -143,6 +143,7 @@ RE_EFFORT_AGY_CLAUDE = re.compile(
 )
 RE_TAREFAS_AGY = re.compile(TAREFAS_RODAPE_AGY + r"\s*$", re.I | re.M)
 RE_EFFORT_CLAUDE_RODAPE = re.compile(rf"[○◯◐●◉◌◑◒◔◕◍]\s*({EFFORT_RODAPE})\s*·\s*/effort\b", re.I)
+RE_EFFORT_CLAUDE_SESSAO = re.compile(rf"Set effort level to ({EFFORT_RODAPE}) \(this session only\)", re.I)
 RE_EFFORT_CLAUDE_BANNER = re.compile(
     rf"^[\s│┃║╎|\u2580-\u259f]*(?:Claude )?(?:Haiku|Sonnet|Opus|Fable)\s+\d+(?:\.\d+)?\s+"
     rf"with\s+({EFFORT_RODAPE})\s+effort\b", re.I,
@@ -1446,12 +1447,21 @@ def _trocar_effort_slider(ler, tecla, cli, pedido):
 def garantir_effort(exe, agente, cli, pedido, *, inferir_codex=False):
     """Retorna a tela confirmada ou None, e o último nível lido no terminal."""
     cli = {"claude code": "claude", "antigravity": "agy"}.get(cli, cli)
+    linhas_antes_de_salvar = None
 
     def ler():
         saida, _ = rodar([exe, "check", agente], timeout=5)
         return RE_ANSI.sub("", saida or "")
 
     def tecla(valor):
+        nonlocal linhas_antes_de_salvar
+        if cli == "claude" and valor == "s":
+            # O menu pode ocultar uma confirmação antiga que reaparece ao fechar.
+            linhas_antes_de_salvar = {
+                linha.strip().casefold()
+                for tela in (tela_inicial, ler())
+                for linha in tela.splitlines()
+            }
         saida, _ = rodar([exe, "ask", agente, "--raw", valor], timeout=5)
         return saida is not None
 
@@ -1464,8 +1474,20 @@ def garantir_effort(exe, agente, cli, pedido, *, inferir_codex=False):
         if cli == "agy" and menu_aberto(texto):
             tecla("\x1b")
 
+    def nivel_apos_troca(texto):
+        nivel = effort_atual(texto, cli)
+        if nivel is not None or linhas_antes_de_salvar is None or menu_aberto(texto):
+            return nivel
+        cauda = [linha.strip().casefold() for linha in texto.splitlines() if linha.strip()][-6:]
+        for linha in reversed(cauda):
+            if confirmacao := RE_EFFORT_CLAUDE_SESSAO.fullmatch(linha):
+                if linha not in linhas_antes_de_salvar and confirmacao[1] == pedido:
+                    return pedido
+                break
+        return None
+
     def nivel_confirmado(texto):
-        return not menu_aberto(texto) and effort_atual(texto, cli) == pedido
+        return not menu_aberto(texto) and nivel_apos_troca(texto) == pedido
 
     def ocioso(texto):
         if cli == "agy":
@@ -1474,7 +1496,7 @@ def garantir_effort(exe, agente, cli, pedido, *, inferir_codex=False):
             texto = RE_GUIA_PROMPT_AGY.sub(r"\1", texto)
         return prompt_ocioso(texto)
 
-    texto = ler()
+    texto = tela_inicial = ler()
     if cli is None and inferir_codex:
         cauda = [linha.strip() for linha in texto.splitlines() if linha.strip()][-6:]
         if any(RE_RODAPES[3].fullmatch(linha) for linha in cauda):
@@ -1506,7 +1528,7 @@ def garantir_effort(exe, agente, cli, pedido, *, inferir_codex=False):
         fechar_menu_agy(texto)
         if cli == "agy" and effort_atual(texto, cli) == pedido:
             texto = _esperar_tela_effort(ler, nivel_confirmado)
-    confirmado = effort_atual(texto, cli)
+    confirmado = nivel_apos_troca(texto)
     return (texto if nivel_confirmado(texto) else None), confirmado or atual
 
 
