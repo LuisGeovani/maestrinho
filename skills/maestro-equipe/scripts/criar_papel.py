@@ -106,7 +106,7 @@ def escolher_perfis(pedidos, perfis):
     return escolhidos
 
 
-def montar(args, raiz_texto):
+def montar(args, raiz_texto, raiz_path=None):
     secoes = ler_papeis()
     perfis = linhas_de_perfil(secoes)
     escolhidos = escolher_perfis(args.perfis, perfis)
@@ -142,7 +142,16 @@ def montar(args, raiz_texto):
     texto = "\n".join(partes)
     # Troca única: o que o usuário digitou não é reprocessado (um "<APP>" num valor fica como está).
     # Campo desconhecido no papeis.md levanta Erro em trocar(). <ID> (2 letras) não é campo.
-    return CAMPO.sub(trocar, texto)
+    resultado = CAMPO.sub(trocar, texto)
+    if (
+        raiz_path is not None
+        and args.familia == "claude"
+        and not args.ferramenta
+        and (raiz_path / "AGENTS.md").is_file()
+        and not (raiz_path / "CLAUDE.md").exists()
+    ):
+        resultado += "\n@../../../AGENTS.md"
+    return resultado
 
 
 def nome_de_arquivo(nome):
@@ -229,7 +238,7 @@ def principal():
     raiz = Path(args.raiz).expanduser().resolve()
     if not raiz.is_dir():
         raise Erro(f"--raiz não é uma pasta: {raiz}")
-    texto = montar(args, raiz.as_posix())
+    texto = montar(args, raiz.as_posix(), raiz)
     destino = gravar(raiz, args.nome, texto)
     print(f"Papel gravado: {destino} ({len(texto)} caracteres, perfis: {args.perfis})")
     if "\\" in texto:

@@ -55,6 +55,9 @@ maestri role write "Nome do papel" "$(cat .maestri/papeis/<arquivo>.md)"   # tex
 maestri role show "Nome do papel"
 ```
 
+Nos papéis Claude Code, `scripts/criar_papel.py` importa o `AGENTS.md` da raiz somente quando ele existe e não há `CLAUDE.md` na raiz; se houver `CLAUDE.md`, ele precisa importar o `AGENTS.md` por conta própria.
+Para papéis existentes, rode `criar_papel.py ... --aplicar` com os mesmos argumentos originais, nome exato do papel e workspace certo; abra uma sessão no papel, aprove o diálogo de importação externa se aparecer e confirme o `AGENTS.md` no contexto (`/context`) antes de contar com a regra.
+
 ## 4. Recrutar
 
 ```

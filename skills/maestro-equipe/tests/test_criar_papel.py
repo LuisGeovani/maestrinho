@@ -94,6 +94,49 @@ class TestCriarPapel(unittest.TestCase):
             self.assertIn("--effort", proc.stderr)
             self.assertIn("definido pelo Maestro em cada despacho", proc.stderr)
 
+    def _gerar_claude(self, raiz, ferramenta=None):
+        cmd = [
+            sys.executable,
+            str(SCRIPT),
+            "Cedro",
+            "--projeto",
+            "proj-teste",
+            "--raiz",
+            str(raiz),
+            "--modelo",
+            "Sonnet 5.5",
+            "--familia",
+            "Claude",
+            "--perfis",
+            "Revisor",
+        ]
+        if ferramenta:
+            cmd.extend(["--ferramenta", ferramenta])
+        proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        return (raiz / ".maestri" / "papeis" / "Cedro.md").read_text(encoding="utf-8")
+
+    def test_claude_importa_agents_md_somente_sem_claude_md_na_raiz(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            raiz = Path(tmp)
+            texto_sem = self._gerar_claude(raiz)
+            self.assertNotIn("@../../../AGENTS.md", texto_sem)
+
+            (raiz / "AGENTS.md").write_text("# Regras\n", encoding="utf-8")
+            texto_so_agents = self._gerar_claude(raiz)
+            self.assertIn("\n@../../../AGENTS.md\n", texto_so_agents)
+
+            (raiz / "CLAUDE.md").write_text("@AGENTS.md\n", encoding="utf-8")
+            texto_com_claude = self._gerar_claude(raiz)
+            self.assertNotIn("@../../../AGENTS.md", texto_com_claude)
+
+    def test_claude_antigravity_nao_importa_agents_md(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            raiz = Path(tmp)
+            (raiz / "AGENTS.md").write_text("# Regras\n", encoding="utf-8")
+            texto = self._gerar_claude(raiz, ferramenta="agy")
+            self.assertNotIn("@../../../AGENTS.md", texto)
+
 
 if __name__ == "__main__":
     unittest.main()
