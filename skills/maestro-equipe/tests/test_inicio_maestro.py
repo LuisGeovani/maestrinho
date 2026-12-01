@@ -60,6 +60,49 @@ class TestInicioMaestro(unittest.TestCase):
                 self.assertEqual(self.bash(BATCH).returncode, 2)
                 self.bash(BATCH, sessao="B").check_returncode()
 
+
+    def test_pendencias_presentes_no_contexto(self):
+        quadro = self.raiz / ".maestri" / "quadro"
+        quadro.mkdir()
+        (quadro / "pendencias.md").write_text("## Próximo\n- Revisar T1", encoding="utf-8")
+        resultado = self.hook("inicio.py", evento="SessionStart")
+        resultado.check_returncode()
+        contexto = json.loads(resultado.stdout)["hookSpecificOutput"]["additionalContext"]
+        self.assertIn("Pendências da sessão anterior:\n## Próximo\n- Revisar T1", contexto)
+
+    def test_pendencias_ausentes_e_vazias_nao_alteram_contexto(self):
+        ausente = self.hook("inicio.py", evento="SessionStart")
+        ausente.check_returncode()
+        quadro = self.raiz / ".maestri" / "quadro"
+        quadro.mkdir()
+        (quadro / "pendencias.md").write_text(" \n", encoding="utf-8")
+        vazio = self.hook("inicio.py", evento="SessionStart")
+        vazio.check_returncode()
+        self.assertEqual(json.loads(ausente.stdout), json.loads(vazio.stdout))
+        self.assertNotIn("Pendências da sessão anterior", ausente.stdout)
+
+    def test_pendencias_longas_sao_cortadas(self):
+        quadro = self.raiz / ".maestri" / "quadro"
+        quadro.mkdir()
+        arquivo = quadro / "pendencias.md"
+        for conteudo, esperado in (("".join(f"linha {i}\n" for i in range(45)), "linha 40"),
+                                    ("x" * 3100, "x" * 3001)):
+            with self.subTest(tamanho=len(conteudo)):
+                arquivo.write_text(conteudo, encoding="utf-8")
+                resultado = self.hook("inicio.py", evento="SessionStart")
+                resultado.check_returncode()
+                contexto = json.loads(resultado.stdout)["hookSpecificOutput"]["additionalContext"]
+                self.assertIn("[Pendências cortadas:", contexto)
+                self.assertNotIn(esperado, contexto)
+
+    def test_pendencias_ilegiveis_nao_impedem_hook(self):
+        quadro = self.raiz / ".maestri" / "quadro"
+        quadro.mkdir()
+        (quadro / "pendencias.md").mkdir()
+        resultado = self.hook("inicio.py", evento="SessionStart")
+        resultado.check_returncode()
+        self.assertNotIn("Pendências da sessão anterior", resultado.stdout)
+
     def test_portao_marca_somente_depois_do_inventario(self):
         for comando in (BATCH, "maestri ask Produtor mensagem", "maestri recruit X",
                         "echo tarefa > ../.maestri/despachos/X.md"):

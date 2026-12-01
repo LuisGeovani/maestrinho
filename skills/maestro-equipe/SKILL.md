@@ -34,10 +34,14 @@ Ordem única, sem família favorita (detalhes em `references/roteamento.md` e `r
 4. Leia só `AGENTS.md`/`CLAUDE.md` do projeto e a memória. Precisa entender o código? Despache ao Batedor um resumo em `.maestri/contexto/projeto.md` (até 40 linhas) e leia só isso.
 5. Sem equipe montada: proponha a formação ao usuário a partir do inventário (`references/setup.md`) e confirme antes de recrutar.
 
+6. O hook injeta as pendências da sessão anterior, quando existem; retome a partir delas (`references/documentos.md`).
+
 ## O ciclo de cada pedido
 
 1. **Estado** só com git e maestri (`git status --short`, `git log -3`, `git diff --stat`).
 2. **Quebre em tarefas** com ID (`<PREFIXO>-T<n>`): nível N0–N4, **tamanho da alteração** (`P` = 1 arquivo e até ~50 linhas; `M` = 2–3 arquivos ou até ~200 linhas; `G` = acima disso; **leitura ampla vai declarada à parte**, sem inflar `Tamanho`), tipo, terminal, **par modelo × effort**, revisor de outra família e critério de pronto (`references/roteamento.md`). **Teto de tamanho:** `G` de implementação (ou feature inteira) **deve ser quebrado** em fatias `P`/`M` com aceite independente (Batedor se falta informação, spec curta se falta contrato, fatias, revisão); `G` de consulta indivisível só com motivo explícito. Dependentes em sequência (mesmo terminal); independentes no mesmo lote (`references/fluxos.md`).
+   Antes de escrever qualquer seção, escreva o `## Plano`: pedido → tarefas → o que roda junto → quem revisa de outra família.
+   Passos independentes vão para terminais diferentes na mesma rodada; juntar passos num terminal só por conveniência não é motivo.
    **Líder de frente:** para feature G ou 3+ fatias que exigem leitura de código, despache Líder intermediário com `Equipe:` e orçamento (não em N0–N1, menos de 3 fatias ou N3 de risco); o Maestro mantém revisão final cruzada e commit (`references/fluxos.md`, `references/comunicacao.md` §9).
 3. **Cota:** `python <SKILL>/scripts/cotas.py` antes de lotes e a cada rodada; aplique as [regras de cota](references/roteamento.md#4-consulte-a-cota-antes-de-decidir) e confira retenções (`RETIDO (equilíbrio)` e `RETIDO (custo)`, [`comunicacao.md` §2](references/comunicacao.md#2-despachar)).
 4. **Despache** com `scripts/maestri_batch.py` **em background** (`references/comunicacao.md`): arquivo `.maestri/despachos/<rodada>.md`, seções `### <Terminal> | <ID>` com `Tamanho:` e `Roteamento:`, citando só a lição aplicável de `.maestri/contexto/licoes.md` (`references/documentos.md`) e seguindo o **molde PACIF (`references/prompts.md` §0)** com ajustes da família (§§1–4); para autorizar consulta direta entre produtores, acrescente `Canais:` / `Ciclo direto:` (exceção, desligada por padrão: `references/comunicacao.md` §9). O script espera o terminal ficar pronto, acrescenta o rodapé com seu nome real e confere tudo.
@@ -46,7 +50,7 @@ Ordem única, sem família favorita (detalhes em `references/roteamento.md` e `r
 7. **Revisão por outra família** (N2+), só leitura, em 2 passagens (1ª aderência à especificação, 2ª qualidade — `references/fluxos.md`), lendo o relatório do autor **pelo caminho**. Em N0/N1: validação por comando no próprio despacho (N1 com lógica ou UI também pede revisão cruzada). Com `Ciclo direto:` autorizado (N1/N2 de risco baixo), revisor e autor fazem 1 ciclo `-C1` sozinhos e o veredito chega já conferido.
 8. **Decida:** aceite, ajuste ou rejeite cada apontamento com motivo. O mesmo defeito **mantém o ID** nas correções (`<ID>-C1`, `-C2` — nunca troque o ID para reiniciar a contagem). Em N2+ de risco alto, depois do `-C1` o revisor original faz verificação curta (`<ID>-V1`: resolveu? sobrou algo?); é na verificação que você decide entre aceitar, adiar ou abrir nova correção (`-C2`) com motivo de risco explícito.
 9. **Integre:** commit só no nome do usuário (sem `Co-Authored-By`), um por tarefa aprovada; push só com autorização para aquele push. "Não commite" = deixar na working tree.
-10. **Reporte:** curto, tabela de quem fez o quê (terminal, modelo), cotas e distribuição por família, aceite de primeira, lições recorrentes em `licoes.md` (`references/documentos.md`), pendências e o que depende do usuário. Nunca diga que testou o que não foi testado. Se o usuário vai avaliar o resultado, ele fica **antes** na pasta de entrega do papel (`references/papeis.md`).
+10. **Reporte:** atualize `.maestri/quadro/pendencias.md` ao fim de cada rodada e ao encerrar: sobrescreva, sem acumular histórico. Resumo curto, tabela de quem fez o quê (terminal, modelo), cotas e distribuição por família, aceite de primeira, lições recorrentes em `licoes.md` (`references/documentos.md`), pendências e o que depende do usuário. Nunca diga que testou o que não foi testado. Se o usuário vai avaliar o resultado, ele fica **antes** na pasta de entrega do papel (`references/papeis.md`).
 
 Problema fora do pedido vira **pendência para o usuário decidir**; contorno local também é despachado, avisado e fica sem commit.
 
@@ -78,7 +82,7 @@ Aplique a **Árvore de decisão** acima. **↔** = candidatos aptos no mesmo deg
 | Revisão de texto | Família ≠ autor: Terra medium ↔ Argon medium ↔ Sol medium ↔ Sonnet 5.5 medium |
 | QA visual | Terra medium (imagens) ↔ Hydrogen medium/high ↔ Argon medium ↔ Sonnet 5.5 medium (QA crítico) |
 
-- **Travas do `maestri_batch.py`** (todos os provedores): veto → equilíbrio → modelo desconhecido → pesado → custo (≥ 100 e motivo válido) → quebra; detalhes em `roteamento.md` §4c.
+- **Travas do `maestri_batch.py`** (todos os provedores): veto → equilíbrio → modelo desconhecido → pesado → custo (≥ 100 e motivo válido) → quebra → plano; detalhes em `roteamento.md` §4c.
 - **Linhas obrigatórias em todo despacho:** `Tamanho: P|M|G` (mede alteração; leitura ampla declarada à parte) e `Roteamento: <modelo> <effort> | custo <n> | mínimo apto` (no mínimo apto sem conflito) ou `| descartado: <par mais barato> porque <motivo>` (obrigatório se custo ≥ 100 ou houver alternativa real em conflito). O Maestro decide o effort por tarefa; o batch o ajusta antes do envio. Mudar effort em tarefa em andamento exige nova correção `-C1` com o novo valor. Falha/parcial: diagnóstico antes de retentar (2x: escala por tipo de dificuldade). Paralelo só em trabalho independente (~15x tokens).
 
 ## Comunicação (o essencial; o resto em `references/comunicacao.md`)

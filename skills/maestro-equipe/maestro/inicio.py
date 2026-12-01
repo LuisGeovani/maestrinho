@@ -27,6 +27,23 @@ def marcador(chamada, projeto):
     return projeto / ".maestri" / "sessoes-maestro" / chave
 
 
+def pendencias(projeto):
+    try:
+        texto = (projeto / ".maestri" / "quadro" / "pendencias.md").read_text(
+            encoding="utf-8", errors="replace"
+        )
+    except (OSError, ValueError):
+        return ""
+    if not texto.strip():
+        return ""
+    linhas = texto.splitlines(keepends=True)
+    limitado = "".join(linhas[:40])
+    cortado = len(linhas) > 40 or len(limitado) > 3000
+    limitado = limitado[:3000].rstrip()
+    aviso = "\n[Pendências cortadas: limite de 40 linhas ou 3000 caracteres.]" if cortado else ""
+    return "\n\nPendências da sessão anterior:\n" + limitado + aviso
+
+
 def main():
     chamada = json.loads(sys.stdin.buffer.read().decode("utf-8"))
     projeto = raiz(chamada.get("cwd") or Path.cwd())
@@ -37,13 +54,15 @@ def main():
         "Início de sessão (sempre, antes do primeiro pedido)\n"
         "1. Carregue a skill `maestro-equipe`.\n"
         f"2. Rode `{COMANDO}` (scripts/inventario.py).\n"
-        "3. Rode `maestri list` e leia a formação em `.maestri/equipe.md`."
+        "3. Rode `maestri list` e leia a formação em `.maestri/equipe.md`.\n"
+        "Antes de cada despacho: escreva o `## Plano` no arquivo da rodada (tarefas, paralelo, revisão por outra família); o batch retém sem ele."
     )
     if (projeto / "graphify-out").is_dir():
         contexto += (
             '\nPara localizar um arquivo ou conceito, use `graphify query "<termo>"` '
             '(somente leitura do grafo). Os despachos devem mandar os produtores usar o graphify.'
         )
+    contexto += pendencias(projeto)
     print(json.dumps({"hookSpecificOutput": {
         "hookEventName": "SessionStart", "additionalContext": contexto,
     }}))

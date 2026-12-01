@@ -28,6 +28,21 @@ Cota no início: <saída curta do cotas.py>
   Pronto quando: <critério verificável>
 ```
 
+## Pendências de retomada (`.maestri/quadro/pendencias.md`; só o Maestro escreve)
+
+Complementa o quadro da rodada: mantenha até 30 linhas, sobrescrevendo ao fim de cada rodada e ao encerrar, sem histórico. O hook de início injeta o conteúdo para retomar o trabalho; limita a 40 linhas e 3000 caracteres e avisa quando corta. Use as quatro seções, com itens curtos:
+
+```markdown
+## Em andamento
+- <rodada> · <ID> · <terminal> · <o que espera>
+## Revisar/integrar
+- <ID> · <próximo passo>
+## Decisão do usuário
+- <pergunta curta>
+## Próximo
+- <1–3 itens>
+```
+
 ## Despacho (`.maestri/despachos/<rodada>.md`, molde PACIF — `prompts.md` §0)
 
 ```markdown
