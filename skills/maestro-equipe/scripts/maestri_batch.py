@@ -90,6 +90,8 @@ RE_PRESET_FORMACAO = re.compile(r"^(.+?)\s*\(preset\s+([^)+]+)(?:\s*\+\s*`--comm
 RE_CONTA_FORMACAO = re.compile(r'\bconta\s*[:=]?\s*(?:"([^"]+)"|([^\s),;|]+))', re.I)
 RE_CONTA_LIST = re.compile(r'\baccount\s*:\s*(?:"([^"]+)"|([^,|\s]+))', re.I)
 RE_MOTIVO_POOL = re.compile(r"^Motivo pool:\s*(\S.*)", re.I)
+RE_MOTIVO_TAREFA = re.compile(r"^\s*(Motivo):\s*(\S.*)", re.I)
+RE_PRONTO_LITERAL = re.compile(r"^\s*(Pronto quando|Aceite|Valide com):\s*(\S.*)", re.I)
 RE_TAMANHO = re.compile(r"^Tamanho:\s*([PMG])(?:\s|$)", re.I)
 RE_INDIVISIVEL = re.compile(r"^Indivisível:\s*\S", re.I)
 RE_ROTEAMENTO = re.compile(r"^Roteamento:\s*(\S.*)", re.I)
@@ -771,19 +773,7 @@ def motivo_eh_fraco(motivo):
     return any(raiz in texto for raiz in fracos) and not any(raiz in texto for raiz in fortes)
 
 
-def avaliar_plano(plano, secoes):
-    """Valida o plano das autorias e das filas por terminal."""
-    autorias = [s for s in secoes if secao_eh_autoria(s.get("id", ""))]
-    terminais = {s["agente"].casefold() for s in secoes}
-    tem_fila = len(terminais) < len(secoes)
-    if not autorias and not plano and not tem_fila:
-        return []
-    if not plano or not re.match(r"^\s*##\s+Plano\b", plano, re.I):
-        if tem_fila:
-            return ["RETIDO (plano): terminal repetido; use terminal livre ou declare a dependência "
-                    "em 'Sequência:' no bloco '## Plano'"]
-        return ["RETIDO (plano): falta o bloco '## Plano' antes da primeira seção '### '"]
-
+def campos_do_plano(plano):
     campos = {}
     for linha in plano.splitlines()[1:]:
         m = re.match(r"^\s*([A-Za-zÀ-ÿ]+)\s*:\s*(.*)$", linha)
@@ -797,12 +787,10 @@ def avaliar_plano(plano, secoes):
             else:
                 campos[chave] = valor
 
-    faltando = [nome for nome, chave in (("Pedido:", "pedido"), ("Tarefas:", "tarefas"), ("Conjunto:", "conjunto"))
-                if not str(campos.get(chave, "")).strip()]
-    if faltando:
-        return [f"RETIDO (plano): falta {', '.join(faltando)} no bloco '## Plano'"]
+    return campos
 
-    tarefas_bruto = str(campos["tarefas"])
+
+def tarefas_do_plano(tarefas_bruto):
     tarefas_ids, tarefas_tipos, tarefas_familias = [], {}, {}
     for item in re.split(r",\s*(?![^(]*\))", tarefas_bruto):
         item = item.strip()
@@ -817,6 +805,28 @@ def avaliar_plano(plano, secoes):
             tarefas_tipos[chave] = detalhes[0]
             if len(detalhes) >= 3:
                 tarefas_familias[chave] = detalhes[2]
+    return tarefas_ids, tarefas_tipos, tarefas_familias
+
+
+def avaliar_plano(plano, secoes):
+    """Valida o plano das autorias e das filas por terminal."""
+    autorias = [s for s in secoes if secao_eh_autoria(s.get("id", ""))]
+    terminais = {s["agente"].casefold() for s in secoes}
+    tem_fila = len(terminais) < len(secoes)
+    if not autorias and not plano and not tem_fila:
+        return []
+    if not plano or not re.match(r"^\s*##\s+Plano\b", plano, re.I):
+        if tem_fila:
+            return ["RETIDO (plano): terminal repetido; use terminal livre ou declare a dependência "
+                    "em 'Sequência:' no bloco '## Plano'"]
+        return ["RETIDO (plano): falta o bloco '## Plano' antes da primeira seção '### '"]
+    campos = campos_do_plano(plano)
+    faltando = [nome for nome, chave in (("Pedido:", "pedido"), ("Tarefas:", "tarefas"), ("Conjunto:", "conjunto"))
+                if not str(campos.get(chave, "")).strip()]
+    if faltando:
+        return [f"RETIDO (plano): falta {', '.join(faltando)} no bloco '## Plano'"]
+
+    tarefas_ids, tarefas_tipos, tarefas_familias = tarefas_do_plano(campos["tarefas"])
     tarefas_cf = {t.casefold() for t in tarefas_ids}
 
     for s in secoes:
@@ -902,14 +912,14 @@ def ler_despacho(texto):
     return "\n".join(comum).strip(), secoes
 
 
-def campos_do_despacho(secao):
+def campos_do_despacho(secao, padrao=RE_CAMPO_DESPACHO):
     cerca = None
     for linha in secao["linhas"]:
         marca = re.match(r"^\s*(`{3,}|~{3,})", linha)
         if marca and (not cerca or marca[1].startswith(cerca)):
             cerca = None if cerca else marca[1]
             continue
-        campo = None if cerca else RE_CAMPO_DESPACHO.fullmatch(linha)
+        campo = None if cerca else padrao.fullmatch(linha)
         if campo:
             yield campo[1], campo[2].strip()
 
@@ -1651,7 +1661,7 @@ def contar_itens_acao(linhas):
     trecho = []
     for linha in linhas[inicio:]:
         if re.match(
-            r"^\s*(?:Aceite e prova:|Pronto quando:|Valide com:|Contexto:|Intenção:|Formato:|---\s*$)",
+            r"^\s*(?:Aceite:|Aceite e prova:|Pronto quando:|Valide com:|Contexto:|Intenção:|Formato:|---\s*$)",
             linha,
             re.I,
         ):
@@ -1875,7 +1885,7 @@ def familias_do_pool(nome, cota):
 
 
 def avaliar_equilibrio(exe, formacao, secoes, pools, resumo_custos=None, contas=None, agentes_maestri=None,
-                      *, orcamento_sub=None, familias_formacao=None):
+                      *, orcamento_sub=None, familias_formacao=None, exigir_pronto=False, tipos_tarefa=None):
     plano_claude = next((p["plano"].title() for p in pools
                          if p["via_claude"] == "Claude Code" and p["plano"]), "")
     medidores = dict.fromkeys(p["medidor"] for p in pools if p["provedor"].casefold() == "antigravity")
@@ -1916,6 +1926,12 @@ def avaliar_equilibrio(exe, formacao, secoes, pools, resumo_custos=None, contas=
         familia, pool, modelo_nome = destino(agente)
         motivo = next((m.group(1).strip() for linha in secao["linhas"] if (m := RE_MOTIVO_POOL.match(linha))), None)
         tamanho, roteamento, effort_nome, degrau, custo = custo_e_degrau(secao, modelo_nome)
+        justificativa_valida = bool(roteamento and RE_JUSTIFICATIVA_CUSTO.search(roteamento))
+        tipo = (tipos_tarefa or {}).get(ident.casefold())
+        if tipo in ("leitura", "coleta", "script", "pesquisa") and degrau != "básico" and not (
+            motivo or justificativa_valida or any(campos_do_despacho(secao, RE_MOTIVO_TAREFA))
+        ):
+            print(f"aviso: {agente} | {ident}: {tipo} no degrau {degrau} sem justificativa; considere o Batedor")
         if tamanho is None:
             tamanho = "M"
             print(f"aviso: {agente} | {ident}: sem 'Tamanho: P|M|G' (usando M)")
@@ -1955,7 +1971,7 @@ def avaliar_equilibrio(exe, formacao, secoes, pools, resumo_custos=None, contas=
         autor_campo = campos.get("autor")
         if autor is None and "autor" in campos:
             if secao_e_revisao(secao):
-                autor = autor_campo
+                autor = re.split(r"[\s(]", autor_campo, maxsplit=1)[0]
             else:
                 print(f"aviso: Autor: ignorado em {ident} (só vale em revisão)")
         if autor and agentes_maestri is not None:
@@ -2003,7 +2019,6 @@ def avaliar_equilibrio(exe, formacao, secoes, pools, resumo_custos=None, contas=
             )
             continue
         motivo_descartado = RE_MOTIVO_DESCARTADO.search(roteamento or "")
-        justificativa_valida = bool(roteamento and RE_JUSTIFICATIVA_CUSTO.search(roteamento))
         if custo is not None and custo >= LIMIAR_CUSTO and justificativa_valida and motivo_descartado:
             if motivo_eh_fraco(motivo_descartado.group("motivo")):
                 retencoes.append(
@@ -2035,6 +2050,9 @@ def avaliar_equilibrio(exe, formacao, secoes, pools, resumo_custos=None, contas=
             )
             continue
         if retida:
+            continue
+        if exigir_pronto and orcamento_sub is None and not any(campos_do_despacho(secao, RE_PRONTO_LITERAL)):
+            retencoes.append(f"RETIDO (pronto): {agente} | {ident} sem critério de pronto literal")
             continue
         aceitas[chave] = (ident, familia, pool, motivo or "", custo, tamanho, uso_pool, degrau)
     autorias = [dados[1] for dados in aceitas.values() if secao_eh_autoria(dados[0])]
@@ -2435,9 +2453,11 @@ def despachar(args, raiz, alertas):
             continue
         equipes[chave] = equipe
     validas = [s for s in secoes if s["chave"] not in bloqueios]
+    _, tipos_tarefa, _ = tarefas_do_plano(campos_do_plano(plano).get("tarefas", ""))
     aceitas, retencoes = avaliar_equilibrio(
         exe, formacao, validas, pools, resumo_custos=custos_todas, contas=contas,
         agentes_maestri=agentes, orcamento_sub=orcamento_sub, familias_formacao=familias_formacao,
+        exigir_pronto=not args.sem_rodape, tipos_tarefa=tipos_tarefa,
     )
     if not args.sem_rodape and orcamento_sub is None:
         retencoes_plano = avaliar_plano(plano, secoes)
@@ -2465,7 +2485,8 @@ def despachar(args, raiz, alertas):
         except ValueError as exc:
             bloqueios[chave] = str(exc)
             continue
-        avisar_criterios(exe, agente, s["id"], corpo, ferramentas.get(agente), agente in conectados)
+        if args.sem_rodape or orcamento_sub is not None:
+            avisar_criterios(exe, agente, s["id"], corpo, ferramentas.get(agente), agente in conectados)
         rodape = RODAPE
         if tem_graphify:
             rodape = rodape.replace(

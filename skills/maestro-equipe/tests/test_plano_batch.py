@@ -37,18 +37,18 @@ class TestPlanoBatch(unittest.TestCase):
 
     def test_retem_cada_motivo_de_plano(self):
         casos = [
-            ("sem_bloco", "### Autor | T1\nTamanho: P\nRoteamento: Sol low\nFazer.\n", "falta o bloco '## Plano'"),
-            ("sem_pedido", "## Plano\nTarefas: T1 (autoria, Autor, GPT)\nÚnica: x\nConjunto: x\n### Autor | T1\nTamanho: P\nRoteamento: Sol low\nFazer.\n", "falta Pedido:"),
-            ("sem_tarefas", "## Plano\nPedido: p\nConjunto: x\n### Autor | T1\nTamanho: P\nRoteamento: Sol low\nFazer.\n", "falta Tarefas:"),
-            ("sem_conjunto", "## Plano\nPedido: p\nTarefas: T1 (autoria, Autor, GPT)\nÚnica: x\n### Autor | T1\nTamanho: P\nRoteamento: Sol low\nFazer.\n", "falta Conjunto:"),
-            ("secao_fora_tarefas", "## Plano\nPedido: p\nTarefas: T1 (autoria, Autor, GPT)\nÚnica: x\nConjunto: x\n### Autor | T1\nTamanho: P\nRoteamento: Sol low\nFazer.\n### Outro | T2\nTamanho: P\nRoteamento: Sol low\nFazer.\n", "seção T2 não aparece em Tarefas:"),
-            ("paralelo_ausente", "## Plano\nPedido: p\nTarefas: T1 (autoria, Autor, GPT), T2 (autoria, Outro, GPT)\nParalelo: T1, T9\nConjunto: x\n### Autor | T1\nTamanho: P\nRoteamento: Sol low\nFazer.\n", "ID T9 em Paralelo: não é seção"),
-            ("paralelo_mesmo_terminal", "## Plano\nPedido: p\nTarefas: T1 (autoria, Autor, GPT), T2 (autoria, Autor, GPT)\nParalelo: T1, T2\nConjunto: x\n### Autor | T1\nTamanho: P\nRoteamento: Sol low\nFazer.\n### Autor | T2\nTamanho: P\nRoteamento: Sol low\nFazer.\n", "usam o mesmo terminal"),
-            ("unica_obrigatoria", "## Plano\nPedido: p\nTarefas: T1 (autoria, Autor, GPT)\nConjunto: x\n### Autor | T1\nTamanho: P\nRoteamento: Sol low\nFazer.\n", "exige 'Única: <motivo>'"),
-            ("unica_id_duplicado", "## Plano\nPedido: p\nTarefas: T1 (autoria, Autor, GPT), t1 (autoria, Autor, GPT)\nConjunto: x\n### Autor | T1\nTamanho: P\nRoteamento: Sol low\nFazer.\n", "exige 'Única: <motivo>'"),
-            ("m_sem_revisao", "## Plano\nPedido: p\nTarefas: T1 (autoria, Autor, GPT)\nÚnica: só uma\nConjunto: x\n### Autor | T1\nTamanho: M\nRoteamento: Sol low\nFazer.\n", "T1 (Tamanho M) exige 'T1-R'"),
-            ("m_revisao_como_autoria", "## Plano\nPedido: p\nTarefas: T1 (autoria, Autor, GPT), T1-R (autoria, Autor, GPT)\nConjunto: x\n### Autor | T1\nTamanho: M\nRoteamento: Sol low\nFazer.\n", "T1 (Tamanho M) exige 'T1-R' (revisão)"),
-            ("g_sem_revisao", "## Plano\nPedido: p\nTarefas: T1 (autoria, Autor, GPT)\nÚnica: só uma\nConjunto: x\n### Autor | T1\nTamanho: G\nIndivisível: consulta única\nRoteamento: Sol low\nFazer.\n", "T1 (Tamanho G) exige 'T1-R'"),
+            ("sem_bloco", "### Autor | T1\nPronto quando: teste concluido.\nTamanho: P\nRoteamento: Sol low\nFazer.\n", "falta o bloco '## Plano'"),
+            ("sem_pedido", "## Plano\nTarefas: T1 (autoria, Autor, GPT)\nÚnica: x\nConjunto: x\n### Autor | T1\nPronto quando: teste concluido.\nTamanho: P\nRoteamento: Sol low\nFazer.\n", "falta Pedido:"),
+            ("sem_tarefas", "## Plano\nPedido: p\nConjunto: x\n### Autor | T1\nPronto quando: teste concluido.\nTamanho: P\nRoteamento: Sol low\nFazer.\n", "falta Tarefas:"),
+            ("sem_conjunto", "## Plano\nPedido: p\nTarefas: T1 (autoria, Autor, GPT)\nÚnica: x\n### Autor | T1\nPronto quando: teste concluido.\nTamanho: P\nRoteamento: Sol low\nFazer.\n", "falta Conjunto:"),
+            ("secao_fora_tarefas", "## Plano\nPedido: p\nTarefas: T1 (autoria, Autor, GPT)\nÚnica: x\nConjunto: x\n### Autor | T1\nPronto quando: teste concluido.\nTamanho: P\nRoteamento: Sol low\nFazer.\n### Outro | T2\nPronto quando: teste concluido.\nTamanho: P\nRoteamento: Sol low\nFazer.\n", "seção T2 não aparece em Tarefas:"),
+            ("paralelo_ausente", "## Plano\nPedido: p\nTarefas: T1 (autoria, Autor, GPT), T2 (autoria, Outro, GPT)\nParalelo: T1, T9\nConjunto: x\n### Autor | T1\nPronto quando: teste concluido.\nTamanho: P\nRoteamento: Sol low\nFazer.\n", "ID T9 em Paralelo: não é seção"),
+            ("paralelo_mesmo_terminal", "## Plano\nPedido: p\nTarefas: T1 (autoria, Autor, GPT), T2 (autoria, Autor, GPT)\nParalelo: T1, T2\nConjunto: x\n### Autor | T1\nPronto quando: teste concluido.\nTamanho: P\nRoteamento: Sol low\nFazer.\n### Autor | T2\nPronto quando: teste concluido.\nTamanho: P\nRoteamento: Sol low\nFazer.\n", "usam o mesmo terminal"),
+            ("unica_obrigatoria", "## Plano\nPedido: p\nTarefas: T1 (autoria, Autor, GPT)\nConjunto: x\n### Autor | T1\nPronto quando: teste concluido.\nTamanho: P\nRoteamento: Sol low\nFazer.\n", "exige 'Única: <motivo>'"),
+            ("unica_id_duplicado", "## Plano\nPedido: p\nTarefas: T1 (autoria, Autor, GPT), t1 (autoria, Autor, GPT)\nConjunto: x\n### Autor | T1\nPronto quando: teste concluido.\nTamanho: P\nRoteamento: Sol low\nFazer.\n", "exige 'Única: <motivo>'"),
+            ("m_sem_revisao", "## Plano\nPedido: p\nTarefas: T1 (autoria, Autor, GPT)\nÚnica: só uma\nConjunto: x\n### Autor | T1\nPronto quando: teste concluido.\nTamanho: M\nRoteamento: Sol low\nFazer.\n", "T1 (Tamanho M) exige 'T1-R'"),
+            ("m_revisao_como_autoria", "## Plano\nPedido: p\nTarefas: T1 (autoria, Autor, GPT), T1-R (autoria, Autor, GPT)\nConjunto: x\n### Autor | T1\nPronto quando: teste concluido.\nTamanho: M\nRoteamento: Sol low\nFazer.\n", "T1 (Tamanho M) exige 'T1-R' (revisão)"),
+            ("g_sem_revisao", "## Plano\nPedido: p\nTarefas: T1 (autoria, Autor, GPT)\nÚnica: só uma\nConjunto: x\n### Autor | T1\nPronto quando: teste concluido.\nTamanho: G\nIndivisível: consulta única\nRoteamento: Sol low\nFazer.\n", "T1 (Tamanho G) exige 'T1-R'"),
         ]
         for nome, texto, esperado in casos:
             with self.subTest(caso=nome):
@@ -66,8 +66,8 @@ class TestPlanoBatch(unittest.TestCase):
             "Paralelo: T1, T2\n"
             "Sequência: T1-R depois de T1 porque revisa\n"
             "Conjunto: GPT escreve, Gemini revisa\n"
-            "### Autor | T1\nTamanho: M\nRoteamento: Sol low\nFazer parte 1.\n"
-            "### Outro | T2\nTamanho: P\nRoteamento: Sol low\nFazer parte 2.\n"
+            "### Autor | T1\nPronto quando: teste concluido.\nTamanho: M\nRoteamento: Sol low\nFazer parte 1.\n"
+            "### Outro | T2\nPronto quando: teste concluido.\nTamanho: P\nRoteamento: Sol low\nFazer parte 2.\n"
         )
         codigo, saida = self.rodar(texto)
         self.assertEqual(codigo, 0)
@@ -80,8 +80,8 @@ class TestPlanoBatch(unittest.TestCase):
 
     def test_rodada_so_revisao_ou_correcao_passa_sem_plano(self):
         texto = (
-            "### Autor | T1-R\nTamanho: P\nRoteamento: Sol low\nRevisar T1.\n"
-            "### Outro | T2-C1\nTamanho: P\nRoteamento: Sol low\nCorrigir T2.\n"
+            "### Autor | T1-R\nPronto quando: teste concluido.\nTamanho: P\nRoteamento: Sol low\nRevisar T1.\n"
+            "### Outro | T2-C1\nPronto quando: teste concluido.\nTamanho: P\nRoteamento: Sol low\nCorrigir T2.\n"
         )
         codigo, saida = self.rodar(texto)
         self.assertEqual(codigo, 0)
@@ -103,8 +103,8 @@ class TestPlanoBatch(unittest.TestCase):
                     "## Plano\nPedido: etapas\n"
                     "Tarefas: T1 (autoria, Autor, GPT), T2 (autoria, Autor, GPT)\n"
                     f"{sequencia}Conjunto: etapas\n"
-                    "### Autor | T1\nTamanho: P\nRoteamento: Sol low\nGerar saída.\n"
-                    "### Autor | T2\nTamanho: P\nRoteamento: Sol low\nUsar saída.\n"
+                    "### Autor | T1\nPronto quando: teste concluido.\nTamanho: P\nRoteamento: Sol low\nGerar saída.\n"
+                    "### Autor | T2\nPronto quando: teste concluido.\nTamanho: P\nRoteamento: Sol low\nUsar saída.\n"
                 )
                 self.assertEqual("RETIDO (plano)" in saida, retido)
                 if retido:
@@ -121,7 +121,7 @@ class TestPlanoBatch(unittest.TestCase):
                 _, saida = self.rodar(
                     "## Plano\nPedido: p\nTarefas: T1 (autoria, Autor, GPT)\n"
                     f"Única: {motivo}\nConjunto: x\n"
-                    "### Autor | T1\nTamanho: P\nRoteamento: Sol low\nFazer.\n"
+                    "### Autor | T1\nPronto quando: teste concluido.\nTamanho: P\nRoteamento: Sol low\nFazer.\n"
                 )
                 self.assertEqual("motivo fraco em Única:" in saida, retido)
                 self.assertEqual("===== Autor" in saida, not retido)
@@ -135,7 +135,7 @@ class TestPlanoBatch(unittest.TestCase):
                 _, saida = self.rodar(
                     "## Plano\nPedido: p\n"
                     f"Tarefas: T1 (autoria, Autor, {autor}), T1-R2 (revisão, Outro, {revisor})\n"
-                    "Conjunto: x\n### Autor | T1\nTamanho: P\nRoteamento: Sol low\nFazer.\n"
+                    "Conjunto: x\n### Autor | T1\nPronto quando: teste concluido.\nTamanho: P\nRoteamento: Sol low\nFazer.\n"
                 )
                 self.assertEqual("RETIDO (plano)" in saida, retido)
                 self.assertEqual("aviso: plano: falta declarar a família" in saida, aviso)
@@ -147,7 +147,7 @@ class TestPlanoBatch(unittest.TestCase):
                 _, saida = self.rodar(
                     "## Plano\nPedido: p\nTarefas: T1 (autoria, Autor, GPT)\n"
                     f"{livres}Única: ajuste em um arquivo\nConjunto: x\n"
-                    "### Autor | T1\nTamanho: P\nRoteamento: Sol low\nFazer.\n"
+                    "### Autor | T1\nPronto quando: teste concluido.\nTamanho: P\nRoteamento: Sol low\nFazer.\n"
                 )
                 self.assertNotIn("RETIDO (plano)", saida)
                 self.assertIn("===== Autor", saida)
@@ -177,7 +177,7 @@ class TestPlanoBatch(unittest.TestCase):
         unica = (
             "## Plano\nPedido: ajuste único\nTarefas: T1 (autoria, Autor, GPT)\n"
             "Única: alteração em um arquivo pequeno\nConjunto: revisão depois\n"
-            "### Autor | T1\nTamanho: P\nRoteamento: Sol low\nAjustar.\n"
+            "### Autor | T1\nPronto quando: teste concluido.\nTamanho: P\nRoteamento: Sol low\nAjustar.\n"
         )
         codigo, saida = self.rodar(unica)
         self.assertEqual(codigo, 0)
@@ -202,7 +202,7 @@ class TestPlanoBatch(unittest.TestCase):
         self.assertNotIn("## Plano", restante)
 
     def test_ordem_das_travas_plano_vem_depois_das_existentes(self):
-        texto = "### Autor | T1\nTamanho: P\nRoteamento: ModeloInventado low\nFazer.\n"
+        texto = "### Autor | T1\nPronto quando: teste concluido.\nTamanho: P\nRoteamento: ModeloInventado low\nFazer.\n"
         codigo, saida = self.rodar(texto)
         self.assertEqual(codigo, 0)
         self.assertIn("RETIDO (modelo desconhecido)", saida)

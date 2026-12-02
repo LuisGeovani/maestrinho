@@ -32,25 +32,32 @@ Pedido: teste de equilíbrio do lote
 Tarefas: T1 (autoria, Tocha, Claude), T1-R (revisão, Prumo, GPT), T2 (autoria, Vela, Claude), T2-R (revisão, Prumo, GPT), T3 (autoria, Prumo, GPT), T3-R (revisão, Malho, Gemini), T4 (autoria, Malho, Gemini), T4-R (revisão, Prumo, GPT), T5 (autoria, Ferro, Gemini), T5-R (revisão, Prumo, GPT), T6 (autoria, Pavio, aberto), T6-R (revisão, Prumo, GPT), T7 (autoria, Ausente, Claude), T7-R (revisão, Prumo, GPT)
 Conjunto: cada seção M tem revisão cruzada prevista
 ### Tocha | T1
+Pronto quando: teste concluido.
 Faça o teste.
 Roteamento: Sonnet medium | descartado: Luna high porque integra o fluxo de teste.
 ### Vela | T2
+Pronto quando: teste concluido.
 Faça o teste.
 mOTIVO Pool: Precisa deste pool.
 Roteamento: Sonnet medium | descartado: Luna high porque integra o fluxo de teste.
 ### Prumo | T3
+Pronto quando: teste concluido.
 Valide com: python -m unittest
 Roteamento: Sol medium | descartado: Luna high porque integra o fluxo de teste.
 ### Malho | T4
+Pronto quando: teste concluido.
 Faça o teste.
 Roteamento: Hydrogen high | descartado: Luna high porque integra o fluxo de teste.
 ### Ferro | T5
+Pronto quando: teste concluido.
 Faça o teste.
 Roteamento: Argon high | descartado: Luna high porque integra o fluxo de teste.
 ### Pavio | T6
+Pronto quando: teste concluido.
 Faça o teste.
 Roteamento: deepseek-v4.1-flash-free low | descartado: Luna high porque integra o fluxo de teste.
 ### Ausente | T7
+Pronto quando: teste concluido.
 Faça o teste.
 Roteamento: Sonnet medium | descartado: Luna high porque integra o fluxo de teste.
 """
@@ -534,7 +541,7 @@ class TestEquilibrio(unittest.TestCase):
         self.cotas_do_caso()
         self.despacho.write_text(
             "## Plano\nPedido: espera\nTarefas: T3 (autoria, Prumo, GPT)\nÚnica: teste\nConjunto: teste\n"
-            "### Prumo | T3\nTamanho: P\nRoteamento: Sol medium\n",
+            "### Prumo | T3\nPronto quando: teste concluido.\nTamanho: P\nRoteamento: Sol medium\n",
             encoding="utf-8",
         )
 
@@ -590,7 +597,7 @@ class TestEquilibrio(unittest.TestCase):
             self.skipTest("relatório local ECO-T1-R.md ausente")
         self.cotas_do_caso()
         self.despacho.write_text(
-            "### Prumo | ECO-T1-R\nTamanho: M\nConfira.\n"
+            "### Prumo | ECO-T1-R\nTamanho: M\nConfira.\nPronto quando: relatório com veredito.\n"
             "Roteamento: Sol medium | descartado: Luna high porque integra o teste.\n",
             encoding="utf-8",
         )
@@ -911,7 +918,7 @@ class TestEquilibrio(unittest.TestCase):
             "## Plano\nPedido: custo\nTarefas: A1 (autoria, Astra, GPT), A1-R (revisão, Hydrogen, Gemini), H1 (autoria, Hydrogen, Gemini)\nConjunto: teste\n"
             "### Astra | A1\nTamanho: M\nRoteamento: Astra high\nValide com: pytest\n"
             "Pesado: escalada — fixture de teste da trava de custo.\n"
-            "### Hydrogen | H1\nTamanho: P\nRoteamento: Hydrogen high\n",
+            "### Hydrogen | H1\nTamanho: P\nRoteamento: Hydrogen high\nPronto quando: teste concluído.\n",
             encoding="utf-8",
         )
         codigo, saida, _, enviar = self.rodar_lote("--mostrar")

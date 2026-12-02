@@ -40,7 +40,7 @@ class TestGraphifyRodape(unittest.TestCase):
             (raiz / "teste.md").write_text(
                 "## Plano\nPedido: teste\nTarefas: G-1 (autoria, Autor, GPT), G-1-R (revisão, Revisor, Gemini)\n"
                 "Única: teste\nConjunto: teste\n"
-                "### Autor | G-1\nRoteamento: Sol low\nFazer algo.\n",
+                "### Autor | G-1\nPronto quando: teste concluido.\nRoteamento: Sol low\nFazer algo.\n",
                 encoding="utf-8",
             )
 
@@ -65,7 +65,7 @@ class TestGraphifyRodape(unittest.TestCase):
             (raiz / "teste.md").write_text(
                 "## Plano\nPedido: teste\nTarefas: G-2 (autoria, Autor, GPT), G-2-R (revisão, Revisor, Gemini)\n"
                 "Única: teste\nConjunto: teste\n"
-                "### Autor | G-2\nRoteamento: Sol low\nFazer algo.\n",
+                "### Autor | G-2\nPronto quando: teste concluido.\nRoteamento: Sol low\nFazer algo.\n",
                 encoding="utf-8",
             )
 
@@ -85,7 +85,7 @@ class TestGraphifyRodape(unittest.TestCase):
             (raiz / "teste.md").write_text(
                 "## Plano\nPedido: teste\nTarefas: G-3 (autoria, Autor, GPT), G-3-R (revisão, Revisor, Gemini)\n"
                 "Única: teste\nConjunto: teste\n"
-                "### Autor | G-3\nRoteamento: Sol low\nFazer algo.\n",
+                "### Autor | G-3\nPronto quando: teste concluido.\nRoteamento: Sol low\nFazer algo.\n",
                 encoding="utf-8",
             )
 
@@ -103,7 +103,7 @@ class TestGraphifyRodape(unittest.TestCase):
             (raiz / "teste.md").write_text(
                 "## Plano\nPedido: teste\nTarefas: G-4 (autoria, Autor, GPT), G-4-R (revisão, Revisor, Gemini)\n"
                 "Única: teste\nConjunto: teste\n"
-                "### Autor | G-4\nRoteamento: Sol low\nFazer algo.\n",
+                "### Autor | G-4\nPronto quando: teste concluido.\nRoteamento: Sol low\nFazer algo.\n",
                 encoding="utf-8",
             )
 

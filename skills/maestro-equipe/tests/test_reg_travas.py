@@ -11,7 +11,7 @@ import maestri_batch as batch
 
 
 class TestTravasReg(unittest.TestCase):
-    def avaliar(self, texto, *, modelo="luna", agentes=None, pools=None):
+    def avaliar(self, texto, *, modelo="luna", agentes=None, pools=None, **opcoes):
         _, secoes = batch.ler_despacho(texto)
         saida = io.StringIO()
 
@@ -22,9 +22,61 @@ class TestTravasReg(unittest.TestCase):
 
         with patch.object(batch, "destino_do_agente", side_effect=destino), redirect_stdout(saida):
             aceitas, retidas = batch.avaliar_equilibrio(
-                None, {}, secoes, pools or [], agentes_maestri=agentes
+                None, {}, secoes, pools or [], agentes_maestri=agentes, **opcoes
             )
         return aceitas, retidas, saida.getvalue()
+
+    def test_pronto_exige_campo_literal_na_secao(self):
+        prefixo = "### Luna | T1\nTamanho: P\nRoteamento: Luna high\n"
+        for campo in ("Pronto quando: teste passa", "Aceite: relatório gravado", "Valide com: python -V"):
+            with self.subTest(campo=campo):
+                aceitas, retidas, _ = self.avaliar(prefixo + campo, exigir_pronto=True)
+                self.assertIn("Luna", aceitas)
+                self.assertEqual(retidas, [])
+        for campo in ("", "Aceite:   ", "Ação: use Pronto quando: X", "```md\nPronto quando: X\n```"):
+            with self.subTest(campo=campo):
+                aceitas, retidas, _ = self.avaliar(prefixo + campo, exigir_pronto=True)
+                self.assertEqual(aceitas, {})
+                self.assertEqual(retidas, ["RETIDO (pronto): Luna | T1 sem critério de pronto literal"])
+        for opcoes in ({}, {"exigir_pronto": True, "orcamento_sub": 20}):
+            with self.subTest(opcoes=opcoes):
+                aceitas, retidas, _ = self.avaliar(prefixo, **opcoes)
+                self.assertIn("Luna", aceitas)
+                self.assertEqual(retidas, [])
+
+    def test_batedor_avisa_somente_acima_do_basico_sem_justificativa(self):
+        for tipo, rota, adicional, esperado in (
+            ("leitura", "Sol low", "", True),
+            ("coleta", "Sol low", "", True),
+            ("script", "Sol low", "", True),
+            ("pesquisa", "Sol low", "", True),
+            ("pesquisa", "Luna low", "", False),
+            ("pesquisa", "Sol low", "Motivo pool: acesso exclusivo\n", False),
+            ("pesquisa", "Sol low", "Motivo: leitura com shell\n", False),
+            ("pesquisa", "Sol low | descartado: Luna low porque exige contexto amplo", "", False),
+            ("pesquisa", "Sol low | descartado: Luna low porque ", "Motivo pool: \n", True),
+            ("revisao", "Sol low", "", False),
+        ):
+            with self.subTest(tipo=tipo, rota=rota, adicional=adicional):
+                aceitas, retidas, saida = self.avaliar(
+                    f"### Sol | T1\nTamanho: P\nRoteamento: {rota}\n{adicional}",
+                    tipos_tarefa={"t1": tipo}, modelo="sol",
+                )
+                self.assertIn("Sol", aceitas)
+                self.assertEqual(retidas, [])
+                self.assertEqual("considere o Batedor" in saida, esperado)
+
+    def test_autor_com_anotacao_usa_apenas_primeiro_token(self):
+        for valor, aviso in (
+            ("Author (relatório no disco)", False), ("Author(anotação)", False),
+            ("Author outra anotação", False), ("Desconhecido (relatório)", True),
+        ):
+            with self.subTest(valor=valor):
+                _, _, saida = self.avaliar(
+                    f"### Luna | T1-R\nTamanho: P\nRoteamento: Luna high\nAutor: {valor}\n",
+                    agentes={"Luna", "Author"},
+                )
+                self.assertEqual("não está no maestri list" in saida, aviso)
 
     def test_custo_99_sem_descartado_passa_e_100_retem(self):
         prefixo = "### Luna | LIMIAR\nTamanho: P\nRoteamento: Luna high | custo {custo}\n"

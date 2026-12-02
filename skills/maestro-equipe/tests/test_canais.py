@@ -147,8 +147,8 @@ class TestCanais(unittest.TestCase):
                 "## Plano\nPedido: previa\n"
                 "Tarefas: CAN-1 (autoria, Revisor, GPT), CAN-1-R (revisão, Autor, Gemini), CAN-2 (autoria, Outro, GPT), CAN-2-R (revisão, Autor, Gemini)\n"
                 "Conjunto: teste de canais\n"
-                "### Revisor | CAN-1\nRoteamento: Sol low\nCanais: Autor (contrato)\n"
-                "### Outro | CAN-2\nRoteamento: Sol low\nCanais: Ausente (dados)\n", encoding="utf-8",
+                "### Revisor | CAN-1\nPronto quando: teste concluido.\nRoteamento: Sol low\nCanais: Autor (contrato)\n"
+                "### Outro | CAN-2\nPronto quando: teste concluido.\nRoteamento: Sol low\nCanais: Ausente (dados)\n", encoding="utf-8",
             )
             codigo, saida, cli, enviar = self.rodar_batch(raiz, previa=True)
             self.assertEqual(codigo, 1)
@@ -166,7 +166,7 @@ class TestCanais(unittest.TestCase):
                 "## Plano\nPedido: vigia\n"
                 "Tarefas: CAN-1 (autoria, Revisor, GPT), CAN-1-R (revisão, Autor, Gemini)\n"
                 "Conjunto: teste\n"
-                "### Revisor | CAN-1\nRoteamento: Sol low\nCanais: Ausente (contrato)\n", encoding="utf-8",
+                "### Revisor | CAN-1\nPronto quando: teste concluido.\nRoteamento: Sol low\nCanais: Ausente (contrato)\n", encoding="utf-8",
             )
             log = raiz / ".maestri" / "alertas.log"
             resultado = {}
@@ -222,8 +222,8 @@ class TestCanais(unittest.TestCase):
                 "## Plano\nPedido: teste canais\n"
                 "Tarefas: CAN-1 (autoria, Revisor, GPT), CAN-1-R (revisão, Autor, Gemini), LEG-1 (autoria, Outro, GPT), LEG-1-R (revisão, Autor, Gemini)\n"
                 "Conjunto: teste de canais\n"
-                "### Revisor | CAN-1\nRoteamento: Sol low\nCanais: Autor (contrato), Fonte (interface)\n"
-                "### Outro | LEG-1\nRoteamento: Sol low\nExecute a tarefa.\n", encoding="utf-8",
+                "### Revisor | CAN-1\nPronto quando: teste concluido.\nRoteamento: Sol low\nCanais: Autor (contrato), Fonte (interface)\n"
+                "### Outro | LEG-1\nPronto quando: teste concluido.\nRoteamento: Sol low\nExecute a tarefa.\n", encoding="utf-8",
             )
             log = raiz / ".maestri" / "canais.log"
 
@@ -271,7 +271,7 @@ class TestCanais(unittest.TestCase):
                     "## Plano\nPedido: teste falha connect\n"
                     "Tarefas: CAN-1 (autoria, Revisor, GPT), CAN-1-R (revisão, Autor, Gemini)\n"
                     "Conjunto: teste de falha\n"
-                    "### Revisor | CAN-1\nRoteamento: Sol low\nCanais: Autor (contrato), Fonte (interface)\n",
+                    "### Revisor | CAN-1\nPronto quando: teste concluido.\nRoteamento: Sol low\nCanais: Autor (contrato), Fonte (interface)\n",
                     encoding="utf-8",
                 )
                 criado = subprocess.CompletedProcess([], 0, 'Connected "Revisor" ↔ "Autor".'.encode(), b"")
@@ -291,7 +291,7 @@ class TestCanais(unittest.TestCase):
                 "## Plano\nPedido: teste vigia\n"
                 "Tarefas: ID0 (autoria, Revisor, GPT), ID1 (autoria, Outro, GPT), ID2 (autoria, Autor, GPT), ID3 (autoria, Fonte, GPT)\n"
                 "Conjunto: teste de vigia\n"
-                + "".join(f"### {agente} | ID{i}\nTamanho: P\nRoteamento: Sol low\nExecute.\n"
+                + "".join(f"### {agente} | ID{i}\nPronto quando: teste concluido.\nTamanho: P\nRoteamento: Sol low\nExecute.\n"
                           for i, agente in enumerate(nomes)),
                 encoding="utf-8",
             )

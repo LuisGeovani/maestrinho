@@ -57,9 +57,9 @@ class TestFilasBatch(unittest.TestCase):
                 "Tarefas: A1 (autoria, Neblina, Gemini), B1 (autoria, Cinza, Gemini), A2 (autoria, Neblina, Gemini), A2-R (revisão, B, GPT)\n"
                 "Sequência: A2 depois de A1 porque usa o relatório da primeira etapa\n"
                 "Conjunto: fila de teste\n"
-                "### Neblina | A1\nTamanho: P\nRoteamento: Hydrogen medium\nPrimeira tarefa.\n"
-                "### Cinza | B1\nTamanho: P\nRoteamento: Sol low\nTarefa independente.\n"
-                f"### Neblina | A2\n{segunda}\nSegunda tarefa.\n", encoding="utf-8",
+                "### Neblina | A1\nPronto quando: teste concluido.\nTamanho: P\nRoteamento: Hydrogen medium\nPrimeira tarefa.\n"
+                "### Cinza | B1\nPronto quando: teste concluido.\nTamanho: P\nRoteamento: Sol low\nTarefa independente.\n"
+                f"### Neblina | A2\nPronto quando: teste concluido.\n{segunda}\nSegunda tarefa.\n", encoding="utf-8",
             )
             args = SimpleNamespace(
                 arquivo=str(despacho), maestro=None, mostrar=False, sem_rodape=False,

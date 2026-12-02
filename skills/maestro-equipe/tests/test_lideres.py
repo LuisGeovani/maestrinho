@@ -50,7 +50,7 @@ class TestLideres(unittest.TestCase):
             raiz = Path(pasta)
             (raiz / "teste.md").write_text(
                 "## Plano\nPedido: lider\nTarefas: LID-1 (autoria, Lider, GPT)\nÚnica: teste\nConjunto: teste\n"
-                "### Lider | LID-1\nTamanho: P\nRoteamento: Sol medium | custo 12 | mínimo apto\n"
+                "### Lider | LID-1\nPronto quando: teste concluido.\nTamanho: P\nRoteamento: Sol medium | custo 12 | mínimo apto\n"
                 "Equipe: Autor, Fonte | orçamento 80\nAção: implementar.\n", encoding="utf-8",
             )
             conectores = [
@@ -94,7 +94,7 @@ class TestLideres(unittest.TestCase):
             raiz = Path(pasta)
             (raiz / "teste.md").write_text(
                 "## Plano\nPedido: lider\nTarefas: LID-2 (autoria, Lider, GPT)\nÚnica: teste\nConjunto: teste\n"
-                "### Lider | LID-2\nTamanho: P\nRoteamento: Sol medium | custo 12\n"
+                "### Lider | LID-2\nPronto quando: teste concluido.\nTamanho: P\nRoteamento: Sol medium | custo 12\n"
                 "Equipe: Ausente, Fonte | orçamento 10\n", encoding="utf-8",
             )
             despacho = raiz / "teste.md"
@@ -116,7 +116,7 @@ class TestLideres(unittest.TestCase):
             raiz = Path(pasta).resolve()
             (raiz / "teste.md").write_text(
                 "## Plano\nPedido: lider\nTarefas: LID-1 (autoria, Lider, GPT)\nÚnica: teste\nConjunto: teste\n"
-                "### Lider | LID-1\nTamanho: P\nRoteamento: Sol medium\nEquipe: Autor, Fonte | orçamento 40\n",
+                "### Lider | LID-1\nPronto quando: teste concluido.\nTamanho: P\nRoteamento: Sol medium\nEquipe: Autor, Fonte | orçamento 40\n",
                 encoding="utf-8",
             )
             sub = raiz / ".maestri" / "despachos" / "LID-1-sub.md"
@@ -175,7 +175,7 @@ class TestLideres(unittest.TestCase):
             despacho = raiz / "teste.md"
             despacho.write_text(
                 "## Plano\nPedido: lider\nTarefas: LID-3 (autoria, Lider, GPT)\nÚnica: teste\nConjunto: teste\n"
-                "### Lider | LID-3\nTamanho: P\nRoteamento: Sol medium\nAção: executar.\n",
+                "### Lider | LID-3\nPronto quando: teste concluido.\nTamanho: P\nRoteamento: Sol medium\nAção: executar.\n",
                 encoding="utf-8",
             )
             with patch.object(sys, "argv", ["maestri_batch.py", str(despacho), "--raiz", str(raiz), "--mostrar"]), \
@@ -266,7 +266,7 @@ class TestSubRodada(unittest.TestCase):
 
     def test_argumento_maestro_exige_marca_maestro_true_em_you(self):
         codigo, saida, enviar = self.rodar(
-            "### Lider | LID-1\nTamanho: P\n", maestro=False,
+            "### Lider | LID-1\nPronto quando: teste concluido.\nTamanho: P\n", maestro=False,
             flags=("--maestro", "Lider"),
         )
         self.assertEqual(codigo, 2)
@@ -329,7 +329,7 @@ class TestSubRodada(unittest.TestCase):
         self.registros.unlink()
         codigo, saida, enviar = self.rodar(
             "## Plano\nPedido: pesado\nTarefas: T1 (autoria, Pesado, GPT)\nÚnica: teste\nConjunto: teste\n"
-            "### Pesado | T1\nTamanho: P\nRoteamento: Astra low\nPesado: Conselho — justificar.\n",
+            "### Pesado | T1\nPronto quando: teste concluido.\nTamanho: P\nRoteamento: Astra low\nPesado: Conselho — justificar.\n",
             maestro=True, arquivo="normal.md", mostrar=False,
         )
         self.assertEqual(codigo, 0, saida)
@@ -391,7 +391,7 @@ class TestSubRodada(unittest.TestCase):
             (valido.replace("Sol medium", "Sol"), "negado"),
             ("### Fora | T1\nTamanho: P\n", "negado"),
             (valido + "### Fonte | T2\nTamanho: P\nRoteamento: Sol medium\n", "negado"),
-            ("### Pesado | T1\nTamanho: P\nRoteamento: Sol low\nPesado: Conselho — exemplo.\n", "negado"),
+            ("### Pesado | T1\nPronto quando: teste concluido.\nTamanho: P\nRoteamento: Sol low\nPesado: Conselho — exemplo.\n", "negado"),
             (valido + "Equipe: Fonte, Pesado | orçamento 1\n", "negado"),
             ("Equipe: Fonte, Pesado | orçamento 1\n" + valido, "negado"),
         ]
