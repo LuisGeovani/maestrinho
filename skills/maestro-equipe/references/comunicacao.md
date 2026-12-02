@@ -107,8 +107,8 @@ IDs: use a new ID for each fix round (`R03-T1-C1`); continuation after `parcial`
 |---|---|---|
 | `INICIO` | start of batch execution, with section count | bounds the execution the watcher tracks |
 | `PERMISSAO_PENDENTE` | permission menu the unlocker did not resolve; repeats every 5 min with "ainda pendente há N min" | `maestri check "<terminal>"` and decide per §6 |
-| `OCIOSO_SEM_RELATORIO` | prompt ready and screen stable for ≥ `--ocioso-min` after sending, without ID report | `maestri check` once; resend the dispatch or request the report |
-| `PARADO` | identical screen for ≥ `--parado-min`, without report or menu (possible hang) | `maestri check`; if hung, `maestri recruit "<terminal>" --preset P --replace "<terminal>"` and resend |
+| `OCIOSO_SEM_RELATORIO` | prompt ready and screen stable for ≥ `--ocioso-min` after sending, without ID report | `maestri check` once; if still without a report, stop the background batch with `TaskStop` and resend remaining work to working terminals |
+| `PARADO` | identical screen for ≥ `--parado-min`, without report or menu (possible hang) | `maestri check`; if hung without a report, stop the background batch with `TaskStop` and resend remaining work to working terminals. If the terminal is truly hung, after stopping the batch replace it with `maestri recruit "<terminal>" --preset P --replace "<terminal>"`. |
 | `REINICIADO` / `ERRO` | batch cases, now in real time | handle as in the table below |
 | `FIM` | last line of the round, with count `pronto/parcial/bloqueado/sem relatório` | `vigiar.py` exits; read the batch summary |
 
