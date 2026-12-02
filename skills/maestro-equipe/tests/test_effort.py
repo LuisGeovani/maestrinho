@@ -253,8 +253,15 @@ class TestEffort(unittest.TestCase):
         for antes, aberto, final, esperado in (
             ("❯", f"{sessao}\n{menu}", f"{sessao}\n❯", None),
             (f"{sessao}\n❯", menu, f"{sessao}\n❯", None),
+            (f"{sessao}\n❯", menu, f"  ⎿  {sessao}: Balanced approach\n     testing\n❯", None),
             ("❯", menu, "Set effort level to high (this session only)\n❯", None),
             ("❯", menu, "Set effort level to medium (saved as your default for new sessions)\n❯", None),
+            ("❯", menu, f"{sessao}\n  ⎿  Set effort level to high (this session only): More effort\n❯", None),
+            (
+                f"{sessao}\n❯", f"{sessao}\n{menu}",
+                f"{sessao}\n  ⎿  Set effort level to medium (saved as your default for new sessions): Balanced approach\n❯",
+                None,
+            ),
             ("❯", menu, f"{sessao}\n{menu}", None),
             ("❯", menu, f"{sessao}\n❯\n○ low · /effort", "low"),
         ):
@@ -262,6 +269,28 @@ class TestEffort(unittest.TestCase):
                 self.assertEqual(self.verificar(
                     "claude", "medium", antes, (r"/effort\r", aberto, 0), ("s", final, 0),
                 ), (None, esperado))
+
+    def test_claude_confirma_repeticao_do_mesmo_nivel_sem_rodape(self):
+        menu = "Effort\n‹ medium ›\ns use this session only · enter save · esc cancel"
+        tela = (
+            "                                                                     ~130k uncached · /clear to start fresh\n"
+            "─────────────────────────────────────────\n"
+            "❯ \n"
+            "─────────────────────────────────────────\n"
+            "⏵⏵ auto mode on (shift+tab to cycle)"
+        )
+        for resposta in (
+            "Set effort level to medium (this session only)\n",
+            "  ⎿  Set effort level to medium (this session only): Balanced approach with standard implementation and\n"
+            "     testing\n",
+        ):
+            with self.subTest(resposta=resposta):
+                confirmacao = "❯ /effort\n" + resposta
+                inicial = confirmacao + tela
+                final = confirmacao + confirmacao + tela
+                self.assertEqual(self.verificar(
+                    "claude", "medium", inicial, (r"/effort\r", confirmacao + menu, 0), ("s", final, 0),
+                ), (final, "medium"))
 
     def test_antigravity_le_a_posicao_do_slider_em_cada_passo(self):
         inicial = "›\n  auto · Gemini 4 Hydrogen · high"

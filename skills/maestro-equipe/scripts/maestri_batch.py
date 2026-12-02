@@ -146,7 +146,9 @@ RE_EFFORT_AGY_CLAUDE = re.compile(
 )
 RE_TAREFAS_AGY = re.compile(TAREFAS_RODAPE_AGY + r"\s*$", re.I | re.M)
 RE_EFFORT_CLAUDE_RODAPE = re.compile(rf"[○◯◐●◉◌◑◒◔◕◍]\s*({EFFORT_RODAPE})\s*·\s*/effort\b", re.I)
-RE_EFFORT_CLAUDE_SESSAO = re.compile(rf"Set effort level to ({EFFORT_RODAPE}) \(this session only\)", re.I)
+RE_EFFORT_CLAUDE_SESSAO = re.compile(
+    rf"(?:⎿\s*)?Set effort level to ({EFFORT_RODAPE}) \(this session only\)(?::.*)?", re.I,
+)
 RE_EFFORT_CLAUDE_BANNER = re.compile(
     rf"^[\s│┃║╎|\u2580-\u259f]*(?:Claude )?(?:Haiku|Sonnet|Opus|Fable)\s+\d+(?:\.\d+)?\s+"
     rf"with\s+({EFFORT_RODAPE})\s+effort\b", re.I,
@@ -1487,21 +1489,27 @@ def caixa_claude_com_texto(texto):
 def garantir_effort(exe, agente, cli, pedido, *, inferir_codex=False):
     """Retorna a tela confirmada ou None, e o último nível lido no terminal."""
     cli = {"claude code": "claude", "antigravity": "agy"}.get(cli, cli)
-    linhas_antes_de_salvar = None
+    confirmacoes_antes_de_salvar = None
 
     def ler():
         saida, _ = rodar([exe, "check", agente], timeout=5)
         return RE_ANSI.sub("", saida or "")
 
+    def confirmacoes_da_sessao(linhas):
+        return [
+            confirmacao[1].lower()
+            for linha in linhas
+            if (confirmacao := RE_EFFORT_CLAUDE_SESSAO.fullmatch(linha.strip()))
+        ]
+
     def tecla(valor):
-        nonlocal linhas_antes_de_salvar
+        nonlocal confirmacoes_antes_de_salvar
         if cli == "claude" and valor == "s":
             # O menu pode ocultar uma confirmação antiga que reaparece ao fechar.
-            linhas_antes_de_salvar = {
-                linha.strip().casefold()
+            confirmacoes_antes_de_salvar = max(
+                confirmacoes_da_sessao(tela.splitlines()).count(pedido)
                 for tela in (tela_inicial, ler())
-                for linha in tela.splitlines()
-            }
+            )
         saida, _ = rodar([exe, "ask", agente, "--raw", valor], timeout=5)
         return saida is not None
 
@@ -1516,14 +1524,14 @@ def garantir_effort(exe, agente, cli, pedido, *, inferir_codex=False):
 
     def nivel_apos_troca(texto):
         nivel = effort_atual(texto, cli)
-        if nivel is not None or linhas_antes_de_salvar is None or menu_aberto(texto):
+        if nivel is not None or confirmacoes_antes_de_salvar is None or menu_aberto(texto):
             return nivel
-        cauda = [linha.strip().casefold() for linha in texto.splitlines() if linha.strip()][-6:]
-        for linha in reversed(cauda):
-            if confirmacao := RE_EFFORT_CLAUDE_SESSAO.fullmatch(linha):
-                if linha not in linhas_antes_de_salvar and confirmacao[1] == pedido:
-                    return pedido
-                break
+        linhas = [linha for linha in texto.splitlines() if linha.strip()]
+        # A descrição pode ocupar outra linha acima do prompt e do rodapé.
+        recentes = confirmacoes_da_sessao(linhas[-12:])
+        if recentes and recentes[-1] == pedido:
+            if confirmacoes_da_sessao(linhas).count(pedido) > confirmacoes_antes_de_salvar:
+                return pedido
         return None
 
     def nivel_confirmado(texto):
