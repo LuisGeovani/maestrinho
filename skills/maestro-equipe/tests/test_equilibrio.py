@@ -114,11 +114,13 @@ class TestEquilibrio(unittest.TestCase):
         ]}), encoding="utf-8")
         return cotas.ler_cotas()[0]
 
-    def avaliar(self, texto, pools):
+    def avaliar(self, texto, pools, *, agentes_maestri=None):
         _, secoes = batch.ler_despacho(texto)
         saida = Saida()
         with redirect_stdout(saida):
-            aceitas, retidas = batch.avaliar_equilibrio("maestri", batch.ler_formacao(self.raiz), secoes, pools)
+            aceitas, retidas = batch.avaliar_equilibrio(
+                "maestri", batch.ler_formacao(self.raiz), secoes, pools, agentes_maestri=agentes_maestri,
+            )
         return aceitas, retidas, saida.getvalue()
 
     def test_familia_alternativa_para_aviso_precisa_estar_conectada_e_sem_veto(self):
@@ -150,14 +152,16 @@ class TestEquilibrio(unittest.TestCase):
 
     def rodar_lote(self, *flags, falhas=None, saidas=None):
         _, secoes = batch.ler_despacho(self.despacho.read_text(encoding="utf-8"))
-        conectados = {secao["agente"] for secao in secoes}
+        conectados = set(batch.ler_formacao(self.raiz)) | {secao["agente"] for secao in secoes}
+        listagem = 'You:\n  - name: "Maestro", maestro: true\nConnected agents:\n'
+        listagem += "".join(f'  - name: "{nome}"\n' for nome in sorted(conectados))
         argv = ["maestri_batch.py", str(self.despacho), "--raiz", str(self.raiz), *flags]
         falhas = falhas or {}
         saidas = saidas or {}
         saida = Saida()
         with (patch.object(sys, "argv", argv), redirect_stdout(saida),
               patch.object(batch, "maestri_exe", return_value="maestri"),
-              patch.object(batch, "ler_list", return_value=("Maestro", conectados, 'You:\n  - name: "Maestro", maestro: true\n')),
+              patch.object(batch, "ler_list", return_value=("Maestro", conectados, listagem)),
               patch.object(batch, "tela", return_value=""),
               patch.object(batch, "esperar_pronto", return_value=None) as esperar,
               patch.object(batch, "garantir_effort", return_value=("", "medium")),
@@ -462,7 +466,7 @@ class TestEquilibrio(unittest.TestCase):
         texto = ("### Agy Claude | TC\nMotivo pool: teste.\n"
                  "Roteamento: Sonnet high | descartado: Luna high porque integra a revisão.\n"
                  "### Agy GPT | TG\nRoteamento: Sol medium\nMotivo pool: teste.")
-        aceitas, retidas, _ = self.avaliar(texto, pools)
+        aceitas, retidas, _ = self.avaliar(texto, pools, agentes_maestri={"Agy Claude", "Agy GPT"})
         self.assertEqual(retidas, [])
         self.assertEqual(aceitas["Agy Claude"][1:3], ("Claude", "Claude and GPT models"))
         self.assertEqual(aceitas["Agy GPT"][1:3], ("GPT", "Claude and GPT models"))
@@ -973,7 +977,7 @@ class TestEquilibrio(unittest.TestCase):
         aceitas, retidas, _ = self.avaliar(
             "### AstraSemEffort | E1\nTamanho: M\nRoteamento: Astra high\n"
             "Pesado: escalada — fixture de teste da trava de custo.\n",
-            pools,
+            pools, agentes_maestri={"AstraSemEffort"},
         )
         self.assertEqual(aceitas, {})
         self.assertIn("RETIDO (custo): AstraSemEffort | E1", retidas[0])
@@ -1374,6 +1378,33 @@ class TestEquilibrio(unittest.TestCase):
         self.assertEqual(len(linhas_log), 1)
         self.assertEqual(linhas_log[0][2:10], ["SolLM", "GPT", "Codex (conta lm)", "", "120", "M", "0", "intermediário"])
 
+    def test_equilibrio_so_compara_contas_com_terminal_conectado(self):
+        _, secoes = batch.ler_despacho(
+            "### Seixo | REV-T1\nTamanho: P\nRoteamento: Terra medium\n"
+        )
+        formacao = {
+            "Seixo": {"ferramenta": "Codex", "modelo": "GPT-6.1 Terra", "conta": "Padrão"},
+            "Alternativa": {"ferramenta": "Codex", "modelo": "GPT-6.2 Sol", "conta": "Padrão"},
+        }
+        contas = {"Seixo": "lm"}
+        padrao = next(p for p in self.cotas_do_caso() if p["provedor"] == "Codex")
+        pools = [dict(padrao, uso_max=0), dict(padrao, provedor="lm", conta="lm", uso_max=18)]
+        aviso = "aviso: Codex has quota headroom but no connected terminal. Consider recruiting"
+        for conectado in (False, True):
+            with self.subTest(conectado=conectado), redirect_stdout(Saida()) as saida:
+                agentes = set(formacao) if conectado else {"Seixo"}
+                aceitas, retidas = batch.avaliar_equilibrio(
+                    "maestri", formacao, secoes, pools, contas=contas, agentes_maestri=agentes,
+                )
+                if conectado:
+                    self.assertEqual(aceitas, {})
+                    self.assertIn("Codex (conta lm) 18% vs Codex 0%", retidas[0])
+                    self.assertNotIn(aviso, saida.getvalue())
+                else:
+                    self.assertEqual(aceitas["Seixo"][2], "Codex (conta lm)")
+                    self.assertEqual(retidas, [])
+                    self.assertIn(aviso, saida.getvalue())
+
     def test_mostrar_com_maestro_usa_a_mesma_conta_codex(self):
         self.equipe.write_text(
             "| Terminal | Ferramenta | Modelo · effort |\n"
@@ -1423,6 +1454,10 @@ class TestEquilibrio(unittest.TestCase):
         self.assertNotIn("RETIDO (equilíbrio)", saida.getvalue())
 
     def test_revisao_ignora_todas_as_contas_e_o_pool_compartilhado_da_familia_do_autor(self):
+        self.equipe.write_text(
+            FORMACAO + "| Prumo LM | Codex (conta lm) | GPT-6.2 Sol | medium | Volume | hoje |\n",
+            encoding="utf-8",
+        )
         pools = self.cotas_do_caso()
         usos = {"Codex": 10, "Claude Pro": 41, "Gemini Models": 35,
                 "Gemini 4 Argon": 38, "Claude and GPT models": 2}

@@ -203,11 +203,15 @@ class TestCanais(unittest.TestCase):
                 dict(cota, medidor="Codex Principal", uso_max=40),
                 dict(cota, medidor="Codex Reserva", uso_max=5),
             ]
-            destinos = [
-                ("GPT", "Codex Principal", "sol"),
-                ("GPT", "Codex Reserva", "astra"),
-            ]
-            codigo, saida, cli, enviar = self.rodar_batch(raiz, pools=pools, destinos=destinos)
+            destinos = {
+                "Revisor": ("GPT", "Codex Principal", "sol"),
+                "Outro": ("GPT", "Codex Reserva", "astra"),
+            }
+
+            def destino(_exe, _linha, _plano, _medidores, _comandos, _telas, agente, **_):
+                return destinos.get(agente, ("desconhecido", "desconhecido", None))
+
+            codigo, saida, cli, enviar = self.rodar_batch(raiz, pools=pools, destinos=destino)
             self.assertEqual(codigo, 1)
             self.assertIn("RETIDO (equilíbrio): Revisor | CAN-EQ:", saida)
             self.assertIn("RETIDO (custo): Outro | CAN-CUSTO:", saida)

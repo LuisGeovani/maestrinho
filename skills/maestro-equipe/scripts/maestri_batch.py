@@ -1923,6 +1923,16 @@ def avaliar_equilibrio(exe, formacao, secoes, pools, resumo_custos=None, contas=
             )
         return destinos[agente]
 
+    if secoes and elegiveis:
+        terminais = formacao if agentes_maestri is None else agentes_maestri
+        pools_da_formacao = {destino(agente)[1] for agente in sorted(terminais)}
+        sem_terminal = "no terminal in the roster" if agentes_maestri is None else "no connected terminal"
+        for cota in elegiveis:
+            nome = nome_pool(cota)
+            if nome not in pools_da_formacao:
+                print(f"aviso: {nome} has quota headroom but {sem_terminal}. Consider recruiting")
+        elegiveis = [cota for cota in elegiveis if nome_pool(cota) in pools_da_formacao]
+
     def veto_e_uso(cota):
         if not cota:
             return None, None
@@ -2468,7 +2478,8 @@ def despachar(args, raiz, alertas):
     _, tipos_tarefa, _ = tarefas_do_plano(campos_do_plano(plano).get("tarefas", ""))
     aceitas, retencoes = avaliar_equilibrio(
         exe, formacao, validas, pools, resumo_custos=custos_todas, contas=contas,
-        agentes_maestri=agentes, orcamento_sub=orcamento_sub, familias_formacao=familias_formacao,
+        agentes_maestri=None if previa_sem_lista else agentes,
+        orcamento_sub=orcamento_sub, familias_formacao=familias_formacao,
         exigir_pronto=not args.sem_rodape, tipos_tarefa=tipos_tarefa,
     )
     if not args.sem_rodape and orcamento_sub is None:
