@@ -239,8 +239,10 @@ RE_COMANDO_VALIDACAO = re.compile(
 
 RODAPE = """
 ---
-RELATORIO (obrigatorio ao terminar, ou se bloquear):
-1. Grave o relatorio completo no arquivo {arquivo} (UTF-8; a pasta ja existe), um campo por linha:
+RELATORIO (vale SEMPRE, inclusive em falha):
+1. Se algo falhou, tente uma vez com outra técnica e depois siga.
+2. Grave o relatório com STATUS pronto, parcial ou bloqueado e inclua a saída literal do erro, se houve. Lembre-se de que faltar evidência não dispensa o relatório.
+   Arquivo: {arquivo} (UTF-8), um campo por linha:
    TAREFA: {id}
    STATUS: pronto, parcial ou bloqueado
    VEREDITO: aprovado, aprovado com ajustes ou reprovado (so em revisao)
@@ -248,8 +250,8 @@ RELATORIO (obrigatorio ao terminar, ou se bloquear):
    VALIDACAO: comandos rodados e resultado
    PENDENCIAS: o que falta ou depende de decisao
    VISAO: opcional, so discordancia ou risco real
-   Grave o relatório. Outros arquivos só os que o despacho autoriza.
-2. Depois rode exatamente este comando (se nao terminou, troque a palavra pronto por parcial ou bloqueado):
+   Outros arquivos só os que o despacho autoriza.
+3. Envie o aviso literal antes da resposta final. No comando abaixo, use o STATUS do relatório no lugar de pronto quando for parcial ou bloqueado:
    maestri ask "{maestro}" "{id} pronto: .maestri/relatorios/{id}.md"
    O aviso e curto de proposito: nada de aspas extras, barras invertidas ou texto longo nele.
 """

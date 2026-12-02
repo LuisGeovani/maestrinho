@@ -1,7 +1,6 @@
 import io
 import json
 import os
-import re
 import subprocess
 import sys
 import tempfile
@@ -187,7 +186,7 @@ class TestLideres(unittest.TestCase):
                  redirect_stdout(io.StringIO()) as saida, patch.object(sys.stdout, "reconfigure", create=True):
                 batch.main()
             self.assertNotIn("LÍDER DE FRENTE", saida.getvalue())
-            caminho = re.search(r"completo no arquivo (.+?) \(UTF-8", saida.getvalue())[1]
+            caminho = raiz.resolve() / ".maestri" / "relatorios" / "LID-3.md"
             rodape = batch.RODAPE.format(arquivo=caminho, id="LID-3", maestro="Maestro")
             self.assertIn(rodape, saida.getvalue())
             self.assertIn("Ação: executar.\n", saida.getvalue())

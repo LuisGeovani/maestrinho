@@ -443,6 +443,20 @@ class TestDestravar(unittest.TestCase):
         self.assertNotIn("unica escrita permitida", rodape)
         self.assertIn("Outros arquivos só os que o despacho autoriza.", rodape)
 
+    def test_rodape_exige_fechamento_mesmo_em_falha(self):
+        rodape = batch.RODAPE.format(arquivo=self.relatorio, id="TESTE", maestro="Maestro")
+        self.assertIn("vale SEMPRE, inclusive em falha", rodape)
+        passos = [linha for linha in rodape.splitlines() if linha[:2] in ("1.", "2.", "3.")]
+        self.assertEqual([passo[:2] for passo in passos], ["1.", "2.", "3."])
+        tentar, relatar, avisar = passos
+        self.assertIn("tente uma vez com outra técnica e depois siga", tentar)
+        self.assertIn("pronto, parcial ou bloqueado", relatar)
+        self.assertIn("saída literal do erro", relatar)
+        self.assertIn("faltar evidência não dispensa o relatório", relatar)
+        self.assertIn("antes da resposta final", avisar)
+        self.assertIn('maestri ask "Maestro" "TESTE pronto: .maestri/relatorios/TESTE.md"', rodape)
+        self.assertTrue(batch.texto_nao_enviado(rodape))
+
 
     def test_batch_principal_de_outro_arquivo_e_negado_e_registrado(self):
         comando = "python skills/maestro-equipe/scripts/maestri_batch.py .maestri/despachos/CAN-R2.md"
