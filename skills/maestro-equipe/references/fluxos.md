@@ -19,6 +19,8 @@ Everyone can participate. Assign a stage only if it produces a verifiable result
 
 **File-based handoff.** The Batedor writes the context file. The author reads it and writes the report. The reviewer opens the author's report **by path**, and the Maestro reads only the review verdict. The Maestro passes paths without copying report contents.
 
+**Separate rounds.** Run collection (read-only, on the cheapest suitable terminal), authoring and review as separate short rounds, never in the same round.
+
 ## Workflows by request type
 
 | Request | Stages (profile · candidates by technical fit and on-demand escalation) |
@@ -41,6 +43,8 @@ Use the decision tree in `SKILL.md` and the matrix in `roteamento.md` to choose 
 
 - Run **independent work in parallel** in the same batch. Run **dependent work in sequence**, preferably on the same terminal to reuse context.
 - **Contract first.** When parallel slices depend on one another, use a short slice to define the interface in `.maestri/contexto/contrato-<ID>.md`, including endpoints/functions, types, formats, and errors. The Maestro approves it before the slices run in parallel against it. If the contract has a problem, report `bloqueado` with `CONTRATO:`. Do not negotiate it with another producer.
+- **Major rewrites of core texts.** Before a major rewrite, dispatch a cheap inventory that turns every rule into a numbered NÚCLEO/DETALHE checklist; rewrite; then review rule by rule against it.
+- **`parcial` from a shared suite.** When a producer reports `parcial` because another parallel slice broke the shared suite, find whose file caused it before reassigning.
 - Assign **one owner per round** to shared files (`package.json`, routes, theme, configs, migrations). Reserve migration numbers on the task card.
 - If two producers must edit the same files at the same time, use Maestri **floors** (one worktree per producer): `maestri floor create "Nome" --branch <b>` and `recruit --floor`. The Maestro runs `floor land` from the Ground. On Windows, a floor is a plain checkout. Ask the producer to install dependencies first.
 
@@ -49,6 +53,7 @@ Use the decision tree in `SKILL.md` and the matrix in `roteamento.md` to choose 
 - **Líder de frente.** Use for a `G` feature or 3+ slices whose breakdown requires reading code. This saves Maestro context and assigns each slice to the cheapest suitable tier. It works best on low-risk features with mechanical slices, with the lead handling code reading and coordination. Do not use for N0–N1, fewer than 3 slices (the Maestro slices them directly), or high-risk N3 (use the standard N3 workflow). The Maestro sets the scope, intermediate-tier lead, team, and budget. The lead consults the graph to slice by workstream and deliverable (`comunicacao.md` §9), reads the necessary code, dispatches via their own batch, follows up, validates, and consolidates one report. The Maestro retains overall routing, final review by a family distinct from the lead and the workers where available, decisions, and commit (`comunicacao.md` §9).
 
 - **Author and reviewer (N2+).** The author's dispatch names the reviewer. The same reviewer receives the author's report path and a **two-pass checklist**: **first, specification compliance** (map every requirement to evidence and identify anything missing or invented), **then, code quality**. Mark each finding with its pass (`[P1]` or `[P2]`). Keep the **same ID for the same defect** across corrections (`<ID>-C1`, `-C2`). Never change the ID to restart the count.
+- In any review, check completeness with extra care if authoring was suspiciously fast (e.g., an `M` slice "pronto" in about a minute).
 - **Post-correction verification (high-risk N2+).** After `<ID>-C1`, the original reviewer performs a short, read-only `<ID>-V1`: was each accepted finding resolved, and does anything remain or has anything new appeared? Return `aprovado` or only the outstanding findings. The Maestro uses this verification to accept, defer for the user to decide, or open `<ID>-C2` with explicit risk justification. For low risk, the Maestro's `git diff --stat` check is sufficient.
 - **Third-party testing (N3).** Requires an executable specification. Order: interfaces and stubs → failing tests → implementation.
 - **Red team.** Use only when the task card flags risk (security, money, personal data). Someone who did not write the code performs it.

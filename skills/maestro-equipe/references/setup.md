@@ -128,12 +128,15 @@ On startup, resume, clear, and compact, the hook re-presents the checklist and r
 Run `python <SKILL>/scripts/inventario.py` in Bash or PowerShell. After success, the guard unlocks batch, ask, recruit, and writing to `.maestri/despachos/`.
 With `graphify-out/` at root, use `graphify query "<termo>"` to locate files or concepts and include the graphify rule in dispatches.
 Test: `python <SKILL>/maestro/guarda.py --teste`. Emergency: open the terminal with `MAESTRO_GUARDA=off`.
+After a batch fix, prove it live with a tiny task on the affected terminal(s), including one case designed to fail.
 
 ## 9. Project Git
 
 - `.gitignore` with `.maestri/` (roles, dispatches, reports, context), `node_modules`, builds, `.env*` (except `!.env.example`), and `.worktrees/`; a producer edits it.
 - Small commits, only in the user's name. Commit and push belong to Maestro; push and opening a PR require explicit authorization for that push or PR. A producer may only open a PR with `gh pr create` if the dispatch states the user authorized that PR and the branch was already pushed by Maestro.
 - In a shared repository, preserve changes outside the dispatch scope. Check paths against all active dispatches and identify the owner. Ask explicit user authorization before discarding. After authorization, check with `git diff --stat` and back up the affected change before discarding.
+- The Maestro kit blocks the Maestro from deleting files or running ad-hoc shell commands.
+- Dispatch cleanup of stray producer files to the Batedor, after explicit user authorization to delete.
 - In a shared repository, do not commit to `develop`/`main` and use `git pull --ff-only`. To bring files from another branch without committing, use `git restore --source=<ref> --worktree -- <pasta>`. Rewriting history requires confirmation and `--force-with-lease`.
 
 ## Workspace copied from another project
@@ -167,3 +170,4 @@ Symptom: roles citing another project, presets with `--add-dir` from another fol
 | Gemini terminals ignore the end of `AGENTS.md` | Antigravity cuts each rules file at 24,000 **bytes** (accents count 2) and global rules share 20,000 tokens | keep `AGENTS.md` under ~20 KB (`wc -c AGENTS.md`); details go to files cited by the dispatch. Do not blindly use Maestri's "Sync": `CLAUDE.md` and `AGENTS.md` may have different roles |
 | PowerShell: `python -c "..."` or `maestri ask "..."` loses inner quotes | PowerShell 5.1 strips quotes from native program arguments | script in file or heredoc in Bash; report in file |
 | Maestro Kit blocks a `for … do maestri check …` loop | old version of `guarda.py` | update the skill (`git pull`); loops and `sed -n` on allowed files are permitted |
+| Producer tool bug or silent failure | cause unclear from screen alone | Diagnose tool bugs from the producer's own session logs (Codex rollouts under `CODEX_HOME/sessions/`) instead of guessing. |

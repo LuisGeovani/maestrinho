@@ -28,6 +28,8 @@ Cota no início: <short cotas.py output>
   Pronto quando: <verifiable criterion>
 ```
 
+- **Overnight autonomy ("pode fazer tudo"):** write a plan with guard-rails (Claude Pro 5h > 80% or weekly > 75% → pause; pool ≥ 80% only irreplaceable; no push or global config without authorization), run round after round, commit each approved task, and close with `.maestri/entregas/relatorio-noite.md` plus updated `pendencias.md`.
+
 ## Open items for resuming work (`.maestri/quadro/pendencias.md`; Maestro-only)
 
 Complements the round board: keep to 30 lines or fewer, overwriting at the end of each round and on closeout, without accumulating history. The SessionStart hook injects this content to resume work; it truncates at 40 lines or 3000 characters and warns when truncated. Use these four sections with short items:
@@ -135,7 +137,7 @@ Próximo passo autorizado: <allowed action/command and scope>
 
 ## Lessons from recurrence (`.maestri/contexto/licoes.md`)
 
-When the same mistake occurs in 2 tasks, record it in 1 line (trigger, fix, and IDs); the dispatch cites **only the applicable lesson**.
+When the same mistake occurs in 2 tasks, record it in 1 line (trigger, fix, and IDs); the dispatch cites **only the applicable lesson**. Turn a complaint about another Maestro into a measured comparison of both projects' logs, then a skill change (not just memory).
 
 ```markdown
 - [Trigger: role requires mandatory read of AGENTS.md] → Fix: mark AGENTS.md/CLAUDE.md/GEMINI.md optional in the role so producers are not blocked (IDs: current session).
@@ -144,6 +146,8 @@ When the same mistake occurs in 2 tasks, record it in 1 line (trigger, fix, and 
 ```
 
 ## `docs/contratos/README.md`
+
+- **Mass text changes with machine-read literals:** follow `fluxos.md` ("Contract first") to freeze the literals in a contract first, then review with a script that counts each one in the current file against `git show HEAD:`.
 
 ```markdown
 # Contracts
