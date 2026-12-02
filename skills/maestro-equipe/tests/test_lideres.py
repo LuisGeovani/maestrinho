@@ -80,13 +80,13 @@ class TestLideres(unittest.TestCase):
             self.assertEqual(len(log), 2)
             rodape = prompts["Lider"]
             self.assertIn("LÍDER DE FRENTE", rodape)
-            self.assertIn("Pronto quando: por fatia", rodape)
-            self.assertIn("fatie por frente e entregável (uma seção por produtor e por frente)", rodape)
-            self.assertIn("Reenvie correções como seções <fatia>-C1 da sub-rodada", rodape)
+            self.assertIn("Pronto quando: for each slice", rodape)
+            self.assertIn("split the work by workstream and deliverable (one section per producer per workstream)", rodape)
+            self.assertIn("Resend corrections as <slice>-C1 sections in the sub-round", rodape)
             self.assertNotIn("Use Ciclo direto", rodape)
             self.assertIn(str(Path(batch.__file__).resolve()), rodape)
             self.assertIn("LID-1-sub.md", rodape)
-            self.assertIn("até 80", rodape)
+            self.assertIn("or below 80", rodape)
 
     def test_membro_ausente_nao_e_enviado(self):
         with tempfile.TemporaryDirectory() as pasta:
@@ -339,7 +339,7 @@ class TestSubRodada(unittest.TestCase):
         self.gravar_lider(equipe=("Autor", "Fora"))
         codigo, saida, enviar = self.rodar("### Fora | T1\nTamanho: P\nRoteamento: Sol low\n", mostrar=False)
         self.assertEqual(codigo, 1)
-        self.assertIn("RETIDO (orçamento): custo indeterminado | Fora | T1", saida)
+        self.assertIn("RETIDO (orçamento): unknown cost | Fora | T1", saida)
         enviar.assert_not_called()
 
     def test_duas_sondagens_passam_o_terminal_do_lider_ao_destravador(self):

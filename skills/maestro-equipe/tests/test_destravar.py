@@ -441,19 +441,23 @@ class TestDestravar(unittest.TestCase):
     def test_rodape_respeita_o_escopo_do_despacho(self):
         rodape = batch.RODAPE.format(arquivo=self.relatorio, id="TESTE", maestro="Maestro")
         self.assertNotIn("unica escrita permitida", rodape)
-        self.assertIn("Outros arquivos só os que o despacho autoriza.", rodape)
+        self.assertIn("Write other files only as authorized by the dispatch.", rodape)
 
     def test_rodape_exige_fechamento_mesmo_em_falha(self):
         rodape = batch.RODAPE.format(arquivo=self.relatorio, id="TESTE", maestro="Maestro")
-        self.assertIn("vale SEMPRE, inclusive em falha", rodape)
+        self.assertIn("always required, including on failure", rodape)
         passos = [linha for linha in rodape.splitlines() if linha[:2] in ("1.", "2.", "3.")]
         self.assertEqual([passo[:2] for passo in passos], ["1.", "2.", "3."])
         tentar, relatar, avisar = passos
-        self.assertIn("tente uma vez com outra técnica e depois siga", tentar)
-        self.assertIn("pronto, parcial ou bloqueado", relatar)
-        self.assertIn("saída literal do erro", relatar)
-        self.assertIn("faltar evidência não dispensa o relatório", relatar)
-        self.assertIn("antes da resposta final", avisar)
+        self.assertIn("try once with a different technique, then continue", tentar)
+        self.assertIn("STATUS: pronto, parcial or bloqueado", relatar)
+        self.assertIn("verbatim error output", relatar)
+        self.assertIn("You must file the report even if evidence is missing.", relatar)
+        self.assertIn("before your final response", avisar)
+        self.assertIn("Write the report prose in English; keep the labels above exactly as written.", rodape)
+        self.assertIn("STATUS: pronto, parcial ou bloqueado", rodape)
+        self.assertIn("VEREDITO: aprovado, aprovado com ajustes or reprovado", rodape)
+        self.assertTrue(rodape.rstrip().splitlines()[-1].strip().startswith("O aviso e curto de proposito:"))
         self.assertIn('maestri ask "Maestro" "TESTE pronto: .maestri/relatorios/TESTE.md"', rodape)
         self.assertTrue(batch.texto_nao_enviado(rodape))
 

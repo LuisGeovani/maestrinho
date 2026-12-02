@@ -65,7 +65,7 @@ class TestPresetsInventario(unittest.TestCase):
 
     def test_codex_avisa_qual_variavel_maestri_falta(self):
         linhas = self.linhas_do_preset_codex(omitir="MAESTRI_WORKSPACE_ID")
-        self.assertIn('  "Codex" → Codex → Codex | aviso: faltam MAESTRI_WORKSPACE_ID', linhas)
+        self.assertIn('  "Codex" → Codex → Codex | aviso: missing MAESTRI_WORKSPACE_ID', linhas)
 
     def test_presets_nao_verificados_fora_do_maestro(self):
         with patch.object(inventario, "rodar", return_value=(None, "not the Maestro")) as rodar:

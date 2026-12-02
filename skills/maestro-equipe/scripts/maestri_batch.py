@@ -239,29 +239,31 @@ RE_COMANDO_VALIDACAO = re.compile(
 
 RODAPE = """
 ---
-RELATORIO (vale SEMPRE, inclusive em falha):
-1. Se algo falhou, tente uma vez com outra técnica e depois siga.
-2. Grave o relatório com STATUS pronto, parcial ou bloqueado e inclua a saída literal do erro, se houve. Lembre-se de que faltar evidência não dispensa o relatório.
-   Arquivo: {arquivo} (UTF-8), um campo por linha:
+RELATORIO (always required, including on failure):
+1. If something failed, try once with a different technique, then continue.
+2. Save the report with STATUS: pronto, parcial or bloqueado. Include the verbatim error output if any. You must file the report even if evidence is missing.
+   File: {arquivo} (UTF-8), one field per line:
    TAREFA: {id}
    STATUS: pronto, parcial ou bloqueado
-   VEREDITO: aprovado, aprovado com ajustes ou reprovado (so em revisao)
-   ARQUIVOS: o que criou ou alterou
-   VALIDACAO: comandos rodados e resultado
-   PENDENCIAS: o que falta ou depende de decisao
-   VISAO: opcional, so discordancia ou risco real
-   Outros arquivos só os que o despacho autoriza.
-3. Envie o aviso literal antes da resposta final. No comando abaixo, use o STATUS do relatório no lugar de pronto quando for parcial ou bloqueado:
+   VEREDITO: aprovado, aprovado com ajustes or reprovado (reviews only)
+   ARQUIVOS: files created or changed
+   VALIDACAO: commands run and their results
+   PENDENCIAS: open items or decisions needed
+   VISAO: optional, for disagreement or actual risk only
+   Write the report prose in English; keep the labels above exactly as written.
+   Write other files only as authorized by the dispatch.
+3. Send the exact notice before your final response. If STATUS: is parcial or bloqueado, replace pronto with that value in the command below:
    maestri ask "{maestro}" "{id} pronto: .maestri/relatorios/{id}.md"
-   O aviso e curto de proposito: nada de aspas extras, barras invertidas ou texto longo nele.
+   O aviso e curto de proposito: keep the notice short and omit extra quotes, backslashes and additional text.
 """
 RE_STATUS = re.compile(r"STATUS\s*[:=]\s*\**\s*(pronto|parcial|bloqueado|aprovado|reprovado)", re.I)
 RE_VEREDITO = re.compile(r"^(?:\*\*)?VEREDITO(?:\*\*)?[ \t]*[:=][ \t]*([^\r\n]*)", re.I | re.M)
 RE_GRAPHIFY = re.compile(r"^(?:\*\*)?GRAPHIFY(?:\*\*)?[ \t]*[:=][ \t]*\S", re.I | re.M)
 LINHA_GRAPHIFY = (
-    "GRAPHIFY (obrigatorio): antes de ler codigo ou docs, consulte o grafo na raiz do projeto "
-    "(`graphify query`/skill graphify, `graphify-out/GRAPH_REPORT.md`; se `graphify` faltar no PATH, "
-    "use `python -m graphify ...`) e cite no relatorio, em `GRAPHIFY:`, o comando usado ou o motivo se falhar."
+    "GRAPHIFY (required): before reading code or docs, consult the graph from the project root "
+    "(`graphify query`, the Graphify skill or `graphify-out/GRAPH_REPORT.md`). "
+    "If `graphify` is missing from PATH, use `python -m graphify ...`. "
+    "Under `GRAPHIFY:` in the report, give the command you ran or explain why it failed."
 )
 FIM_RODAPE = "O aviso e curto de proposito"
 RE_MOLDURA = re.compile(r"^[\s─━═╌┄\-_>❯›?⏵]*$|auto mode|shift\+tab|for shortcuts|bypass permissions|accept edits")
@@ -284,7 +286,7 @@ def aviso_graphify(conteudo, graphify_injetado):
     """Avisa (sem reprovar) se o rodapé pediu GRAPHIFY: e o relatório omitiu o campo."""
     if not graphify_injetado or RE_GRAPHIFY.search(conteudo):
         return ""
-    return " | aviso: sem GRAPHIFY: no relatório"
+    return " | aviso: report is missing GRAPHIFY:"
 
 
 def texto_nao_enviado(saida):
@@ -372,7 +374,7 @@ def esperar_pronto(exe, agente, maximo=90):
             if aprovados < 2 and sim_destacado and pasta_papel:
                 subprocess.run([exe, "ask", agente, "--raw", "\\r"], capture_output=True, stdin=subprocess.DEVNULL)
                 aprovados += 1
-                print(f"aviso: aprovei a confiança da pasta de papel do Maestri para {agente}")
+                print(f"aviso: approved trust in the Maestri role directory for {agente}")
                 anterior = None
                 time.sleep(6)
                 continue
@@ -491,7 +493,7 @@ class Alertas:
             with self.caminho.open("ab", buffering=0) as log:
                 log.write(linha.encode("utf-8"))
         except OSError as exc:
-            print(f"aviso: não foi possível gravar {self.caminho}: {exc}", file=sys.stderr, flush=True)
+            print(f"aviso: could not write {self.caminho}: {exc}", file=sys.stderr, flush=True)
 
     def observar(self, terminal, ident, texto, pedido=None, pendente=False):
         agora = time.monotonic()
@@ -568,7 +570,7 @@ def tratar_permissao(exe, agente, pedido, log, *, maestro=None, pares=(), tarefa
                     registro.update(decisao=decisao, motivo="envio da tecla não confirmado")
             saida.write((json.dumps(registro, ensure_ascii=False) + "\n").encode("utf-8"))
     except OSError as exc:
-        print(f"aviso: falha ao registrar permissões em {log}: {exc}", flush=True)
+        print(f"aviso: could not log permissions in {log}: {exc}", flush=True)
         decisao = "pendente"
     comando = json.dumps(pedido.comando, ensure_ascii=False)[1:-1]
     print(f"PERMISSAO {decisao}: {agente}: {comando}", flush=True)
@@ -586,7 +588,7 @@ def registrar_erro_destravador(log, agente, etapa, exc, comando="[comando não i
         with log.open("ab", buffering=0) as saida:
             saida.write((json.dumps(registro, ensure_ascii=False) + "\n").encode("utf-8"))
     except Exception as erro_log:
-        print(f"aviso: falha ao registrar permissões em {log}: {erro_log}", flush=True)
+        print(f"aviso: could not log permissions in {log}: {erro_log}", flush=True)
 
 
 def esperar_terminar(exe, pendentes, desde, minutos, *, prompts, ferramentas, log, banners_anteriores=None,
@@ -668,7 +670,7 @@ def esperar_terminar(exe, pendentes, desde, minutos, *, prompts, ferramentas, lo
                         alertas.gravar("REINICIADO", agente, ident, "reenviando o despacho uma vez")
                     _, erro = enviar_um(exe, agente, aviso + "\n\n" + prompt, timeout=5)
                     if erro:
-                        print(f"aviso: reenvio para {agente}: {erro}", flush=True)
+                        print(f"aviso: retrying delivery to {agente}: {erro}", flush=True)
                         if alertas:
                             alertas.gravar("ERRO", agente, ident, f"reenvio: {erro}")
                 except Exception as exc:
@@ -694,7 +696,7 @@ def ler_list(exe, *, obrigatoria=True):
     saida = p.stdout.decode("utf-8", "replace")
     if p.returncode != 0:
         if not obrigatoria:
-            print("aviso: maestri list indisponível na prévia, usando as contas da formação")
+            print("aviso: maestri list is unavailable in preview mode. Using accounts from the roster")
             return None, set(), ""
         print(f"ERRO em maestri list (código {p.returncode}): {p.stderr.decode('utf-8', 'replace').strip()}")
         print("Dica: rode `maestri debug`.")
@@ -821,14 +823,14 @@ def avaliar_plano(plano, secoes):
         return []
     if not plano or not re.match(r"^\s*##\s+Plano\b", plano, re.I):
         if tem_fila:
-            return ["RETIDO (plano): terminal repetido; use terminal livre ou declare a dependência "
-                    "em 'Sequência:' no bloco '## Plano'"]
-        return ["RETIDO (plano): falta o bloco '## Plano' antes da primeira seção '### '"]
+            return ["RETIDO (plano): repeated terminal. Use a free terminal or declare the dependency in "
+                    "'Sequência:' in the '## Plano' block"]
+        return ["RETIDO (plano): the '## Plano' block is missing before the first '### ' section"]
     campos = campos_do_plano(plano)
     faltando = [nome for nome, chave in (("Pedido:", "pedido"), ("Tarefas:", "tarefas"), ("Conjunto:", "conjunto"))
                 if not str(campos.get(chave, "")).strip()]
     if faltando:
-        return [f"RETIDO (plano): falta {', '.join(faltando)} no bloco '## Plano'"]
+        return [f"RETIDO (plano): missing {', '.join(faltando)} in '## Plano'"]
 
     tarefas_ids, tarefas_tipos, tarefas_familias = tarefas_do_plano(campos["tarefas"])
     tarefas_cf = {t.casefold() for t in tarefas_ids}
@@ -836,7 +838,7 @@ def avaliar_plano(plano, secoes):
     for s in secoes:
         ident = (s.get("id") or "").strip()
         if ident and ident.casefold() not in tarefas_cf:
-            return [f"RETIDO (plano): seção {ident} não aparece em Tarefas:"]
+            return [f"RETIDO (plano): section {ident} is missing from Tarefas:"]
 
     por_id = {(s.get("id") or "").strip().casefold(): s for s in secoes if s.get("id")}
     paralelo_bruto = str(campos.get("paralelo", "")).strip()
@@ -846,10 +848,10 @@ def avaliar_plano(plano, secoes):
         for pid in ids_par:
             key = pid.casefold()
             if key not in por_id:
-                return [f"RETIDO (plano): ID {pid} em Paralelo: não é seção deste arquivo"]
+                return [f"RETIDO (plano): ID {pid} in Paralelo: does not identify a section in this file"]
             term = por_id[key]["agente"].casefold()
             if term in terminais_par and terminais_par[term] != key:
-                return [f"RETIDO (plano): {terminais_par[term].upper()} e {pid} em Paralelo: usam o mesmo terminal ({por_id[key]['agente']})"]
+                return [f"RETIDO (plano): {terminais_par[term].upper()} and {pid} in Paralelo: share the same terminal ({por_id[key]['agente']})"]
             terminais_par[term] = key
 
     dependencias = {}
@@ -864,16 +866,16 @@ def avaliar_plano(plano, secoes):
         ident = (secao.get("id") or "").strip()
         if fila and not fila.intersection(dependencias.get(ident.casefold(), ())):
             return [
-                f"RETIDO (plano): {ident} repete o terminal {secao['agente']}; use terminal livre "
-                f"ou declare 'Sequência: {ident} depois de <ID anterior no terminal> porque <motivo da dependência>'"
+                f"RETIDO (plano): {ident} reuses terminal {secao['agente']}. Use a free terminal "
+                f"or declare 'Sequência: {ident} depois de <previous ID on this terminal> porque <reason for dependency>'"
             ]
         fila.add(ident.casefold())
 
     unica = campos.get("unica", "")
     if len(autorias) == 1 and len(tarefas_cf) == 1 and not unica:
-        return ["RETIDO (plano): rodada com 1 seção de autoria e 1 tarefa exige 'Única: <motivo>'"]
+        return ["RETIDO (plano): a round with one autoria section and one task requires 'Única: <motivo>'"]
     if unica and motivo_eh_fraco(unica):
-        return ["RETIDO (plano): motivo fraco em Única:; use terminal livre ou declare a restrição real"]
+        return ["RETIDO (plano): weak reason in Única:. Use a free terminal or state the actual constraint"]
 
     for s in autorias:
         tamanho, _, _, _, _ = custo_e_degrau(s, None)
@@ -885,7 +887,7 @@ def avaliar_plano(plano, secoes):
                 for t in tarefas_ids
             )
             if not tem_rev:
-                return [f"RETIDO (plano): {ident} (Tamanho {tamanho}) exige '{ident}-R' (revisão) em Tarefas:"]
+                return [f"RETIDO (plano): {ident} (Tamanho: {tamanho}) requires '{ident}-R' (revisão) in Tarefas:"]
 
     for ident in tarefas_ids:
         revisao = re.fullmatch(r"(.+)-R\d*", ident, re.I)
@@ -895,9 +897,9 @@ def avaliar_plano(plano, secoes):
         familia_revisor = tarefas_familias.get(ident.casefold())
         familia_autor = tarefas_familias.get(autor.casefold())
         if not familia_revisor or not familia_autor:
-            print(f"aviso: plano: falta declarar a família de {autor} ou {ident} em Tarefas:")
+            print(f"aviso: declare the family for {autor} or {ident} in Tarefas:")
         elif familia_revisor == familia_autor:
-            return [f"RETIDO (plano): {ident} e seu autor {autor} têm a mesma família em Tarefas:; use outra família"]
+            return [f"RETIDO (plano): {ident} and its author {autor} have the same family in Tarefas:. Use a different family"]
 
     return []
 
@@ -1030,17 +1032,17 @@ def rodape_lider(ident, equipe, raiz):
     linhas = [
         "",
         "LÍDER DE FRENTE",
-        "Leia o código necessário e fatie por frente e entregável (uma seção por produtor e por frente).",
-        f"Grave {arquivo} no molde PACIF, com Tamanho:, Roteamento: e Pronto quando: por fatia; "
-        "despache somente para: " + membros + ".",
-        "Escolha para cada fatia o menor degrau apto.",
-        f'Rode python "{script}" {arquivo} em background e espere os avisos.',
-        "Valide cada fatia com comando ou teste; não releia o diff linha a linha. "
-        "Reenvie correções como seções <fatia>-C1 da sub-rodada, à mesma equipe e dentro do orçamento.",
-        "Nunca use git, recruit, connect ou modelo pesado. Mantenha o custo total em "
-        f"até {equipe['orcamento']}.",
-        "Se exceder o orçamento ou chegar a um impasse, encerre com STATUS: bloqueado.",
-        "Ao concluir, grave um único relatório ao Maestro com a tabela fatia → terminal → custo → status.",
+        "Read the relevant code and split the work by workstream and deliverable (one section per producer per workstream).",
+        f"Save {arquivo} using the PACIF template, with Tamanho:, Roteamento: and Pronto quando: for each slice. "
+        "Dispatch only to: " + membros + ".",
+        "Choose the lowest suitable tier for each slice.",
+        f'Run python "{script}" {arquivo} in the background and wait for the notices.',
+        "Validate each slice with a command or test. Do not reread the diff line by line. "
+        "Resend corrections as <slice>-C1 sections in the sub-round, to the same team and within budget.",
+        "Never use git, recruit, connect or a heavy-tier model. Keep the total cost at "
+        f"or below {equipe['orcamento']}.",
+        "If you exceed the budget or reach an impasse, close with STATUS: bloqueado.",
+        "When finished, file one report for the Maestro with a table of slice → terminal → cost → status.",
         "",
     ]
     return "\n".join(linhas)
@@ -1927,7 +1929,7 @@ def avaliar_equilibrio(exe, formacao, secoes, pools, resumo_custos=None, contas=
         uso = cota["uso_max"] if cota.get("leitura_fresca", cota["estado"] == "ready") else None
         veto = cota["veto_despacho"]
         if not veto and uso is not None and uso >= LIMIAR_VETO:
-            veto = f"janela com uso ≥{LIMIAR_VETO}%"
+            veto = f"window usage ≥{LIMIAR_VETO}%"
         return veto, uso
 
     for secao in secoes:
@@ -1941,26 +1943,26 @@ def avaliar_equilibrio(exe, formacao, secoes, pools, resumo_custos=None, contas=
         if tipo in ("leitura", "coleta", "script", "pesquisa") and degrau != "básico" and not (
             motivo or justificativa_valida or any(campos_do_despacho(secao, RE_MOTIVO_TAREFA))
         ):
-            print(f"aviso: {agente} | {ident}: {tipo} no degrau {degrau} sem justificativa; considere o Batedor")
+            print(f"aviso: {agente} | {ident}: {tipo} in the {degrau} tier has no justification. Consider using a Batedor")
         if tamanho is None:
             tamanho = "M"
-            print(f"aviso: {agente} | {ident}: sem 'Tamanho: P|M|G' (usando M)")
+            print(f"aviso: {agente} | {ident}: missing 'Tamanho: P|M|G' (using M)")
         elif tamanho == "P":
             caminhos = _caminhos_distintos(secao["linhas"])
             if len(caminhos) > 3:
                 print(
-                    f"aviso: {agente} | {ident}: Tamanho: P com {len(caminhos)} caminhos distintos no corpo "
-                    "(considere M ou quebrar)"
+                    f"aviso: {agente} | {ident}: Tamanho: P has {len(caminhos)} distinct paths in the section "
+                    "(consider M or splitting the task)"
                 )
         if modelo_nome is None:
-            print(f"aviso: {agente} | {ident}: modelo não identificado (sem trava de custo)")
+            print(f"aviso: {agente} | {ident}: model not identified (cost check skipped)")
 
         if resumo_custos is not None:
             resumo_custos[chave] = (ident, custo, tamanho, degrau)
 
         if effort_nome is None:
-            print(f"aviso: {agente} | {ident}: seção sem effort no Roteamento não será enviada", flush=True)
-            retencoes.append(f"RETIDO (effort): {agente} | {ident}: declare o effort no Roteamento")
+            print(f"aviso: {agente} | {ident}: section has no effort in Roteamento: and will not be sent", flush=True)
+            retencoes.append(f"RETIDO (effort): {agente} | {ident}: declare the effort in Roteamento:")
             continue
 
         if orcamento_sub is not None:
@@ -1968,11 +1970,11 @@ def avaliar_equilibrio(exe, formacao, secoes, pools, resumo_custos=None, contas=
             pesado = degrau == "pesado" or classificar_degrau(None, modelo_nome) == "pesado"
             excedeu = soma > orcamento_sub
             if pesado:
-                retencoes.append(f"RETIDO (pesado): {agente} | {ident}: sub-rodada limitada ao degrau intermediário")
+                retencoes.append(f"RETIDO (pesado): {agente} | {ident}: sub-rounds are limited to the intermediate tier or below")
             if excedeu:
                 retencoes.append(f"RETIDO (orçamento): {soma}/{orcamento_sub} | {agente} | {ident}")
             elif custo is None and not pesado:
-                retencoes.append(f"RETIDO (orçamento): custo indeterminado | {agente} | {ident}")
+                retencoes.append(f"RETIDO (orçamento): unknown cost | {agente} | {ident}")
             if excedeu or custo is None or pesado:
                 continue
 
@@ -1983,57 +1985,57 @@ def avaliar_equilibrio(exe, formacao, secoes, pools, resumo_custos=None, contas=
             if secao_e_revisao(secao):
                 autor = re.split(r"[\s(]", autor_campo, maxsplit=1)[0]
             else:
-                print(f"aviso: Autor: ignorado em {ident} (só vale em revisão)")
+                print(f"aviso: Autor: ignored for {ident} (review sections only)")
         if autor and agentes_maestri is not None:
             if autor not in agentes_maestri:
-                print(f"aviso: {agente} | {ident}: Autor {autor!r} não está no maestri list; ignorado")
+                print(f"aviso: {agente} | {ident}: Autor: {autor!r} is missing from maestri list and was ignored")
                 autor = None
             elif autor == agente:
-                print(f"aviso: {agente} | {ident}: Autor {autor!r} é o próprio destino; ignorado")
+                print(f"aviso: {agente} | {ident}: Autor: {autor!r} is the destination and was ignored")
                 autor = None
         cota = por_pool.get(pool)
         veto, uso_pool = veto_e_uso(cota)
         if veto:
             reset = reset_veto(cota)
-            quando = reset.astimezone().isoformat(timespec="minutes") if reset else "desconhecido"
+            quando = reset.astimezone().isoformat(timespec="minutes") if reset else "unknown"
             retencoes.append(f"RETIDO (veto): {agente} | {ident}: {pool} ({veto}) | reset {quando}")
             continue
         retida = False
         if pool == "desconhecido":
-            print(f"aviso: {agente} | {ident}: pool desconhecido")
+            print(f"aviso: {agente} | {ident}: unknown pool")
         elif pool != "grátis" and (not cota or _pool_pago(pool, cota)):
             familia_autor = destino(autor)[0] if autor else None
             menor = next((p for p in elegiveis
                           if familia_autor not in familias_do_pool(nome_pool(p), p)), None)
             if uso_pool is None:
-                print(f"aviso: {agente} | {ident}: {pool} sem leitura fresca ou verificável")
+                print(f"aviso: {agente} | {ident}: {pool} lacks a fresh or verifiable reading")
             elif menor is None:
-                print(f"aviso: {agente} | {ident}: sem pool pago elegível para comparação")
+                print(f"aviso: {agente} | {ident}: no eligible paid pool for comparison")
             elif uso_pool - menor["uso_max"] >= LIMIAR_EQUILIBRIO and motivo is None:
                 retencoes.append(
                     f"RETIDO (equilíbrio): {agente} | {ident}: {pool} {round(uso_pool)}% vs "
-                    f"{nome_pool(menor)} {round(menor['uso_max'])}%; reencaminhe ou justifique com 'Motivo pool:'"
+                    f"{nome_pool(menor)} {round(menor['uso_max'])}%. Reroute or justify the choice with 'Motivo pool:'"
                 )
                 retida = True
         if roteamento and not modelo_roteamento_conhecido(roteamento):
             retencoes.append(
                 f"RETIDO (modelo desconhecido): {modelo_roteamento(roteamento)}; "
-                "cadastre peso e degrau em references/modelos.md e na lista do maestri_batch.py"
+                "add the weight and tier to references/modelos.md and the maestri_batch.py list"
             )
             continue
         modelo_pesado = modelo_roteamento(roteamento)
         if modelo_pesado and degrau == "pesado" and not tem_justificativa_pesado(secao["linhas"]):
             retencoes.append(
-                f"RETIDO (pesado): {modelo_pesado} sem motivo; use o degrau intermediário "
-                "ou declare 'Pesado: <N3 de risco|Conselho|escalada|MCP Lazy> — <motivo>'"
+                f"RETIDO (pesado): {modelo_pesado} needs a reason. Use the intermediate tier "
+                "or declare 'Pesado: <N3 de risco|Conselho|escalada|MCP Lazy> — <motivo>'"
             )
             continue
         motivo_descartado = RE_MOTIVO_DESCARTADO.search(roteamento or "")
         if custo is not None and custo >= LIMIAR_CUSTO and justificativa_valida and motivo_descartado:
             if motivo_eh_fraco(motivo_descartado.group("motivo")):
                 retencoes.append(
-                    'RETIDO (custo): "contexto carregado" não justifica degrau acima; '
-                    "quebre a tarefa ou use o par mais barato"
+                    'RETIDO (custo): "contexto carregado" does not justify a higher tier. '
+                    "Split the task or use the cheaper pair"
                 )
                 retida = True
         if custo is not None and custo >= LIMIAR_CUSTO and (
@@ -2042,27 +2044,27 @@ def avaliar_equilibrio(exe, formacao, secoes, pools, resumo_custos=None, contas=
             par = f"{modelo_nome} {effort_nome}".strip()
             retencoes.append(
                 f"RETIDO (custo): {agente} | {ident}: {par} {tamanho} (custo {custo} ≥ {LIMIAR_CUSTO}); "
-                "quebre/rebaixe ou justifique com 'Roteamento: ... descartado: <par> porque <motivo>'"
+                "Split the task, pick a lower tier, or justify it with 'Roteamento: ... descartado: <par> porque <motivo>'"
             )
             retida = True
         indivisivel = any(RE_INDIVISIVEL.match(linha) for linha in secao["linhas"])
         quantidade = contar_itens_acao(secao["linhas"])
         if tamanho in ("M", "G") and quantidade >= 2 and not indivisivel:
             retencoes.append(
-                f"RETIDO (quebra): {quantidade} itens numerados numa seção {tamanho}; "
-                "quebre em seções P no menor degrau apto ou declare 'Indivisível: <motivo>'"
+                f"RETIDO (quebra): {quantidade} numbered items in a section with Tamanho: {tamanho}. "
+                "Split into P sections at the lowest suitable tier or declare 'Indivisível: <motivo>'"
             )
             continue
         if tamanho == "G" and not indivisivel:
             retencoes.append(
-                f"RETIDO (tamanho): {agente} | {ident}: Tamanho G. Divida a tarefa ou, para consulta "
-                "ou auditoria indivisível, declare 'Indivisível: <motivo>'."
+                f"RETIDO (tamanho): {agente} | {ident}: Tamanho: G. Split the task or, for indivisible research "
+                "or auditing, declare 'Indivisível: <motivo>'."
             )
             continue
         if retida:
             continue
         if exigir_pronto and orcamento_sub is None and not any(campos_do_despacho(secao, RE_PRONTO_LITERAL)):
-            retencoes.append(f"RETIDO (pronto): {agente} | {ident} sem critério de pronto literal")
+            retencoes.append(f"RETIDO (pronto): {agente} | {ident} is missing a literal completion criterion")
             continue
         aceitas[chave] = (ident, familia, pool, motivo or "", custo, tamanho, uso_pool, degrau)
     autorias = [dados[1] for dados in aceitas.values() if secao_eh_autoria(dados[0])]
@@ -2105,13 +2107,13 @@ def imprimir_equilibrio(retencoes, distribuicao, custos=None, *, formacao=None, 
     if len(autorias) >= 2 and len(familias) == 1 and familias != {"desconhecido"}:
         alternativas = set(familias_formacao) - familias
         if alternativas:
-            print(f"aviso: autorias concentradas em {autorias[0]}; outra família elegível na formação: "
+            print(f"aviso: all authorship sections use {autorias[0]}. Other eligible families in the roster: "
                   + ", ".join(sorted(alternativas)))
     if custos and len(custos) >= 2 and not contagem["básico"] and any(
         re.search(r"\bbatedor\b", normalizar_texto(linha.get(coluna, "")))
         for linha in (formacao or {}).values() for coluna in ("perfis", "perfil", "papel")
     ):
-        print("aviso: lote sem degrau básico apesar de haver Batedor na formação")
+        print("aviso: the batch has no basic-tier section and the roster includes a Batedor")
 
 
 def registrar_envios(pasta, inicio, envios, *, canais=None):
@@ -2133,7 +2135,7 @@ def registrar_envios(pasta, inicio, envios, *, canais=None):
                 linha = "\t".join(c.replace("\t", " ").replace("\r", " ").replace("\n", " ") for c in campos)
                 log.write((linha + "\n").encode("utf-8"))
     except OSError as exc:
-        print(f"aviso: não foi possível registrar os envios em {LOG_DISTRIBUICAO}: {exc}")
+        print(f"aviso: could not log deliveries in {LOG_DISTRIBUICAO}: {exc}")
 
 
 def avisar_criterios(exe, agente, ident, corpo, cli, conectado):
@@ -2153,8 +2155,8 @@ def avisar_criterios(exe, agente, ident, corpo, cli, conectado):
         if cli is None and (re.search(r"\bcodex\b", corpo, re.I) or RE_MODELO_CODEX.search(corpo)):
             cli = "codex"
     if cli == "codex":
-        print(f"aviso: despacho Codex para {agente} ({ident or '-'}) sem critério de pronto "
-              "nem comando de validação. Inclua 'Pronto quando' e 'Valide com'.", flush=True)
+        print(f"aviso: Codex dispatch for {agente} ({ident or '-'}) lacks a completion criterion "
+              "or a validation command. Include 'Pronto quando:' and 'Valide com:'.", flush=True)
 
 
 def destino_rejeitado(agente, erro):
@@ -2266,7 +2268,7 @@ def enviar(exe, lote, timeout, *, ids=None, relatorios=None, desde=0):
             if conferido != (None, CONFIRMACAO_PERDIDA):
                 resultados[agente] = conferido
                 continue
-        print(f"aviso: envio anterior rejeitado antes da entrega para {agente}; reenviando só este destino", flush=True)
+        print(f"aviso: previous send was rejected before delivery to {agente}. Retrying this destination only", flush=True)
         resultado = enviar_um(exe, agente, lote[agente], timeout)
         resultados[agente] = (conferir_entrega(exe, agente, ident, relatorio, desde)
                               if resultado[1] == CONFIRMACAO_PERDIDA else resultado)
@@ -2421,7 +2423,7 @@ def despachar(args, raiz, alertas):
     try:
         pools, avisos_cotas = ler_cotas()
     except Exception as exc:
-        pools, avisos_cotas = [], [f"falha ao ler cotas: {exc}"]
+        pools, avisos_cotas = [], [f"could not read quota data: {exc}"]
     for aviso in avisos_cotas:
         print(f"aviso: {aviso}")
     custos_todas = {}
@@ -2509,7 +2511,7 @@ def despachar(args, raiz, alertas):
             corpo += "\n" + rodape_canais(s["id"], agente, canal, raiz)
             rodape = rodape.replace(
                 "   PENDENCIAS:",
-                "   CONVERSAS: <n perguntas> em .maestri/conversas/{id}.md ou nenhuma (campo opcional).\n"
+                "   CONVERSAS: <n questions> in .maestri/conversas/{id}.md or nenhuma (optional).\n"
                 "   PENDENCIAS:",
             )
         equipe = equipes.get(chave)
@@ -2678,7 +2680,7 @@ def executar_lote(args, raiz, alertas, exe, maestro, ferramentas, destino_lider,
             anterior = data_relatorio(arquivo)
             relatorios[agente] = arquivo, anterior
             if anterior is not None:
-                imprimir(f"aviso: {arquivo.name} já existia e será sobrescrito pelo produtor; prefira um ID novo por rodada")
+                imprimir(f"aviso: {arquivo.name} already exists and the producer will overwrite it. Use a new ID for each round")
     inicio = time.time()
     alertas.marcar_envios(prompts, ids)
     canais_por_agente = {a: canal["pares"] for a, canal in canais.items()}
@@ -2705,7 +2707,7 @@ def executar_lote(args, raiz, alertas, exe, maestro, ferramentas, destino_lider,
                and menciona_id(out, ids[a]) and texto_nao_enviado(out)]
     enter_falhou = set()
     for a in parados:
-        imprimir(f"aviso: o despacho para {a} ficou na caixa de entrada sem envio; mandei Enter e estou esperando o relatório")
+        imprimir(f"aviso: the dispatch for {a} stayed unsent in the input box. Sent Enter and awaiting the report")
         p = subprocess.run([exe, "ask", a, "--raw", "\\r"], capture_output=True, stdin=subprocess.DEVNULL)
         if p.returncode != 0:
             enter_falhou.add(a)
@@ -2734,7 +2736,7 @@ def executar_lote(args, raiz, alertas, exe, maestro, ferramentas, destino_lider,
                                          canais=canais_por_agente, alertas=alertas, autorizar_sub=autorizar_sub,
                                          substituidos=substituidos)
         if sem_relatorio:
-            imprimir(f"aviso: sem relatório em {args.espera} min: {', '.join(sorted(sem_relatorio))}", flush=True)
+            imprimir(f"aviso: no report after {args.espera} min: {', '.join(sorted(sem_relatorio))}", flush=True)
 
     confirmados_por_relatorio = {a: aceitas[a] for a, relatorio in relatorios.items()
                                  if a not in envios and a not in substituidos and relatorio_recebido(relatorio, inicio)}

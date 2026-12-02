@@ -439,7 +439,7 @@ class TestEffort(unittest.TestCase):
             def cli(args, **_):
                 if args[1:3] == ["ask", "--batch"]:
                     envios.append(json.loads(args[3]))
-                    self.assertIn("SemEffort | E4: seção sem effort no Roteamento não será enviada",
+                    self.assertIn("SemEffort | E4: section has no effort in Roteamento: and will not be sent",
                                   saida.getvalue())
                     respostas = [{"name": agente, "output": "ok"} for agente in envios[-1]]
                     return subprocess.CompletedProcess(args, 0, json.dumps(respostas).encode("utf-8"), b"")

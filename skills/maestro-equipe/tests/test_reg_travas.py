@@ -37,7 +37,7 @@ class TestTravasReg(unittest.TestCase):
             with self.subTest(campo=campo):
                 aceitas, retidas, _ = self.avaliar(prefixo + campo, exigir_pronto=True)
                 self.assertEqual(aceitas, {})
-                self.assertEqual(retidas, ["RETIDO (pronto): Luna | T1 sem critério de pronto literal"])
+                self.assertEqual(retidas, ["RETIDO (pronto): Luna | T1 is missing a literal completion criterion"])
         for opcoes in ({}, {"exigir_pronto": True, "orcamento_sub": 20}):
             with self.subTest(opcoes=opcoes):
                 aceitas, retidas, _ = self.avaliar(prefixo, **opcoes)
@@ -64,7 +64,7 @@ class TestTravasReg(unittest.TestCase):
                 )
                 self.assertIn("Sol", aceitas)
                 self.assertEqual(retidas, [])
-                self.assertEqual("considere o Batedor" in saida, esperado)
+                self.assertEqual("Consider using a Batedor" in saida, esperado)
 
     def test_autor_com_anotacao_usa_apenas_primeiro_token(self):
         for valor, aviso in (
@@ -76,7 +76,7 @@ class TestTravasReg(unittest.TestCase):
                     f"### Luna | T1-R\nTamanho: P\nRoteamento: Luna high\nAutor: {valor}\n",
                     agentes={"Luna", "Author"},
                 )
-                self.assertEqual("não está no maestri list" in saida, aviso)
+                self.assertEqual("is missing from maestri list" in saida, aviso)
 
     def test_custo_99_sem_descartado_passa_e_100_retem(self):
         prefixo = "### Luna | LIMIAR\nTamanho: P\nRoteamento: Luna high | custo {custo}\n"
@@ -94,7 +94,7 @@ class TestTravasReg(unittest.TestCase):
         aceitas, retidas, _ = self.avaliar(base.format("contexto carregado"), modelo="sol")
         self.assertNotIn("Sol", aceitas)
         self.assertEqual(retidas, [
-            'RETIDO (custo): "contexto carregado" não justifica degrau acima; quebre a tarefa ou use o par mais barato'
+            'RETIDO (custo): "contexto carregado" does not justify a higher tier. Split the task or use the cheaper pair'
         ])
         _, retidas, _ = self.avaliar(base.format("Mesmo terminal carregado"), modelo="sol")
         self.assertEqual(len(retidas), 1)
@@ -113,8 +113,8 @@ class TestTravasReg(unittest.TestCase):
         aceitas, retidas, _ = self.avaliar(texto)
         self.assertNotIn("Luna", aceitas)
         self.assertEqual(retidas, [
-            "RETIDO (quebra): 2 itens numerados numa seção M; quebre em seções P no menor degrau apto "
-            "ou declare 'Indivisível: <motivo>'"
+            "RETIDO (quebra): 2 numbered items in a section with Tamanho: M. Split into P sections at the lowest suitable tier "
+            "or declare 'Indivisível: <motivo>'"
         ])
         indivisivel = texto.replace("Ação:", "Indivisível: x\nAção:")
         aceitas, retidas, _ = self.avaliar(indivisivel)
@@ -165,12 +165,12 @@ class TestTravasReg(unittest.TestCase):
                 )
         self.assertNotIn("Target", aceitas)
         self.assertTrue(any("RETIDO (equilíbrio): Target | T1" in linha for linha in retidas))
-        self.assertIn("aviso: Autor: ignorado em T1 (só vale em revisão)", saida.getvalue())
+        self.assertIn("aviso: Autor: ignored for T1 (review sections only)", saida.getvalue())
         _, secoes = batch.ler_despacho("### Target | T1\nRoteamento: Sonnet low\nAutor:\n")
         saida_vazio = io.StringIO()
         with patch.object(batch, "destino_do_agente", side_effect=destino), redirect_stdout(saida_vazio):
             batch.avaliar_equilibrio(None, {}, secoes, pools, agentes_maestri={"Target"})
-        self.assertIn("aviso: Autor: ignorado em T1 (só vale em revisão)", saida_vazio.getvalue())
+        self.assertIn("aviso: Autor: ignored for T1 (review sections only)", saida_vazio.getvalue())
 
         def revisar(corpo, lista):
             _, secoes = batch.ler_despacho(corpo)
@@ -191,12 +191,12 @@ class TestTravasReg(unittest.TestCase):
             "### Target | T2-R\nTamanho: P\nRoteamento: Sonnet medium\nAutor: Ghost\n", {"Target", "Author"}
         )
         self.assertTrue(any("RETIDO (equilíbrio): Target | T2-R" in linha for linha in retidas))
-        self.assertIn("Autor 'Ghost' não está no maestri list; ignorado", avisos)
+        self.assertIn("Autor: 'Ghost' is missing from maestri list and was ignored", avisos)
         _, retidas, avisos = revisar(
             "### Target | T3-R\nTamanho: P\nRoteamento: Sonnet medium\nAutor: Target\n", {"Target", "Author"}
         )
         self.assertTrue(any("RETIDO (equilíbrio): Target | T3-R" in linha for linha in retidas))
-        self.assertIn("Autor 'Target' é o próprio destino; ignorado", avisos)
+        self.assertIn("Autor: 'Target' is the destination and was ignored", avisos)
 
     def test_degrau_modelo_esforco_e_free(self):
         for texto, esperado in (
@@ -237,7 +237,7 @@ class TestTravasReg(unittest.TestCase):
                     f"### Rota | PESADO\nTamanho: P\nRoteamento: {modelo}\n"
                 )
                 self.assertEqual(len(retidas), 1)
-                self.assertIn(f"RETIDO (pesado): {modelo.rsplit(' ', 1)[0]} sem motivo", retidas[0])
+                self.assertIn(f"RETIDO (pesado): {modelo.rsplit(' ', 1)[0]} needs a reason", retidas[0])
 
     def test_pesado_aceita_motivo_de_categoria_valida_e_rejeita_categoria_invalida(self):
         aceitas, retidas, _ = self.avaliar(
@@ -250,7 +250,7 @@ class TestTravasReg(unittest.TestCase):
             "### Rota | PESADO\nTamanho: P\nRoteamento: Neon medium\nPesado: porque sim\n"
         )
         self.assertNotIn("Rota", aceitas)
-        self.assertIn("RETIDO (pesado): Neon sem motivo", retidas[0])
+        self.assertIn("RETIDO (pesado): Neon needs a reason", retidas[0])
 
     def test_ausencia_de_effort_retem_o_despacho(self):
         for rota in ("", "Roteamento: Neon\n", "Roteamento: Neon rápido | descartado: Sol high porque integra\n",
@@ -263,7 +263,7 @@ class TestTravasReg(unittest.TestCase):
                 )
                 self.assertEqual(aceitas, {})
                 self.assertEqual(retidas, [
-                    "RETIDO (effort): Formação | SEM-EFFORT: declare o effort no Roteamento"
+                    "RETIDO (effort): Formação | SEM-EFFORT: declare the effort in Roteamento:"
                 ])
 
     def test_modelos_nao_pesados_nao_ativam_c6_e_desconhecido_atrasa(self):
@@ -279,8 +279,8 @@ class TestTravasReg(unittest.TestCase):
         )
         self.assertNotIn("Rota", aceitas)
         self.assertEqual(retidas, [
-            "RETIDO (modelo desconhecido): Zeta 9; cadastre peso e degrau em references/modelos.md "
-            "e na lista do maestri_batch.py"
+            "RETIDO (modelo desconhecido): Zeta 9; add the weight and tier to references/modelos.md "
+            "and the maestri_batch.py list"
         ])
         aceitas, retidas, _ = self.avaliar(
             "### Rota | FREE\nTamanho: P\nRoteamento: deepseek-v4.1-flash-free low\n"

@@ -64,7 +64,7 @@ def distribuicao_recente(pasta, agora=None):
     except FileNotFoundError:
         return None
     except OSError as exc:
-        return f"aviso: não foi possível ler {LOG_DISTRIBUICAO}: {exc}"
+        return f"aviso: could not read {LOG_DISTRIBUICAO}: {exc}"
     return "Despachos nas últimas 5 h por família: " + formatar_distribuicao(familias)
 
 
@@ -96,7 +96,7 @@ def custo_por_despacho(pasta, agora=None):
     except FileNotFoundError:
         return None
     except OSError as exc:
-        return f"aviso: não foi possível ler {LOG_DISTRIBUICAO}: {exc}"
+        return f"aviso: could not read {LOG_DISTRIBUICAO}: {exc}"
 
     if not entradas:
         return None
@@ -281,7 +281,7 @@ def _deduplicar_medidores(nome, medidores, avisos):
             continue
         if _chave_medidor(medidor) > _chave_medidor(atual):
             unicos[idx] = medidor
-        avisos.append(f"{nome}: medidor duplicado {medidor.get('id')!r} com leituras diferentes; mantido o de maior uso")
+        avisos.append(f"{nome}: duplicate meter {medidor.get('id')!r} with different readings. Kept the one with higher usage")
     return unicos
 
 
@@ -294,16 +294,16 @@ def _medidores(provedor, agora, origem, avisos):
     ultimo = _data(provedor.get("lastSuccessAt"))
     motivos_provedor = []
     if estado != "ready":
-        motivos_provedor.append(f"estado {estado or 'ausente'}")
+        motivos_provedor.append(f"state {estado or 'missing'}")
     if ultimo is None or ultimo > agora:
-        motivos_provedor.append("última leitura ausente ou inválida")
+        motivos_provedor.append("last reading is missing or invalid")
     elif (agora - ultimo).total_seconds() > 3600:
         horas = (agora - ultimo).total_seconds() / 3600
-        motivos_provedor.append(f"última leitura há {horas:.1f} h")
+        motivos_provedor.append(f"last reading was {horas:.1f} h ago")
 
     medidores = provedor.get("meters")
     if medidores is not None and not isinstance(medidores, list):
-        avisos.append(f"{nome}: meters inválido (esperada uma lista)")
+        avisos.append(f"{nome}: invalid meters (expected a list)")
         return
     validos = []
     for i, medidor in enumerate(medidores or [{}]):
@@ -311,7 +311,7 @@ def _medidores(provedor, agora, origem, avisos):
             medidor.get(campo) is not None and not isinstance(medidor[campo], str)
             for campo in ("label", "id")
         ):
-            avisos.append(f"{nome}: meters[{i}] inválido, ignorado")
+            avisos.append(f"{nome}: ignored invalid meters[{i}]")
             continue
         medidor_nome = medidor.get("label") or medidor.get("id") or nome
         janelas_brutas = medidor.get("windows")
@@ -321,7 +321,7 @@ def _medidores(provedor, agora, origem, avisos):
                 for j in janelas_brutas
             )
         ):
-            avisos.append(f"{nome}/{medidor_nome}: windows inválido, medidor ignorado")
+            avisos.append(f"{nome}/{medidor_nome}: ignored meter with invalid windows")
             continue
         validos.append(medidor)
     for medidor in _deduplicar_medidores(nome, validos, avisos):
@@ -350,11 +350,11 @@ def _medidores(provedor, agora, origem, avisos):
         uso_max = max(usos, default=None)
         motivos = list(motivos_provedor)
         if len(resets) != len(janelas):
-            motivos.append("reset ausente, inválido ou expirado")
+            motivos.append("reset is missing, invalid or expired")
         if not janelas or any(j["reset"] is not None and j["usado"] is None for j in janelas):
-            motivos.append("uso ausente ou inválido")
+            motivos.append("usage is missing or invalid")
         if not claude_code and any(j["ritmo"] and j["ritmo"]["estado"] == "desconhecido" for j in janelas):
-            motivos.append("faltam dados para o ritmo semanal ou mensal")
+            motivos.append("insufficient data for semanal or mensal pacing")
         adiantado = any(j["ritmo"] and j["ritmo"]["estado"] == "adiantado" for j in janelas)
         veto_provedor = leitura_fresca and (
             provedor.get("usageAllowed") is False or medidor.get("usageAllowed") is False
@@ -365,9 +365,9 @@ def _medidores(provedor, agora, origem, avisos):
         if veto_provedor:
             veto = "usageAllowed=false"
         elif usos_sem_reset:
-            veto = f"janela com uso ≥{LIMIAR_VETO}% sem reset válido (veto por segurança)"
+            veto = f"window usage ≥{LIMIAR_VETO}% without a valid reset (safety veto)"
         elif uso_para_veto is not None and uso_para_veto >= LIMIAR_VETO:
-            veto = f"janela com uso ≥{LIMIAR_VETO}%"
+            veto = f"window usage ≥{LIMIAR_VETO}%"
         if veto:
             despacho = "fila" if uso_para_veto is not None and uso_para_veto >= 100 else "nenhum"
         elif motivos:
@@ -402,17 +402,17 @@ def ler_cotas():
         provedores = dados.get("providers", []) if isinstance(dados, dict) else None
     except (OSError, UnicodeError, ValueError, AttributeError):
         provedores = []
-        avisos.append(f"sem dados de cota do Maestri: {caminho} ausente ou ilegível")
+        avisos.append(f"no Maestri quota data: {caminho} is missing or unreadable")
     if not isinstance(provedores, list):
         provedores = []
-        avisos.append(f"sem dados de cota do Maestri: {caminho} inválido (esperada lista em providers)")
+        avisos.append(f"no Maestri quota data: {caminho} is invalid (expected a list in providers)")
     tem_codex = False
     for i, prov in enumerate(provedores):
         if not isinstance(prov, dict) or any(
             prov.get(campo) is not None and not isinstance(prov[campo], str)
             for campo in ("name", "id", "plan")
         ):
-            avisos.append(f"Maestri: providers[{i}] inválido, ignorado")
+            avisos.append(f"Maestri: ignored invalid providers[{i}]")
             continue
         nome = prov.get("name") or prov.get("id") or "?"
         codex = prov.get("id") == "codex" or nome.casefold() == "codex"
@@ -421,7 +421,7 @@ def ler_cotas():
             continue
         notas = prov.get("notes")
         if notas is not None and not isinstance(notas, list):
-            avisos.append(f"{nome}: notes inválido, ignorado")
+            avisos.append(f"{nome}: ignored invalid notes")
             prov = {**prov, "notes": []}
         medidores = list(_medidores(prov, agora, "maestri", avisos))
         brutos = prov.get("meters")
@@ -440,25 +440,25 @@ def ler_cotas():
             if plano in ("", "free") or prov.get("state") == "failed":
                 pagos = sorted({m.get("slug") for m in modelos_codex_cache()} & MODELOS_PAGOS_CODEX)
                 if pagos:
-                    avisos.append(f"Codex: possível divergência de plano (Maestri: {plano or 'ausente'}, "
-                                  f"estado {prov.get('state') or 'ausente'}; cache lista {', '.join(pagos)}). "
-                                  "Confira a conta e atualize a leitura do Maestri.")
+                    avisos.append(f"Codex: possible plan mismatch (Maestri: {plano or 'missing'}, "
+                                  f"state {prov.get('state') or 'missing'}, cached models: {', '.join(pagos)}). "
+                                  "Verify the account and refresh the Maestri reading.")
             if all(p["estado"] == "desconhecido" and not p["veto_despacho"] for p in medidores):
                 fallback = _cotas_rollout(plano_esperado=plano or None)
                 if fallback:
-                    avisos.append("Codex: leitura do Maestri suprida pelo rollout local (rate_limits)")
+                    avisos.append("Codex: Maestri reading supplied by the local rollout (rate_limits)")
                     for p in fallback:
                         p["notas"] = prov.get("notes") or []
                         p["estado_provedor"] = prov.get("state")
                     medidores = fallback
         for p in medidores:
             if p["motivos"]:
-                avisos.append(f"{nome}/{p['medidor']}: desconhecido ({'; '.join(p['motivos'])})")
+                avisos.append(f"{nome}/{p['medidor']}: unknown ({'; '.join(p['motivos'])})")
         pools.extend(medidores)
     if not tem_codex:
         fallback = _cotas_rollout()
         if fallback:
-            avisos.append("Codex: usando rate_limits do rollout local")
+            avisos.append("Codex: using rate_limits from the local rollout")
             pools.extend(fallback)
     return pools, avisos
 

@@ -46,14 +46,14 @@ class TestGraphifyRodape(unittest.TestCase):
 
             codigo_sem, saida_sem = self.rodar_batch(raiz, previa=True)
             self.assertEqual(codigo_sem, 0)
-            self.assertNotIn("GRAPHIFY (obrigatorio)", saida_sem)
+            self.assertNotIn("GRAPHIFY (required)", saida_sem)
             self.assertIn(batch.FIM_RODAPE, saida_sem)
 
             (raiz / "graphify-out").mkdir()
             codigo_com, saida_com = self.rodar_batch(raiz, previa=True)
             self.assertEqual(codigo_com, 0)
             self.assertIn(batch.LINHA_GRAPHIFY, saida_com)
-            self.assertIn("na raiz do projeto", saida_com)
+            self.assertIn("from the project root", saida_com)
             self.assertIn("python -m graphify", saida_com)
             self.assertIn("GRAPHIFY:", saida_com)
             self.assertIn(batch.FIM_RODAPE, saida_com)
@@ -76,7 +76,7 @@ class TestGraphifyRodape(unittest.TestCase):
 
             codigo, saida = self.rodar_batch(raiz, enviar_tudo=escrever_relatorio)
             self.assertEqual(codigo, 0)
-            self.assertIn("aviso: sem GRAPHIFY: no relatório", saida)
+            self.assertIn("aviso: report is missing GRAPHIFY:", saida)
 
     def test_sem_aviso_quando_graphify_citado_ou_pasta_ausente(self):
         with tempfile.TemporaryDirectory() as pasta:
@@ -96,7 +96,7 @@ class TestGraphifyRodape(unittest.TestCase):
 
             codigo, saida = self.rodar_batch(raiz, enviar_tudo=escrever_com_graphify)
             self.assertEqual(codigo, 0)
-            self.assertNotIn("aviso: sem GRAPHIFY: no relatório", saida)
+            self.assertNotIn("aviso: report is missing GRAPHIFY:", saida)
 
         with tempfile.TemporaryDirectory() as pasta:
             raiz = Path(pasta)
@@ -114,7 +114,7 @@ class TestGraphifyRodape(unittest.TestCase):
 
             codigo, saida = self.rodar_batch(raiz, enviar_tudo=escrever_sem_pasta)
             self.assertEqual(codigo, 0)
-            self.assertNotIn("aviso: sem GRAPHIFY: no relatório", saida)
+            self.assertNotIn("aviso: report is missing GRAPHIFY:", saida)
 
     def test_papeis_md_contem_regra_graphify(self):
         papeis = Path(__file__).resolve().parents[1] / "references" / "papeis.md"

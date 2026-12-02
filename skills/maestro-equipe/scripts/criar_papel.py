@@ -40,7 +40,7 @@ class Erro(Exception):
 
 
 def barras_normais(caminho):
-    """Só nos campos de caminho: o CLI do Maestri decodifica \\n e \\t nos argumentos."""
+    """Só nos campos de caminho: o CLI do Maestri decodifica \\n e \\t in arguments."""
     return caminho.replace("\\", "/")
 
 
@@ -241,10 +241,10 @@ def conferir(exe, nome, texto):
     """Depois do create/write: o role show traz o começo e o fim do texto? Devolve um aviso ou None."""
     rc, saida, erro = rodar([exe, "role", "show", nome])
     if rc != 0:
-        return f"não consegui conferir com role show: {(erro or saida).strip()[:120]}"
+        return f"could not verify with role show: {(erro or saida).strip()[:120]}"
     lido, esperado = compacto(saida), compacto(texto)
     if esperado[:80] not in lido or esperado[-80:] not in lido:
-        return "o papel gravado parece truncado (o role show não traz o começo e o fim do texto); confira com maestri role show"
+        return "the saved role appears truncated (role show is missing the beginning or end). Verify with maestri role show"
     return None
 
 
@@ -286,7 +286,7 @@ def principal():
     destino = gravar(raiz, args.nome, texto)
     print(f"Papel gravado: {destino} ({len(texto)} caracteres, perfis: {args.perfis})")
     if "\\" in texto:
-        print("AVISO: o texto tem barra invertida; o CLI do Maestri decodifica \\n e \\t nos argumentos.")
+        print("AVISO: the role text contains a backslash. The Maestri CLI decodes \\n e \\t in arguments.")
     if not args.aplicar:
         print("Não aplicado (use --aplicar no terminal Maestro).")
         return 0

@@ -37,18 +37,18 @@ class TestPlanoBatch(unittest.TestCase):
 
     def test_retem_cada_motivo_de_plano(self):
         casos = [
-            ("sem_bloco", "### Autor | T1\nPronto quando: teste concluido.\nTamanho: P\nRoteamento: Sol low\nFazer.\n", "falta o bloco '## Plano'"),
-            ("sem_pedido", "## Plano\nTarefas: T1 (autoria, Autor, GPT)\nÚnica: x\nConjunto: x\n### Autor | T1\nPronto quando: teste concluido.\nTamanho: P\nRoteamento: Sol low\nFazer.\n", "falta Pedido:"),
-            ("sem_tarefas", "## Plano\nPedido: p\nConjunto: x\n### Autor | T1\nPronto quando: teste concluido.\nTamanho: P\nRoteamento: Sol low\nFazer.\n", "falta Tarefas:"),
-            ("sem_conjunto", "## Plano\nPedido: p\nTarefas: T1 (autoria, Autor, GPT)\nÚnica: x\n### Autor | T1\nPronto quando: teste concluido.\nTamanho: P\nRoteamento: Sol low\nFazer.\n", "falta Conjunto:"),
-            ("secao_fora_tarefas", "## Plano\nPedido: p\nTarefas: T1 (autoria, Autor, GPT)\nÚnica: x\nConjunto: x\n### Autor | T1\nPronto quando: teste concluido.\nTamanho: P\nRoteamento: Sol low\nFazer.\n### Outro | T2\nPronto quando: teste concluido.\nTamanho: P\nRoteamento: Sol low\nFazer.\n", "seção T2 não aparece em Tarefas:"),
-            ("paralelo_ausente", "## Plano\nPedido: p\nTarefas: T1 (autoria, Autor, GPT), T2 (autoria, Outro, GPT)\nParalelo: T1, T9\nConjunto: x\n### Autor | T1\nPronto quando: teste concluido.\nTamanho: P\nRoteamento: Sol low\nFazer.\n", "ID T9 em Paralelo: não é seção"),
-            ("paralelo_mesmo_terminal", "## Plano\nPedido: p\nTarefas: T1 (autoria, Autor, GPT), T2 (autoria, Autor, GPT)\nParalelo: T1, T2\nConjunto: x\n### Autor | T1\nPronto quando: teste concluido.\nTamanho: P\nRoteamento: Sol low\nFazer.\n### Autor | T2\nPronto quando: teste concluido.\nTamanho: P\nRoteamento: Sol low\nFazer.\n", "usam o mesmo terminal"),
-            ("unica_obrigatoria", "## Plano\nPedido: p\nTarefas: T1 (autoria, Autor, GPT)\nConjunto: x\n### Autor | T1\nPronto quando: teste concluido.\nTamanho: P\nRoteamento: Sol low\nFazer.\n", "exige 'Única: <motivo>'"),
-            ("unica_id_duplicado", "## Plano\nPedido: p\nTarefas: T1 (autoria, Autor, GPT), t1 (autoria, Autor, GPT)\nConjunto: x\n### Autor | T1\nPronto quando: teste concluido.\nTamanho: P\nRoteamento: Sol low\nFazer.\n", "exige 'Única: <motivo>'"),
-            ("m_sem_revisao", "## Plano\nPedido: p\nTarefas: T1 (autoria, Autor, GPT)\nÚnica: só uma\nConjunto: x\n### Autor | T1\nPronto quando: teste concluido.\nTamanho: M\nRoteamento: Sol low\nFazer.\n", "T1 (Tamanho M) exige 'T1-R'"),
-            ("m_revisao_como_autoria", "## Plano\nPedido: p\nTarefas: T1 (autoria, Autor, GPT), T1-R (autoria, Autor, GPT)\nConjunto: x\n### Autor | T1\nPronto quando: teste concluido.\nTamanho: M\nRoteamento: Sol low\nFazer.\n", "T1 (Tamanho M) exige 'T1-R' (revisão)"),
-            ("g_sem_revisao", "## Plano\nPedido: p\nTarefas: T1 (autoria, Autor, GPT)\nÚnica: só uma\nConjunto: x\n### Autor | T1\nPronto quando: teste concluido.\nTamanho: G\nIndivisível: consulta única\nRoteamento: Sol low\nFazer.\n", "T1 (Tamanho G) exige 'T1-R'"),
+            ("sem_bloco", "### Autor | T1\nPronto quando: teste concluido.\nTamanho: P\nRoteamento: Sol low\nFazer.\n", "the '## Plano' block is missing"),
+            ("sem_pedido", "## Plano\nTarefas: T1 (autoria, Autor, GPT)\nÚnica: x\nConjunto: x\n### Autor | T1\nPronto quando: teste concluido.\nTamanho: P\nRoteamento: Sol low\nFazer.\n", "missing Pedido:"),
+            ("sem_tarefas", "## Plano\nPedido: p\nConjunto: x\n### Autor | T1\nPronto quando: teste concluido.\nTamanho: P\nRoteamento: Sol low\nFazer.\n", "missing Tarefas:"),
+            ("sem_conjunto", "## Plano\nPedido: p\nTarefas: T1 (autoria, Autor, GPT)\nÚnica: x\n### Autor | T1\nPronto quando: teste concluido.\nTamanho: P\nRoteamento: Sol low\nFazer.\n", "missing Conjunto:"),
+            ("secao_fora_tarefas", "## Plano\nPedido: p\nTarefas: T1 (autoria, Autor, GPT)\nÚnica: x\nConjunto: x\n### Autor | T1\nPronto quando: teste concluido.\nTamanho: P\nRoteamento: Sol low\nFazer.\n### Outro | T2\nPronto quando: teste concluido.\nTamanho: P\nRoteamento: Sol low\nFazer.\n", "section T2 is missing from Tarefas:"),
+            ("paralelo_ausente", "## Plano\nPedido: p\nTarefas: T1 (autoria, Autor, GPT), T2 (autoria, Outro, GPT)\nParalelo: T1, T9\nConjunto: x\n### Autor | T1\nPronto quando: teste concluido.\nTamanho: P\nRoteamento: Sol low\nFazer.\n", "ID T9 in Paralelo: does not identify a section"),
+            ("paralelo_mesmo_terminal", "## Plano\nPedido: p\nTarefas: T1 (autoria, Autor, GPT), T2 (autoria, Autor, GPT)\nParalelo: T1, T2\nConjunto: x\n### Autor | T1\nPronto quando: teste concluido.\nTamanho: P\nRoteamento: Sol low\nFazer.\n### Autor | T2\nPronto quando: teste concluido.\nTamanho: P\nRoteamento: Sol low\nFazer.\n", "share the same terminal"),
+            ("unica_obrigatoria", "## Plano\nPedido: p\nTarefas: T1 (autoria, Autor, GPT)\nConjunto: x\n### Autor | T1\nPronto quando: teste concluido.\nTamanho: P\nRoteamento: Sol low\nFazer.\n", "requires 'Única: <motivo>'"),
+            ("unica_id_duplicado", "## Plano\nPedido: p\nTarefas: T1 (autoria, Autor, GPT), t1 (autoria, Autor, GPT)\nConjunto: x\n### Autor | T1\nPronto quando: teste concluido.\nTamanho: P\nRoteamento: Sol low\nFazer.\n", "requires 'Única: <motivo>'"),
+            ("m_sem_revisao", "## Plano\nPedido: p\nTarefas: T1 (autoria, Autor, GPT)\nÚnica: só uma\nConjunto: x\n### Autor | T1\nPronto quando: teste concluido.\nTamanho: M\nRoteamento: Sol low\nFazer.\n", "T1 (Tamanho: M) requires 'T1-R'"),
+            ("m_revisao_como_autoria", "## Plano\nPedido: p\nTarefas: T1 (autoria, Autor, GPT), T1-R (autoria, Autor, GPT)\nConjunto: x\n### Autor | T1\nPronto quando: teste concluido.\nTamanho: M\nRoteamento: Sol low\nFazer.\n", "T1 (Tamanho: M) requires 'T1-R' (revisão)"),
+            ("g_sem_revisao", "## Plano\nPedido: p\nTarefas: T1 (autoria, Autor, GPT)\nÚnica: só uma\nConjunto: x\n### Autor | T1\nPronto quando: teste concluido.\nTamanho: G\nIndivisível: consulta única\nRoteamento: Sol low\nFazer.\n", "T1 (Tamanho: G) requires 'T1-R'"),
         ]
         for nome, texto, esperado in casos:
             with self.subTest(caso=nome):
@@ -108,7 +108,7 @@ class TestPlanoBatch(unittest.TestCase):
                 )
                 self.assertEqual("RETIDO (plano)" in saida, retido)
                 if retido:
-                    self.assertIn("use terminal livre", saida)
+                    self.assertIn("Use a free terminal", saida)
                 else:
                     self.assertEqual(saida.count("===== Autor"), 2)
 
@@ -123,7 +123,7 @@ class TestPlanoBatch(unittest.TestCase):
                     f"Única: {motivo}\nConjunto: x\n"
                     "### Autor | T1\nPronto quando: teste concluido.\nTamanho: P\nRoteamento: Sol low\nFazer.\n"
                 )
-                self.assertEqual("motivo fraco em Única:" in saida, retido)
+                self.assertEqual("weak reason in Única:" in saida, retido)
                 self.assertEqual("===== Autor" in saida, not retido)
 
     def test_revisao_planejada_compara_familias_e_avisa_quando_omitidas(self):
@@ -138,7 +138,7 @@ class TestPlanoBatch(unittest.TestCase):
                     "Conjunto: x\n### Autor | T1\nPronto quando: teste concluido.\nTamanho: P\nRoteamento: Sol low\nFazer.\n"
                 )
                 self.assertEqual("RETIDO (plano)" in saida, retido)
-                self.assertEqual("aviso: plano: falta declarar a família" in saida, aviso)
+                self.assertEqual("aviso: declare the family" in saida, aviso)
                 self.assertEqual("===== Autor" in saida, not retido)
 
     def test_livres_opcional_fica_fora_do_prompt(self):
@@ -169,8 +169,8 @@ class TestPlanoBatch(unittest.TestCase):
                                               formacao={"Outro": {"perfis": perfis}},
                                               familias_formacao=alternativas)
                 texto = saida.getvalue()
-                self.assertEqual("aviso: autorias concentradas" in texto, avisos[0])
-                self.assertEqual("aviso: lote sem degrau básico" in texto, avisos[1])
+                self.assertEqual("aviso: all authorship sections use" in texto, avisos[0])
+                self.assertEqual("aviso: the batch has no basic-tier section" in texto, avisos[1])
                 self.assertNotIn("RETIDO", texto)
 
     def test_rodada_unica_com_motivo_e_sem_rodape_passam(self):

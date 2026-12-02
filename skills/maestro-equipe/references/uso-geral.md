@@ -18,11 +18,15 @@ Raw evidence remains mandatory: check command and output, or URL + HTTP code + l
 
 | Type | Brief and flow | Acceptance |
 |---|---|---|
-| **Document for third parties** | Brief with audience, tone, length, format, and required facts. User style guide: extract from their complaints and edits (forbidden words, pacing, what sounded artificial) and paste into the brief. Author → cross-family source and style review | Facts match sources; style free of banned phrasing; format and length checked |
+| **Document for third parties** | Brief with audience, tone, length, format, and required facts. User style guide: extract from their complaints and edits (forbidden words, pacing, what sounded artificial) and paste into the brief. Author → cross-family source and style review. Never invent facts: mark each gap `[confirmar]` and ask the user only for facts nobody else has. Deliver the paste-ready text in the chat plus the file path | Facts match sources; style free of banned phrasing; format and length checked; no `[confirmar]` left unresolved without a note |
 | **Research with sources** | Collect across different families (distinct perspectives); consolidate in a `URL / HTTP / literal excerpt / date` table | Nothing enters the consolidation without proof; primary source preferred; source conflicts go to the user |
 | **Personal data** | Minimize: only what the piece uses. Never send to any free model; never paste into reports or dispatches (pass file paths instead). Deliverables and drafts stay in `.maestri/entregas/` | Report contains no personal data; sensitive files listed for the user to delete |
 | **Deliverable for user review** | Delivery note alongside the file: what to open, how to evaluate, what is pending | User opens and evaluates without reading the technical report |
 | **Design/visual** | Brief with format, dimensions, palette, typography, references, and export | QA via rendered image or PDF (check dimensions, contrast, clipped text), not by reading source code |
+
+### Research and decisions
+
+Questions of the form "is it worth it?" are measured, not guessed. Measure first (e.g., token counts with tiktoken in an isolated venv inside `.maestri/`, only if the dispatch authorizes the install), then decide. Put the measurement in the report with its command and output.
 
 ## 3. Mini-example: resume bio text for a portal
 

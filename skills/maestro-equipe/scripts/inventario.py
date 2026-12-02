@@ -245,7 +245,7 @@ def presets_com_caminho_fixo(exe, plano_claude="", medidores_agy=()):
         if ferramenta == "Codex":
             citadas = set(re.findall(r"\bMAESTRI_[A-Z0-9_]+\b", comando.upper()))
             faltam = sorted(ENV_MAESTRI_CODEX - citadas)
-            linha += f" | aviso: faltam {', '.join(faltam)}" if faltam else " | MAESTRI_* presentes"
+            linha += f" | aviso: missing {', '.join(faltam)}" if faltam else " | MAESTRI_* presentes"
         vinculos.append(linha)
     linhas = (["Presets com caminho fixo (use o preset básico: references/setup.md §2):"] + suspeitos
               if suspeitos else ["Presets: nenhum com caminho fixo"])

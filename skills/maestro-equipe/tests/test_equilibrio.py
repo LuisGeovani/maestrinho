@@ -62,8 +62,8 @@ Faça o teste.
 Roteamento: Sonnet medium | descartado: Luna high porque integra o fluxo de teste.
 """
 DISTRIBUICAO = "Claude 1 · GPT 1 · Gemini 2 · aberto 1 · desconhecido 1"
-RETENCAO = ("RETIDO (equilíbrio): Tocha | T1: Claude Pro 33% vs Gemini 4 Argon 7%; "
-            "reencaminhe ou justifique com 'Motivo pool:'")
+RETENCAO = ("RETIDO (equilíbrio): Tocha | T1: Claude Pro 33% vs Gemini 4 Argon 7%. "
+            "Reroute or justify the choice with 'Motivo pool:'")
 
 
 class Saida(io.StringIO):
@@ -176,19 +176,19 @@ class TestEquilibrio(unittest.TestCase):
             "Ferro": "Gemini 4 Argon", "Pavio": "grátis", "Ausente": "desconhecido",
         })
         self.assertEqual(aceitas["Vela"][3], "Precisa deste pool.")
-        self.assertIn("Ausente | T7: pool desconhecido", avisos)
+        self.assertIn("Ausente | T7: unknown pool", avisos)
 
     def test_leitura_antiga_e_formacao_ausente_so_avisam(self):
         pools = self.cotas_do_caso(idade_claude=2)
         aceitas, retidas, avisos = self.avaliar(DESPACHO, pools)
         self.assertIn("Tocha", aceitas)
         self.assertEqual(retidas, [])
-        self.assertIn("Claude Pro sem leitura fresca", avisos)
+        self.assertIn("Claude Pro lacks a fresh", avisos)
         self.equipe.unlink()
         aceitas, retidas, avisos = self.avaliar(DESPACHO, pools)
         self.assertEqual(len(aceitas), 7)
         self.assertEqual(retidas, [])
-        self.assertEqual(avisos.count("pool desconhecido"), 7)
+        self.assertEqual(avisos.count("unknown pool"), 7)
 
     def test_limiar_inclusivo_e_justificativa_da_propria_secao(self):
         pools = self.cotas_do_caso()
@@ -225,7 +225,7 @@ class TestEquilibrio(unittest.TestCase):
         codigo, saida, _, enviar = self.rodar_lote("--sem-rodape")
         self.assertEqual(codigo, 0)
         self.assertEqual(set(enviar.call_args.args[1]), {"Prumo", "Malho"})
-        self.assertIn("aviso: Claude Code/Limites do plano: desconhecido", saida)
+        self.assertIn("aviso: Claude Code/Limites do plano: unknown", saida)
 
     def test_claude_com_reset_valido_retem_codex_e_gemini(self):
         self.preparar_comparacao_com_claude()
@@ -240,7 +240,7 @@ class TestEquilibrio(unittest.TestCase):
         codigo, saida, _, enviar = self.rodar_lote("--sem-rodape")
         self.assertEqual(codigo, 0)
         self.assertEqual(set(enviar.call_args.args[1]), {"Prumo", "Malho"})
-        self.assertIn("aviso: Claude Code/Limites do plano: desconhecido (última leitura há 2.0 h)", saida)
+        self.assertIn("aviso: Claude Code/Limites do plano: unknown (last reading was 2.0 h ago)", saida)
 
         dados = json.loads(self.status.read_text(encoding="utf-8"))
         claude = dados["providers"][0]
@@ -252,7 +252,7 @@ class TestEquilibrio(unittest.TestCase):
         )
         self.assertIn("Tocha", aceitas)
         self.assertEqual(retidas, [])
-        self.assertIn("Claude Pro sem leitura fresca", avisos)
+        self.assertIn("Claude Pro lacks a fresh", avisos)
 
     def test_motivo_vazio_nao_libera_secao(self):
         pools = self.cotas_do_caso()
@@ -316,7 +316,7 @@ class TestEquilibrio(unittest.TestCase):
                 self.assertEqual(aceitas, {})
                 self.assertEqual(len(retidas), 1)
                 self.assertIn("RETIDO (veto)", retidas[0])
-                self.assertIn("reset desconhecido", retidas[0])
+                self.assertIn("reset unknown", retidas[0])
                 self.assertIn("5h 100% (reset ?) VETO por segurança", resumo)
 
     def test_uso_cheio_com_reset_expirado_nao_veta(self):
@@ -343,8 +343,8 @@ class TestEquilibrio(unittest.TestCase):
             "Roteamento: Sol medium | descartado: Luna high porque exige contexto.\n"
         )
         for uso, permitido, motivo in (
-            (96, True, "janela com uso ≥95%"),
-            (95, True, "janela com uso ≥95%"),
+            (96, True, "window usage ≥95%"),
+            (95, True, "window usage ≥95%"),
             (0, False, "usageAllowed=false"),
         ):
             with self.subTest(uso=uso, permitido=permitido):
@@ -409,10 +409,10 @@ class TestEquilibrio(unittest.TestCase):
     def test_status_ausente_ou_com_estrutura_errada_so_avisa(self):
         with patch.object(cotas, "_cotas_rollout", return_value=[]):
             casos = (
-                (None, "ausente ou ilegível"),
-                ({"providers": "inválido"}, "esperada lista em providers"),
+                (None, "is missing or unreadable"),
+                ({"providers": "inválido"}, "expected a list in providers"),
                 ({"providers": [None, {"name": "Claude Code", "meters": 7}]},
-                 "Claude Code: meters inválido"),
+                 "Claude Code: invalid meters"),
             )
             for dados, aviso in casos:
                 with self.subTest(dados=dados):
@@ -432,15 +432,15 @@ class TestEquilibrio(unittest.TestCase):
         self.status.write_text(json.dumps(dados), encoding="utf-8")
         pools, avisos = cotas.ler_cotas()
         self.assertEqual(len(pools), 6)
-        self.assertIn("Antigravity: meters[3] inválido, ignorado", avisos)
-        self.assertIn("Antigravity/Quebrado: windows inválido, medidor ignorado", avisos)
-        self.assertIn("Maestri: providers[4] inválido, ignorado", avisos)
+        self.assertIn("Antigravity: ignored invalid meters[3]", avisos)
+        self.assertIn("Antigravity/Quebrado: ignored meter with invalid windows", avisos)
+        self.assertIn("Maestri: ignored invalid providers[4]", avisos)
 
     def test_falha_inesperada_ao_ler_cotas_so_avisa(self):
         with patch.object(batch, "ler_cotas", side_effect=TypeError("estrutura inesperada")):
             codigo, saida, _, enviar = self.rodar_lote("--sem-rodape")
         self.assertEqual(codigo, 0)
-        self.assertIn("aviso: falha ao ler cotas: estrutura inesperada", saida)
+        self.assertIn("aviso: could not read quota data: estrutura inesperada", saida)
         self.assertNotIn("RETIDO (equilíbrio)", saida)
         self.assertEqual(len(enviar.call_args.args[1]), 7)
 
@@ -450,7 +450,7 @@ class TestEquilibrio(unittest.TestCase):
         codigo, saida, _, enviar = self.rodar_lote("--sem-rodape")
         self.assertEqual(codigo, 0)
         self.assertEqual(len(enviar.call_args.args[1]), 7)
-        self.assertIn("aviso: não foi possível registrar os envios em distribuicao.log", saida)
+        self.assertIn("aviso: could not log deliveries in distribuicao.log", saida)
         self.assertIn("Distribuição do lote: Claude 2 · GPT 1 · Gemini 2 · aberto 1 · desconhecido 1", saida)
 
     def test_preset_resolve_as_duas_familias_do_medidor_compartilhado(self):
@@ -664,7 +664,7 @@ class TestEquilibrio(unittest.TestCase):
         )
         aceitas, retidas, avisos = self.avaliar(texto, pools)
         self.assertEqual(retidas, [])
-        self.assertNotIn("pool desconhecido", avisos)
+        self.assertNotIn("unknown pool", avisos)
         self.assertEqual({k: v[1:3] for k, v in aceitas.items()}, {
             "Hydrogen": ("Gemini", "Gemini Models"),
             "Neon": ("Gemini", "Gemini Models"),
@@ -684,7 +684,7 @@ class TestEquilibrio(unittest.TestCase):
                  "### Argon | A1\nOk.\nRoteamento: Argon high | descartado: Luna high porque integra o teste.\n")
         aceitas, retidas, avisos = self.avaliar(texto, pools)
         self.assertEqual(retidas, [])
-        self.assertNotIn("pool desconhecido", avisos)
+        self.assertNotIn("unknown pool", avisos)
         self.assertEqual(aceitas["Hydrogen"][1:3], ("Gemini", "Gemini Models"))
         self.assertEqual(aceitas["Argon"][1:3], ("Gemini", "Gemini 4 Argon"))
 
@@ -708,7 +708,7 @@ class TestEquilibrio(unittest.TestCase):
                 aceitas, retidas, _ = self.avaliar(texto + "Roteamento: GPT-6.2 Sol\n", pools)
                 self.assertEqual(aceitas, {})
                 self.assertEqual(retidas, [
-                    f"RETIDO (effort): {agente} | E1: declare o effort no Roteamento",
+                    f"RETIDO (effort): {agente} | E1: declare the effort in Roteamento:",
                 ])
 
     def test_equilibrio_aplica_mesmo_limiar_a_gemini_e_argon(self):
@@ -906,8 +906,8 @@ class TestEquilibrio(unittest.TestCase):
             pools,
         )
         self.assertEqual(retidas, [])
-        self.assertIn("Hydrogen | H2: sem 'Tamanho: P|M|G' (usando M)", avisos)
-        self.assertIn("Desconhecido | D1: modelo não identificado", avisos)
+        self.assertIn("Hydrogen | H2: missing 'Tamanho: P|M|G' (using M)", avisos)
+        self.assertIn("Desconhecido | D1: model not identified", avisos)
         self.assertEqual(aceitas["Hydrogen"][4:6], (180, "M"))
         self.assertEqual(aceitas["OpenCode"][4:6], (0, "G"))
         self.assertEqual(aceitas["Orch"][4:6], (180, "M"))
@@ -994,7 +994,7 @@ class TestEquilibrio(unittest.TestCase):
         self.preset.return_value = ("Sugestao: use GPT-6.2 Astra high\n", "")
         aceitas, retidas, avisos = self.avaliar("### SemNada | E3\nTamanho: M\nRoteamento: Argon low\n", pools)
         self.assertEqual(retidas, [])
-        self.assertIn("SemNada | E3: modelo não identificado", avisos)
+        self.assertIn("SemNada | E3: model not identified", avisos)
         self.assertIsNone(aceitas["SemNada"][4])
 
     def test_rodapes_estritos_completam_formacao(self):
@@ -1080,7 +1080,7 @@ class TestEquilibrio(unittest.TestCase):
                 self.assertEqual(retidas, [])
                 self.assertEqual(aceitas["A"][4], custo)
                 if custo is None:
-                    self.assertIn("modelo não identificado", avisos)
+                    self.assertIn("model not identified", avisos)
 
     def test_rodape_de_outro_modelo_nao_altera_modelo_da_formacao(self):
         self.equipe.write_text(
@@ -1119,7 +1119,7 @@ class TestEquilibrio(unittest.TestCase):
                 self.assertEqual(retidas, [])
                 self.assertEqual(aceitas["A"][1:3], ("desconhecido", "desconhecido"))
                 self.assertIsNone(aceitas["A"][4])
-                self.assertIn("modelo não identificado", avisos)
+                self.assertIn("model not identified", avisos)
 
     def test_resumo_real_mostra_custo_de_todas_secoes_e_aviso_tamanho_p(self):
         self.cotas_do_caso()
@@ -1141,7 +1141,7 @@ class TestEquilibrio(unittest.TestCase):
         )
         codigo, saida, _, _ = self.rodar_lote("--sem-rodape", falhas={"Ferro": "rejeitado"})
         self.assertEqual(codigo, 1)
-        self.assertIn("Malho | T4: Tamanho: P com 4 caminhos distintos no corpo", saida)
+        self.assertIn("Malho | T4: Tamanho: P has 4 distinct paths in the section", saida)
         self.assertIn("Custo por seção: Tocha (T1) custo 120 (M) · Malho (T4) custo 60 (P) · Ferro (T5) custo 540 (G)", saida)
 
     def test_tamanho_p_despachos_reais_nao_avisam(self):
@@ -1275,7 +1275,7 @@ class TestEquilibrio(unittest.TestCase):
         resumo2 = "\n".join(cotas.resumo_linhas(pools2, avisos2))
         self.assertIn("Codex conta Padrão [plus] / Codex: 5h 0%", resumo2)
         self.assertIn("semanal 85%", resumo2)
-        self.assertNotIn("suprida pelo rollout local", resumo2)
+        self.assertNotIn("supplied by the local rollout", resumo2)
 
     def test_duas_contas_codex_pools_separados_equilibrio_e_custo(self):
         agora = self.agora
@@ -1418,7 +1418,7 @@ class TestEquilibrio(unittest.TestCase):
               patch.object(batch.subprocess, "run", return_value=falha_list),
               redirect_stdout(saida)):
             self.assertEqual(batch.main(), 0)
-        self.assertIn("usando as contas da formação", saida.getvalue())
+        self.assertIn("Using accounts from the roster", saida.getvalue())
         self.assertIn("===== SolLM", saida.getvalue())
         self.assertNotIn("RETIDO (equilíbrio)", saida.getvalue())
 
@@ -1507,7 +1507,7 @@ class TestEquilibrio(unittest.TestCase):
         pools_div, avisos_div = cotas.ler_cotas()
         self.assertEqual(len(pools_div), 2)
         self.assertEqual(pools_div[1]["uso_max"], 30)
-        self.assertTrue(any("medidor duplicado 'codex'" in a for a in avisos_div))
+        self.assertTrue(any("duplicate meter 'codex'" in a for a in avisos_div))
 
 
 if __name__ == "__main__":
