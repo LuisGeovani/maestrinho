@@ -1,223 +1,224 @@
-# Comunicação com os terminais
+# Terminal Communication
 
-Protocolo para o despacho chegar, o produtor saber o que fazer e o retorno voltar inteiro, sem gastar o contexto do Maestro. Resultados dos testes que embasam isto: `docs/testes/` do repositório da skill.
+Protocol so the dispatch arrives, the producer knows what to do, and the return comes back whole, without spending Maestro's context. Test results backing this: `docs/testes/` in the skill repository.
 
-## 1. Nomes
+## 1. Names
 
-- **Seu nome** para o ask back é o que aparece em `You:` no `maestri list` (ex.: "Claude Code", "Maestro"). Nunca assuma "Maestro". O `maestri_batch.py` descobre sozinho.
-- **Nomes dos produtores:** exatamente como o `maestri list` imprime; de outro workspace, `Nome @ Workspace`.
+- **Your name** for the ask back is whatever appears under `You:` in `maestri list` (e.g., "Claude Code", "Maestro"). Never assume "Maestro". `maestri_batch.py` discovers it automatically.
+- **Producer names:** exactly as `maestri list` prints them; from another workspace, `Name @ Workspace`.
 
-## 2. Despachar
+## 2. Dispatching
 
-### Bloco de plano
+### Plan block
 
-Antes da primeira seção `### `, escreva este bloco em toda rodada com autoria:
-
-```
-## Plano
-Pedido: <1 linha>
-Tarefas: <ID> (<tipo>, <terminal>, <família>), ...
-Paralelo: <IDs desta rodada que rodam juntos>        (opcional)
-Sequência: <ID> depois de <ID> porque <motivo>       (opcional, repetível)
-Única: <motivo>                                       (obrigatório se a rodada tem 1 seção de autoria e Tarefas lista só 1 tarefa)
-Conjunto: <como as famílias cooperam: autor, revisor, testador>
-```
-
-O batch retém sem plano rodadas com autoria (IDs sem `-R`, `-C<n>` ou `-V<n>`). Inclua todo ID de seção em `Tarefas:`; IDs em `Paralelo:` devem ser seções deste arquivo em terminais diferentes. Autoria `M` ou `G` precisa de `<ID>-R` em `Tarefas:`. Passos independentes vão para terminais diferentes na mesma rodada; conveniência não justifica reuni-los num só.
-
-A sub-rodada de um Líder de frente (`<ID>-sub.md`, com orçamento e equipe autorizados) dispensa o bloco: vale o plano do despacho do Líder; o Maestro continua responsável pela revisão cruzada final.
-
-Exemplo, com revisões em rodada posterior:
+Before the first `### ` section, write this block in every round with authoring:
 
 ```
 ## Plano
-Pedido: implementar e documentar a regra.
+Livres: <Terminal> (<family>, <model>), ...             (optional)
+Pedido: <1 line>
+Tarefas: <ID> (<type>, <terminal>, <family>), ...
+Paralelo: <IDs from this round that run together>      (optional)
+Sequência: <ID> depois de <ID> porque <reason>         (optional, repeatable)
+Única: <reason>                                        (required if the round has 1 authoring section and Tarefas lists only 1 task)
+Conjunto: <how the families cooperate: author, reviewer, tester>
+```
+
+The batch holds rounds with authoring (IDs without `-R`, `-C<n>`, or `-V<n>`) if they lack a plan. Include every section ID in `Tarefas:`; IDs in `Paralelo:` must be sections of this file on different terminals. `M` or `G` authoring needs `<ID>-R` in `Tarefas:`. Independent steps go to different terminals in the same round; convenience does not justify merging them into one.
+
+The sub-round of a Líder de frente (`<ID>-sub.md`, with authorized budget and team) waives the block: the Lead's dispatch plan applies; Maestro remains responsible for the final cross-family review.
+
+Example, with reviews in a later round:
+
+```
+## Plano
+Pedido: implement and document the rule.
 Tarefas: EX-T1 (autoria, Prisma, Gemini), EX-T2 (autoria, Sol, GPT), EX-T1-R (revisão, Sol, GPT), EX-T2-R (revisão, Prisma, Gemini)
 Paralelo: EX-T1, EX-T2
 Sequência: EX-T1-R depois de EX-T1 porque revisa a entrega
 Sequência: EX-T2-R depois de EX-T2 porque revisa a entrega
-Conjunto: Gemini e GPT produzem em paralelo e revisam a entrega da outra família.
+Conjunto: Gemini and GPT produce in parallel and review the other family's delivery.
 ```
 
-Escreva o despacho em `.maestri/despachos/<rodada>.md` (Write) ou passe pelo stdin, e rode **em background** com o recurso da ferramenta (`run_in_background`), nunca com `&` no shell:
+Write the dispatch to `.maestri/despachos/<rodada>.md` (Write) or pass it via stdin, and run **in background** using the tool's feature (`run_in_background`), never with `&` in the shell:
 
 ```
 python <skill>/scripts/maestri_batch.py .maestri/despachos/R03.md
 ```
 
-Formato (texto puro; aspas, acentos e `C:\caminhos` vão como estão):
+Format (plain text; quotes, accents, and `C:\paths` go as-is):
 
 ```
 ## Plano
-Pedido: executar as duas tarefas.
+Pedido: execute the two tasks.
 Tarefas: R03-T1 (autoria, Prisma, Gemini), R03-T2 (autoria, Faísca, GPT), R03-T2-R (revisão, Prisma, Gemini)
 Paralelo: R03-T1, R03-T2
 Sequência: R03-T2-R depois de R03-T2 porque revisa a entrega
-Conjunto: Gemini e GPT produzem; Gemini revisa a autoria GPT.
+Conjunto: Gemini and GPT produce; Gemini reviews GPT's authoring.
 ### Prisma | R03-T1
 Tamanho: P
 Roteamento: Hydrogen medium | custo 30 | descartado: Hydrogen low porque exige código N2
-<prompt da tarefa>
+<task prompt>
 ### Faísca | R03-T2
 Tamanho: M
 Roteamento: Sol medium | custo 120 | descartado: Hydrogen medium porque revisão pede outra família
-<prompt da tarefa>
+<task prompt>
 ```
 
-O script confere se os destinos estão conectados, **espera cada terminal ficar pronto** (tela estável com o campo de prompt; até 90 s), cria `.maestri/relatorios/`, acrescenta a cada prompt o **rodapé de relatório** com o seu nome real, monta o JSON com o escape certo, envia com `maestri ask --batch` (dividindo lotes grandes por causa do limite de linha de comando do Windows) e resume cada retorno lendo o STATUS do arquivo de relatório.
+The script checks that destinations are connected, **waits for each terminal to be ready** (stable screen with prompt box; up to 90 s), creates `.maestri/relatorios/`, appends to each prompt the **report footer** with your real name, builds the JSON with proper escaping, sends with `maestri ask --batch` (splitting large batches due to Windows command-line length limits), and summarizes each return by reading `STATUS` from the report file.
 
-Seções do mesmo terminal formam uma fila na ordem do arquivo, com IDs distintos. Outros terminais seguem em paralelo.
-Um relatório pronto ou parcial libera a próxima seção. Bloqueio ou fim da espera sem relatório interrompe só aquela fila.
-`--espera` vale por etapa da fila. Com `--sem-rodape`, use uma única seção por terminal.
+Sections for the same terminal form a queue in file order, with distinct IDs. Other terminals run in parallel.
+A `pronto` or `parcial` report releases the next section. Blocked or timeout without a report stops only that queue.
+`--espera` applies per queue step. With `--sem-rodape`, use a single section per terminal.
 
-Antes do envio, o script aplica **travas** por seção:
-- **Trava de equilíbrio (`RETIDO (equilíbrio)`):** identifica o pool do destino pela formação em `.maestri/equipe.md` (ou pelo rodapé da tela no Antigravity) e compara contra o pool pago elegível mais folgado. A trava vale igual para todos os pools pagos (Gemini, GPT e Claude): uma diferença de 15 pontos percentuais ou mais retém a seção. Para liberar, comece uma linha da própria seção com `Motivo pool:` seguido da justificativa na mesma linha. OpenCode grátis sempre passa; pool desconhecido ou leitura desatualizada gera aviso.
-- **Trava de custo (`RETIDO (custo)`):** lê as linhas obrigatórias `Tamanho: P|M|G` e `Roteamento: <modelo> <effort> | custo <n> | descartado: <par mais barato> porque <motivo>` (`roteamento.md` §4) e retém como `RETIDO (custo)` quando **`custo ≥ 100` e falta justificativa válida no campo de descarte**. Nesse mesmo limiar, também retém motivo que cita contexto ou mesmo terminal sem raiz real (lógica, julgamento, risco, segurança, família, depura, integra, algoritmo, concorr, ambíg). O script valida **texto não vazio depois de `descartado:` e depois de `porque`, dentro do mesmo campo entre `|`** (inclusive em modelo leve, como `Hydrogen high` M = 180). Para liberar: quebre tarefa `G` em fatias `P`/`M`, escolha um par mais barato, ou preencha esse campo na linha `Roteamento:` explicando qual par mais barato foi descartado e por quê.
+Before sending, the script applies **gates** per section:
+- **Balance gate (`RETIDO (equilíbrio)`):** identifies the destination's pool from the formation in `.maestri/equipe.md` (or from the screen footer in Antigravity) and compares it against the loosest eligible paid pool. The gate applies equally to all paid pools (Gemini, GPT, and Claude): a difference of 15 percentage points or more holds the section. To release, start a line in the section itself with `Motivo pool:` followed by the justification on the same line. `OpenCode grátis` always passes; unknown pool or stale reading produces a warning.
+- **Cost gate (`RETIDO (custo)`):** reads the required lines `Tamanho: P|M|G` and `Roteamento: <modelo> <effort> | custo <n> | descartado: <par mais barato> porque <motivo>` (`roteamento.md` §4) and holds as `RETIDO (custo)` when **`custo ≥ 100` and a valid justification is missing in the discard field**. At that same threshold, it also holds reasons citing `contexto` or `mesmo terminal` (weak roots: `convenien`, `contexto`, `mesmo terminal`, `cache`) without a real root cause (strong roots: `logica`, `julgamento`, `risco`, `seguranca`, `familia`, `depura`, `integra`, `algoritmo`, `concorr`, `ambig`). The script validates **non-empty text after `descartado:` and after `porque`, inside the same field between `|`** (even on a light model, such as `Hydrogen high` M = 180). To release: split `G` task into `P`/`M` slices, choose a cheaper pair, or fill that field in the `Roteamento:` line explaining which cheaper pair was discarded and why.
 
-Ordem: veto → equilíbrio → modelo desconhecido → pesado → custo → quebra → pronto → plano. `RETIDO (modelo desconhecido)` exige cadastrar peso e degrau no catálogo e na lista do batch; `RETIDO (pesado)` exige `Pesado: <N3 de risco|Conselho|escalada|MCP Lazy> — <motivo>` para Neon, Opus, Astra e Fable (escalada após 2 falhas no degrau abaixo); `RETIDO (quebra)` exige `Indivisível: <motivo>` em M/G com 2+ itens numerados entre Ação e aceite; `RETIDO (pronto)` exige `Pronto quando:`, `Aceite:` ou `Valide com:` não vazio por seção, exceto em `--sem-rodape` e sub-rodada já validada. `Autor:` só vale em revisão (papel revisor/revisora ou ID -R/-R<n>); fora dela gera aviso.
+Order: veto → balance → unknown model → heavy → cost → split → pronto → plan. `RETIDO (modelo desconhecido)` requires registering weight and tier in the catalog and in the batch list; `RETIDO (pesado)` requires `Pesado: <N3 de risco|Conselho|escalada|MCP Lazy> — <motivo>` for Neon, Opus, Astra, and Fable (escalation after 2 failures at the tier below); `RETIDO (quebra)` requires `Indivisível: <motivo>` on M/G with 2+ numbered items between `Ação:` and acceptance; `RETIDO (pronto)` requires non-empty `Pronto quando:`, `Aceite:`, or `Valide com:` per section, except with `--sem-rodape` and already-validated sub-rounds. `Autor:` is only valid in review (`revisor`/`revisora` role or ID `-R`/`-R<n>`); outside it, it produces a warning.
 
-O resumo inclui `Custo por degrau: básico · intermediário · pesado`: básico = Luna, Haiku, Terra, Flash, grátis e Hydrogen low; pesado = Neon, Opus, Astra e Fable; intermediário = resto. O log registra `degrau`. O resumo mostra os envios por família e cada entrega confirmada entra em `.maestri/distribuicao.log` (com custo estimado, tamanho e uso do pool). Com `--mostrar`, o resumo e os prompts refletem o que passaria pelas travas, sem envio nem registro.
+The summary includes `Custo por degrau: básico · intermediário · pesado`: basic = Luna, Haiku, Terra, Flash, free, and Hydrogen low; heavy = Neon, Opus, Astra, and Fable; intermediate = the rest. The log records `degrau`. The summary shows dispatches by family and each confirmed delivery goes into `.maestri/distribuicao.log` (with estimated cost, size, and pool usage). With `--mostrar`, the summary and prompts reflect what would pass the gates, without sending or logging.
 
-Por que esperar: nos testes, despachar para um terminal que ainda abria (logo após `recruit` ou `--replace`) **perdeu o Enter** (o texto ficou parado na caixa de entrada) ou **cortou o começo** do prompt. Se mesmo assim o texto ficar parado, o script manda um Enter e espera o arquivo de relatório. Pedido de confiança de pasta na tela: o script não envia e avisa.
+Why wait: in tests, dispatching to a terminal that was still opening (right after `recruit` or `--replace`) **lost the Enter** (text stayed stuck in the input box) or **cut off the beginning** of the prompt. If text still stays stuck anyway, the script sends an Enter and waits for the report file. Folder trust prompt on screen: the script does not send and warns.
 
-Nunca:
-- monte JSON na mão nem passe o prompt como argumento de `maestri ask` com caminho do Windows: o CLI decodifica `\n` e `\t` nos argumentos (`C:\novo` vira quebra de linha);
-- reenvie um prompt porque o `ask` demorou: rode `maestri check "Nome"` uma vez e espere.
+Never:
+- build JSON by hand or pass the prompt as a `maestri ask` argument with a Windows path: the CLI decodes `\n` and `\t` in arguments (`C:\novo` becomes a newline);
+- resend a prompt because `ask` took long: run `maestri check "Name"` once and wait.
 
-## 3. Retorno: relatório em arquivo + aviso curto
+## 3. Return: report in file + short notice
 
-Cada produtor, ao terminar (ou ao bloquear):
-1. grava o relatório completo em `.maestri/relatorios/<ID>.md` (TAREFA, STATUS, ARQUIVOS, VALIDAÇÃO, PENDÊNCIAS, VISÃO opcional);
-2. avisa com `maestri ask "<seu nome>" "<ID> <pronto|parcial|bloqueado>: .maestri/relatorios/<ID>.md"`.
+Each producer, upon finishing (or blocking):
+1. writes the full report to `.maestri/relatorios/<ID>.md` (`TAREFA`, `STATUS`, `ARQUIVOS`, `VALIDACAO`, `PENDENCIAS`, optional `VISAO`);
+2. notifies with `maestri ask "<your name>" "<ID> <pronto|parcial|bloqueado>: .maestri/relatorios/<ID>.md"`.
 
-O rodapé do relatório reforça que outros arquivos só podem ser gravados se o despacho autorizar.
+The report footer reinforces that other files may only be written if the dispatch authorizes them.
 
-Por que assim: o aviso curto não tem aspas internas (o PowerShell 5.1 come aspas de argumentos), nem barras invertidas (`\n`/`\t`), nem tamanho para cortar; o relatório completo fica em disco para o revisor ler direto e para auditoria. O aviso resolve o `ask` pendente do lote, então a notificação do background chega com o status.
+Why like this: the short notice has no inner quotes (PowerShell 5.1 eats quotes from arguments), no backslashes (`\n`/`\t`), and no length to get truncated; the full report stays on disk for the reviewer to read directly and for auditing. The notice resolves the pending `ask` of the batch, so the background notification arrives with the status.
 
-IDs: use um ID novo para cada rodada de correção (`R03-T1-C1`); continuação após `parcial` usa `<ID>-P1` (depois `-P2` etc.), para não confundir com o relatório anterior.
+IDs: use a new ID for each fix round (`R03-T1-C1`); continuation after `parcial` uses `<ID>-P1` (then `-P2` etc.), so it is not confused with the previous report.
 
-## 4. Esperar sem gastar
+## 4. Waiting without spending
 
-- Resumo de custos da distribuição: `python skills/maestro-equipe/scripts/resumo_custos.py [--desde AAAA-MM-DD] [--rodada PREFIXO]`.
-- Depois de despachar: responda ao usuário em poucas linhas e **encerre o turno**. Sem polling, sem `sleep`, sem `maestri check` em loop.
-- **Alertas em tempo real (vigia):** o batch grava cada alerta na hora em `.maestri/alertas.log` (`<HH:MM:SS> <rodada> <TIPO> <terminal> <ID>: <detalhe>`, `<rodada>` = nome do arquivo de despacho sem extensão; stdin: `stdin-<hora>`). Antes de lançar o batch em background, no Claude Code arme a ferramenta **Monitor** com `python <SKILL>/scripts/vigiar.py <rodada> [--timeout <min>]` (timeout do Monitor 30 min; se expirar sem `FIM`, rearme). O vigia exibe os alertas a partir do último `INICIO` da rodada e encerra no primeiro `FIM` depois dele, mesmo que o batch já tenha terminado. Em logs sem `INICIO`, reexibe os alertas após o último `FIM` histórico e espera um novo `FIM`. Se o `FIM` esperado não chegar, emite `VIGIA_TIMEOUT` e sai com código 2 após o timeout próprio (padrão 60 min). Cada linha exibida vira uma notificação. Sem alertas, espere a notificação do batch, como antes. Eventos gravados antes de o vigia abrir são ignorados; uma recusa imediata do batch chega pela notificação do próprio batch. Em ferramenta sem Monitor, leia `.maestri/alertas.log` quando receber qualquer aviso. Limiares do batch: `--ocioso-min` (padrão 2) e `--parado-min` (padrão 10).
+- Distribution cost summary: `python skills/maestro-equipe/scripts/resumo_custos.py [--desde AAAA-MM-DD] [--rodada PREFIXO]`.
+- After dispatching: reply to the user in a few lines and **end the turn**. No polling, no `sleep`, no `maestri check` in a loop.
+- **Real-time alerts (watcher):** the batch writes each alert immediately to `.maestri/alertas.log` (`<HH:MM:SS> <rodada> <TIPO> <terminal> <ID>: <detalhe>`, `<rodada>` = dispatch filename without extension; stdin: `stdin-<hora>`). Before launching the batch in background, in Claude Code arm the **Monitor** tool with `python <SKILL>/scripts/vigiar.py <rodada> [--timeout <min>]` (Monitor timeout 30 min; if it expires without `FIM`, re-arm). The watcher displays alerts starting from the last `INICIO` of the round and exits on the first `FIM` after it, even if the batch has already finished. In logs without `INICIO`, it replays alerts after the last historical `FIM` and waits for a new `FIM`. If the expected `FIM` does not arrive, it emits `VIGIA_TIMEOUT` and exits with code 2 after its own timeout (default 60 min). Each displayed line becomes a notification. With no alerts, wait for the batch notification, as before. Events logged before the watcher opens are ignored; an immediate rejection by the batch arrives via the batch's own notification. In a tool without Monitor, read `.maestri/alertas.log` when you receive any notice. Batch thresholds: `--ocioso-min` (default 2) and `--parado-min` (default 10).
 
-| Alerta (`alertas.log`) | Significa | Faça |
+| Alert (`alertas.log`) | Meaning | Action |
 |---|---|---|
-| `INICIO` | início da execução do batch, com a contagem de seções | delimita a execução que o vigia acompanha |
-| `PERMISSAO_PENDENTE` | menu de permissão que o destravador não resolveu; repete a cada 5 min com "ainda pendente há N min" | `maestri check "<terminal>"` e decida pelo §6 |
-| `OCIOSO_SEM_RELATORIO` | prompt pronto e tela estável há ≥ `--ocioso-min` após o envio, sem relatório do ID | `maestri check` uma vez; reenvie o despacho ou peça o relatório |
-| `PARADO` | tela idêntica há ≥ `--parado-min`, sem relatório nem menu (possível travamento) | `maestri check`; se travado, `maestri recruit "<terminal>" --preset P --replace "<terminal>"` e reenvie |
-| `REINICIADO` / `ERRO` | os casos do batch, agora em tempo real | trate como na tabela abaixo |
-| `FIM` | última linha da rodada, com contagem `pronto/parcial/bloqueado/sem relatório` | o `vigiar.py` encerra; leia o resumo do batch |
+| `INICIO` | start of batch execution, with section count | bounds the execution the watcher tracks |
+| `PERMISSAO_PENDENTE` | permission menu the unlocker did not resolve; repeats every 5 min with "ainda pendente há N min" | `maestri check "<terminal>"` and decide per §6 |
+| `OCIOSO_SEM_RELATORIO` | prompt ready and screen stable for ≥ `--ocioso-min` after sending, without ID report | `maestri check` once; resend the dispatch or request the report |
+| `PARADO` | identical screen for ≥ `--parado-min`, without report or menu (possible hang) | `maestri check`; if hung, `maestri recruit "<terminal>" --preset P --replace "<terminal>"` and resend |
+| `REINICIADO` / `ERRO` | batch cases, now in real time | handle as in the table below |
+| `FIM` | last line of the round, with count `pronto/parcial/bloqueado/sem relatório` | `vigiar.py` exits; read the batch summary |
 
-- Quando a notificação do background chegar, leia só o resumo do script. Casos:
+- When the background notification arrives, read only the script summary. Cases:
 
-| O resumo diz | Faça |
+| The summary says | Action |
 |---|---|
-| `pronto` / `parcial` (+ `veredito` em revisão) | leia o relatório (só o necessário para decidir) |
-| `bloqueado` | leia o motivo no relatório; produtor que recebeu despacho cortado ou vago reporta bloqueado: reenvie completo |
-| `RETIDO (equilíbrio)` | reencaminhe para um pool mais folgado ou justifique o destino em `Motivo pool:`. Em revisão, `Autor: <Terminal>` ou `Ciclo direto: <Terminal>` exclui os pools da família do autor da comparação |
-| `RETIDO (custo)` | quebre a tarefa (se `Tamanho: G`), escolha um par modelo × effort mais barato, ou preencha na linha `Roteamento:` um campo entre `|` com texto não vazio depois de `descartado:` e depois de `porque` (`custo ≥ 100` exige justificativa) |
-| `RETIDO (modelo desconhecido)` | cadastre peso e degrau em `references/modelos.md` e na lista do `maestri_batch.py`. |
-| `RETIDO (pesado)` | use o intermediário ou declare `Pesado: <categoria> — <motivo>`; escalada após 2 falhas no degrau abaixo. |
-| `RETIDO (quebra)` | quebre M/G por item ou declare `Indivisível: <motivo>` para 2+ itens numerados na Ação. |
-| aviso: aprovei a confiança da pasta de papel | normal na 1ª vez de cada terminal Antigravity/Codex; nada a fazer |
-| NÃO ENVIADO, confiança de pasta fora de `.maestri/roles` | olhe com `maestri check`; aprove só se a pasta for do projeto e rode o despacho de novo só para ele |
-| relatório ANTERIOR a este despacho | o produtor não gravou o novo: `maestri check "Nome"` uma vez; use ID novo por rodada |
-| `PERMISSAO aprovado/negado: <terminal>: <comando>` | o batch enviou a opção de uso único ou de recusa. Consulte `.maestri/permissoes.log` para ver a decisão |
-| `PERMISSAO pendente: <terminal>: <comando>` ou `PENDENTE, pedido de permissão` | confira a tela com `maestri check "Nome"` e decida conforme o §6. Se o envio da tecla ficou indeterminado, confirme o estado antes de tentar de novo |
-| `REINICIADO: <terminal>` | sem relatório novo, o batch reenvia o despacho original com aviso uma vez. Se outro banner de abertura aparecer após o terminal voltar a trabalhar ou mudar de versão, confira a tela e o progresso antes de reencaminhar |
-| terminou sem relatório (tela mostra outra coisa, ex.: comando do usuário) | o despacho se perdeu: confira com `git status` que nada mudou e reenvie |
-| `CANAL estourou teto` / `CANAL sem resposta` / `ciclo direto sem acordo` (relatório `bloqueado`, §9) | o produtor escalou: leia o motivo e a conversa em `.maestri/conversas/<ID>.md`; responda você mesmo, ajuste o despacho (nova linha `Canais:`) ou decida entre as visões. Não reabra o canal sem novo despacho |
-| ERRO / sem resposta em N min | `maestri check "Nome"`; se travou, `maestri recruit "Nome" --preset P --replace "Nome"` e reenvie |
+| `pronto` / `parcial` (+ `veredito` in review) | read the report (only what is needed to decide) |
+| `bloqueado` | read the reason in the report; producer who received a truncated or vague dispatch reports `bloqueado`: resend complete |
+| `RETIDO (equilíbrio)` | reroute to a looser pool or justify the destination in `Motivo pool:`. In review, `Autor: <Terminal>` or `Ciclo direto: <Terminal>` excludes the author's family pools from comparison |
+| `RETIDO (custo)` | split the task (if `Tamanho: G`), pick a cheaper model × effort pair, or fill in the `Roteamento:` line a field between `|` with non-empty text after `descartado:` and after `porque` (`custo ≥ 100` requires justification) |
+| `RETIDO (modelo desconhecido)` | register weight and tier in `references/modelos.md` and in the `maestri_batch.py` list. |
+| `RETIDO (pesado)` | use intermediate tier or declare `Pesado: <categoria> — <motivo>`; escalation after 2 failures at the tier below. |
+| `RETIDO (quebra)` | split M/G by item or declare `Indivisível: <motivo>` for 2+ numbered items in `Ação:`. |
+| warning: approved role folder trust | normal on the 1st time for each Antigravity/Codex terminal; nothing to do |
+| `NÃO ENVIADO`, folder trust outside `.maestri/roles` | check with `maestri check`; approve only if the folder belongs to the project and run the dispatch again just for it |
+| report OLDER than this dispatch | producer did not write the new one: `maestri check "Name"` once; use a new ID per round |
+| `PERMISSAO aprovado/negado: <terminal>: <comando>` | the batch sent the single-use or deny option. Check `.maestri/permissoes.log` to see the decision |
+| `PERMISSAO pendente: <terminal>: <comando>` or `PENDENTE, pedido de permissão` | check the screen with `maestri check "Name"` and decide per §6. If key delivery was indeterminate, confirm state before trying again |
+| `REINICIADO: <terminal>` | without a new report, the batch resends the original dispatch with a warning once. If another startup banner appears after the terminal resumes work or changes version, check the screen and progress before rerouting |
+| finished without report (screen shows something else, e.g., user command) | the dispatch was lost: check with `git status` that nothing changed and resend |
+| `CANAL estourou teto` / `CANAL sem resposta` / `ciclo direto sem acordo` (report `bloqueado`, §9) | the producer escalated: read the reason and conversation in `.maestri/conversas/<ID>.md`; reply yourself, adjust the dispatch (new `Canais:` line), or decide between views. Do not reopen the channel without a new dispatch |
+| ERRO / no response in N min | `maestri check "Name"`; if hung, `maestri recruit "Name" --preset P --replace "Name"` and resend |
 
-- Avisos que chegam enquanto você está ocupado ficam na fila e entram como mensagens novas.
-- Na retomada, o batch anterior encerra sozinho a espera da seção quando chega um relatório novo `<ID>-C<n>.md` ou outro batch assume o mesmo terminal.
-- Se precisar esperar algo fora do lote, espere pelo **arquivo** (`.maestri/relatorios/<ID>.md`), nunca por um texto na tela do terminal: a tela rola e o texto some.
+- Notices arriving while you are busy are queued and enter as new messages.
+- On resumption, the previous batch automatically ends waiting for the section when a new report `<ID>-C<n>.md` arrives or another batch takes over the same terminal.
+- If you need to wait for something outside the batch, wait for the **file** (`.maestri/relatorios/<ID>.md`), never for text on the terminal screen: the screen scrolls and the text disappears.
 
-## 5. Perguntar ao usuário
+## 5. Asking the user
 
-- **Com tarefa em andamento, não abra diálogo de pergunta (AskUserQuestion):** o aviso de um terminal é digitado no seu terminal e pode responder ou fechar o diálogo. Faça a pergunta em texto, no fim da resposta, e continue só o que não depende dela.
-- Sem nada em andamento, o diálogo é o melhor jeito (opção recomendada primeiro).
+- **With a task in progress, do not open a question dialog (AskUserQuestion):** a terminal's notice is typed into your terminal and may answer or close the dialog. Ask the question in text, at the end of your reply, and continue only what does not depend on it.
+- With nothing in progress, the dialog is the best way (recommended option first).
 
-## 6. Permissões dos produtores
+## 6. Producer permissions
 
-- **Aprovar (uma vez):** leitura; edição e comandos dentro das pastas da tarefa; build, teste, lint; o próprio `maestri ask` de aviso; dependência que a tarefa pediu e existe no registro oficial.
-- **Negar:** escrita fora do escopo; operações de escrita do Git por produtor (inclusive commit e push); pacote ou `npx` não pedido; `.env` reais, chaves, credenciais; rede para destino desconhecido; comando destrutivo; mudança de configuração global; controle do computador.
-- `gh` só leitura (checks, view, status) é permitido quando o despacho autoriza; `gh pr create` só se o despacho disser que o usuário autorizou aquele PR e a branch já foi enviada pelo Maestro.
-- Na dúvida, pergunte ao usuário. "Sempre permitir" só para padrões seguros e repetidos.
+- **Approve (once):** reading; editing and commands inside the task's folders; build, test, lint; the producer's own `maestri ask` notice; dependency the task requested that exists in the official registry.
+- **Deny:** writing outside scope; Git write operations by a producer (including commit and push); unrequested package or `npx`; real `.env`, keys, credentials; network to unknown destination; destructive command; global config change; computer control.
+- Read-only `gh` (checks, view, status) is allowed when the dispatch authorizes it; `gh pr create` only if the dispatch says the user authorized that PR and the branch was already pushed by Maestro.
+- When in doubt, ask the user. "Always allow" only for safe, repeated patterns.
 
-### Destravador do batch
+### Batch unlocker
 
-Enquanto aguarda os relatórios, o batch sonda as telas a cada 30 s. Reconhece menus de shell por ferramenta, exige o comando completo em uma linha e aplica a allowlist e o deny de `configurar_antigravity.py`. O deny tem precedência. Para Git, o caso `-C ../../..` (raiz a partir da pasta de papel) é avaliado como o comando equivalente na raiz. Comandos ambíguos, com agrupamento do shell ou fora das listas ficam pendentes. O batch envia no máximo uma tecla por pedido visível e grava hora UTC, terminal, comando e decisão em `.maestri/permissoes.log` (JSON por linha).
+While waiting for reports, the batch polls screens every 30 s. It recognizes shell menus per tool, requires the full command on one line, and applies the allowlist and deny from `configurar_antigravity.py`. Deny takes precedence. For Git, the `-C ../../..` case (root from the role folder) is evaluated as the equivalent command at root. Ambiguous commands, shell grouping, or commands outside the lists stay pending. The batch sends at most one key per visible prompt and logs UTC time, terminal, command, and decision to `.maestri/permissoes.log` (JSON per line).
 
-| Ferramenta | Pedido de shell que o batch procura | Tecla de uso único / recusa |
+| Tool | Shell prompt the batch looks for | Single-use / deny key |
 |---|---|---|
-| Antigravity | menu numerado de shell fora do sandbox, como “Run this command outside the sandbox?” [não confirmado] | número da opção “Allow once” (normalmente `1`) / número de “Deny”, quando visível [texto não confirmado] |
-| Codex | “Would you like to run the following command?”, “Allow this command” ou “Approve this command” [não confirmado] | atalho mostrado na opção “Yes, proceed” ou “Allow once” / atalho mostrado em “No” ou “Deny” (`esc` vira `\e`) [não confirmado] |
-| Claude Code | “Do you want to proceed?” seguido de menu numerado [não confirmado] | número de “Yes” ou “Allow once” / número de “No” ou “Deny” [não confirmado] |
-| Outros ou desconhecido | sinal de pedido de permissão, ferramenta/MCP ou acesso a arquivo | tratamento manual após `PERMISSAO pendente` |
+| Antigravity | numbered shell menu outside sandbox, such as “Run this command outside the sandbox?” [unconfirmed] | option number for “Allow once” (normally `1`) / number for “Deny”, when visible [text unconfirmed] |
+| Codex | “Would you like to run the following command?”, “Allow this command”, or “Approve this command” [unconfirmed] | shortcut shown on “Yes, proceed” or “Allow once” / shortcut shown on “No” or “Deny” (`esc` becomes `\e`) [unconfirmed] |
+| Claude Code | “Do you want to proceed?” followed by numbered menu [unconfirmed] | number for “Yes” or “Allow once” / number for “No” or “Deny” [unconfirmed] |
+| Other or unknown | signal of permission request, tool/MCP, or file access | manual handling after `PERMISSAO pendente` |
 
-### Permissões no Antigravity (`agy`)
+### Permissions in Antigravity (`agy`)
 
-- `PERMISSAO_PENDENTE` chega em tempo real pelo `vigiar.py` (§4); não espere o resumo final para destravar.
-- O `agy` pede permissão para quase tudo: ferramenta MCP, leitura/acesso a arquivo fora da pasta de papel e comandos fora do sandbox.
-- Não existe modo "aprovar tudo": `shift+tab` cicla apenas `auto → plan → default → accept-edits`.
-- Quando receber `PERMISSAO pendente`, o Maestro pode conferir o menu com `maestri check "<nome>"` e decidir o que aprovar no escopo:
-  - **Ferramenta / MCP (leitura):** `maestri ask "<nome>" --raw "2"` (sempre nesta conversa) ou `"3"` (persistir nas configurações).
-  - **Ferramenta que escreve em serviço externo** (ex.: editar design no Canva, publicar): preferir `"2"` (só nesta conversa).
-  - **Acesso a arquivo fora da pasta:** `maestri ask "<nome>" --raw "1"`.
-  - **Comando de shell fora do sandbox** (`curl`, `python`, PowerShell autorizado no escopo): `maestri ask "<nome>" --raw "1"` (uma vez) ou `"2"` (sempre nesta conversa, se o menu oferecer; confirme o número da opção na tela).
-- Terminais Antigravity têm autorização para rodar fora do sandbox nos comandos do escopo do despacho; não tratar como violação.
+- `PERMISSAO_PENDENTE` arrives in real time via `vigiar.py` (§4); do not wait for the final summary to unlock.
+- `agy` asks permission for almost everything: MCP tool, reading/accessing files outside the role folder, and commands outside the sandbox.
+- There is no "approve all" mode: `shift+tab` only cycles `auto → plan → default → accept-edits`.
+- When receiving `PERMISSAO pendente`, Maestro can check the menu with `maestri check "<name>"` and decide what to approve in scope:
+  - **Tool / MCP (read):** `maestri ask "<name>" --raw "2"` (always in this conversation) or `"3"` (persist in settings).
+  - **Tool that writes to external service** (e.g., edit design in Canva, publish): prefer `"2"` (only in this conversation).
+  - **File access outside folder:** `maestri ask "<name>" --raw "1"`.
+  - **Shell command outside sandbox** (`curl`, `python`, PowerShell authorized in scope): `maestri ask "<name>" --raw "1"` (once) or `"2"` (always in this conversation, if the menu offers it; confirm the option number on screen).
+- Antigravity terminals are authorized to run outside the sandbox for commands in the dispatch scope; do not treat as a violation.
 
-## 7. Notas do Maestri como quadro
+## 7. Maestri notes as a board
 
-- Quadro da rodada: `maestri note create --name "Quadro RNN" --stack "Rodadas"`; **só o Maestro escreve** (`maestri note edit`), a partir dos relatórios. Modelo em `documentos.md`.
-- Brief grande e estável (contrato, decisões): nota própria, travada pelo usuário, e o despacho cita o nome da nota (o produtor precisa estar conectado a ela: `maestri connect "Brief" "Nome"`).
+- Round board: `maestri note create --name "Quadro RNN" --stack "Rodadas"`; **only Maestro writes** (`maestri note edit`), from the reports. Template in `documentos.md`.
+- Large and stable brief (contract, decisions): dedicated note, locked by the user, and the dispatch cites the note name (the producer must be connected to it: `maestri connect "Brief" "Name"`).
 
-## 8. Quando o Maestri falha
+## 8. When Maestri fails
 
-- Qualquer erro de conexão ou pipe: `maestri debug` primeiro.
-- Agente em floor ou workspace descarregado é acordado pelo `ask`; se disser que ainda está iniciando, o script reenvia uma vez.
-- Terminal que voltou ao shell depois de uma atualização da ferramenta: `maestri recruit "Nome" --preset P --replace "Nome"` (mantém papel, conexões e posição; o histórico se perde, então reenvie o contexto).
-- O classificador do modo automático do Claude Code pode bloquear `recruit --replace`, `git commit` ou `push` do Maestro: explique ao usuário e peça que ele aprove ou rode.
+- Any connection or pipe error: `maestri debug` first.
+- An agent in an unloaded floor or workspace is woken by `ask`; if it says it is still starting, the script resends once.
+- Terminal that dropped back to shell after a tool update: `maestri recruit "Name" --preset P --replace "Name"` (keeps role, connections, and position; history is lost, so resend context).
+- Claude Code's auto-mode classifier may block `recruit --replace`, `git commit`, or `push` from Maestro: explain to the user and ask them to approve or run it.
 
-## 9. Canais entre produtores (Ciclo direto padrão em correção pequena; consulta limitada)
+## 9. Channels between producers (Default direct cycle on small fix; limited consultation)
 
-### Líder de frente (L1–L3)
+### Workstream lead (L1–L3)
 
-**L1 — despacho do Maestro:** a linha opcional `Equipe: <T1>, <T2>[, ...] | orçamento <n>` torna o destino Líder. O batch confere cada membro no `maestri list` e o Líder no degrau intermediário (Hydrogen medium/high, Argon, Sol, Sonnet); básico ou pesado gera seção NÃO ENVIADA com motivo. Conecta Líder↔cada membro pela função dos canais e registra em `.maestri/canais.log`; grava ou atualiza `.maestri/lideres.json` por nome do Líder: `{"id": "<ID>", "equipe": ["<T1>", "<T2>"], "orcamento": <n>, "criado": "<UTC ISO>"}`.
+**L1 — Maestro's dispatch:** the optional line `Equipe: <T1>, <T2>[, ...] | orçamento <n>` makes the destination a Lead. The batch checks each member in `maestri list` and the Lead at the intermediate tier (Hydrogen medium/high, Argon, Sol, Sonnet); basic or heavy produces `NÃO ENVIADO` with reason. Connects Lead↔each member via the channels function and logs to `.maestri/canais.log`; writes or updates `.maestri/lideres.json` by Lead name: `{"id": "<ID>", "equipe": ["<T1>", "<T2>"], "orcamento": <n>, "criado": "<UTC ISO>"}`.
 
-O rodapé `LÍDER DE FRENTE` manda ler o código necessário; escrever `.maestri/despachos/<ID>-sub.md` no molde PACIF com `Tamanho:`, `Roteamento:` e `Pronto quando:` por fatia, fatiada por frente e entregável (uma seção por produtor e por frente; nunca junte frentes distintas como "front e doc" no mesmo bloco), só para a equipe e no menor degrau apto; executar `python <caminho absoluto do maestri_batch.py> .maestri/despachos/<ID>-sub.md` em background e esperar os avisos; validar cada fatia por comando ou teste sem reler diff linha a linha e reenviar correções como seções `<fatia>-C1` em nova versão do mesmo `.maestri/despachos/<ID>-sub.md`, à mesma equipe e dentro do orçamento; o Líder não usa Ciclo direto. Nunca git, recruit, connect ou modelo pesado; soma dos custos ≤ orçamento. Ao fim grave UM relatório ao Maestro com tabela fatia → terminal → custo → status; orçamento estourado ou impasse exige `STATUS: bloqueado`. O Maestro despacha a revisão cruzada final (família ≠ Líder e ≠ trabalhadores quando houver) e faz o commit.
+The `LÍDER DE FRENTE` footer instructs to read the necessary code; write `.maestri/despachos/<ID>-sub.md` in the PACIF template with `Tamanho:`, `Roteamento:`, and `Pronto quando:` per slice, sliced by workstream and deliverable (one section per producer and per workstream; never merge distinct workstreams such as "front and doc" into the same block), only for the team and at the lowest fit tier; run `python <caminho absoluto do maestri_batch.py> .maestri/despachos/<ID>-sub.md` in background and wait for notices; validate each slice by command or test without re-reading the diff line by line and resend fixes as `<fatia>-C1` sections in a new version of the same `.maestri/despachos/<ID>-sub.md`, to the same team and within budget; the Lead does not use `Ciclo direto:`. Never git, recruit, connect, or heavy model; sum of costs ≤ budget. At the end write ONE report to Maestro with table slice → terminal → cost → status; exceeded budget or impasse requires `STATUS: bloqueado`. Maestro dispatches the final cross-family review (family ≠ Lead and ≠ workers when applicable) and commits.
 
-**L2 — sub-rodada:** se `You:` no `maestri list` não tem `maestro: true`, o batch exige entrada em `lideres.json` para esse nome e arquivo `<ID>-sub.md` com o ID da entrada. Cada seção só pode ter membro da equipe como destino; outro gera NÃO ENVIADO. `Equipe:` dentro da sub-rodada é proibida (NÃO ENVIADO). Cada seção fica no máximo no degrau intermediário: pesado gera `RETIDO (pesado)` mesmo com `Pesado:`. Some os custos acumulados na ordem das seções; a primeira que excede o orçamento e todas as seguintes ficam `RETIDO (orçamento): <soma>/<orçamento>`. As demais travas valem igualmente, com exceção do bloco de plano dispensado nesta sub-rodada.
+**L2 — sub-round:** if `You:` in `maestri list` does not have `maestro: true`, the batch requires an entry in `lideres.json` for that name and a file `<ID>-sub.md` with the entry's ID. Each section may only have a team member as destination; anything else produces `NÃO ENVIADO`. `Equipe:` inside the sub-round is forbidden (`NÃO ENVIADO`). Each section stays at most at the intermediate tier: heavy produces `RETIDO (pesado)` even with `Pesado:`. Sum accumulated costs in section order; the first one exceeding budget and all following become `RETIDO (orçamento): <soma>/<orçamento>`. The other gates apply equally, except the plan block which is waived in this sub-round.
 
-**L3 — destravador do batch do Maestro:** pedido de shell do Líder para `python ...maestri_batch.py .maestri/despachos/<ID>-sub.md`, com caminho do script terminando em `scripts/maestri_batch.py`, só é aprovado se `lideres.json` tiver esse Líder com esse ID. Outro arquivo, outro terminal ou ausência da entrada é negado e logado; `maestri connect`, `recruit` e git de escrita vindos do Líder continuam negados.
+**L3 — Maestro's batch unlocker:** shell request from the Lead for `python ...maestri_batch.py .maestri/despachos/<ID>-sub.md`, with script path ending in `scripts/maestri_batch.py`, is only approved if `lideres.json` has that Lead with that ID. Another file, another terminal, or missing entry is denied and logged; `maestri connect`, `recruit`, and write git coming from the Lead remain denied.
 
-`Equipe:` não é Ciclo direto. A delegação por batch à equipe é a exceção específica de `Equipe:`; não amplia os canais de consulta abaixo nem autoriza o Líder a conectar terminais.
+`Equipe:` is not `Ciclo direto:`. Batch delegation to the team is the specific exception for `Equipe:`; it does not broaden the consultation channels below nor authorize the Lead to connect terminals.
 
-**Ciclo direto como padrão em correção pequena:** revisão N1/N2 de risco baixo com apontamentos de tamanho P sai com `Ciclo direto:` ligado; revisor e autor fazem 1 ciclo `-C1` e o veredito chega conferido. O Maestro entra se houver discordância, `-C2` ou risco. `Canais:` para o autor perguntar fato ao Batedor permite no máximo 2 mensagens, registradas no relatório. Sem conversa livre: ela custa nos dois contextos, interrompe o outro terminal e pode gerar acordo sem árbitro e sem registro. O Maestro decide, integra e commita; respostas de consulta são só leitura e não mudam escopo nem contrato.
+**Direct correction cycle as default on small fix:** low-risk N1/N2 review with size P findings goes out with `Ciclo direto:` enabled; reviewer and author do 1 `-C1` cycle and the verdict arrives verified. Maestro steps in if there is disagreement, `-C2`, or risk. `Canais:` for the author to ask a fact from the Batedor allows at most 2 messages, logged in the report. No free chat: it costs both contexts, interrupts the other terminal, and can create an unarbitrated, unlogged agreement. Maestro decides, integrates, and commits; consultation replies are read-only and do not change scope or contract.
 
-**Como liga:** o despacho traz a linha `Canais: <Par> (<motivo>)[, <Par2> (<motivo>)] | max <n>` (`max` até 2 perguntas por tarefa; `prompts.md` §0). Sem essas linhas, aplicam-se os canais padrão; `Equipe:` autoriza somente a delegação específica de Líder acima.
+**How it turns on:** the dispatch has the line `Canais: <Par> (<motivo>)[, <Par2> (<motivo>)] | max <n>` (`max` up to 2 questions per task; `prompts.md` §0). Without these lines, default channels apply; `Equipe:` authorizes only the specific Lead delegation above.
 
-**Fatos confirmados (testes CAN-T1, T2, T2b):**
-- Sem `maestri connect "A" "B"`, `maestri ask` de produtor para produtor falha na hora (`No connection to 'X'. Connect terminals first in the canvas.`, exit 1): **a conexão é o controle de acesso**.
-- Com conexão, `maestri ask "Par" "texto"` **bloqueia** até o par responder (par ocioso: ~9 s; par ocupado: ~123 s).
-- Par ocupado: a mensagem **fica na fila** e é entregue depois do comando ou turno atual; não interrompe nem se perde.
-- Se o par responde com outro `maestri ask` em vez de responder no turno, a resposta chega ao solicitante como prompt novo: **comportamento a evitar**.
+**Confirmed facts (tests CAN-T1, T2, T2b):**
+- Without `maestri connect "A" "B"`, `maestri ask` from producer to producer fails immediately (`No connection to 'X'. Connect terminals first in the canvas.`, exit 1): **the connection is the access control**.
+- With a connection, `maestri ask "Par" "text"` **blocks** until the peer replies (idle peer: ~9 s; busy peer: ~123 s).
+- Busy peer: the message **is queued** and delivered after the current command or turn; it neither interrupts nor gets lost.
+- If the peer replies with another `maestri ask` instead of replying in the turn, the reply arrives at the requester as a new prompt: **behavior to avoid**.
 
-**Protocolo (consulta):**
-1. O solicitante grava a pergunta em `.maestri/conversas/<ID>.md` (modelo em `documentos.md`) e roda, com limite de **300 s**: `maestri ask "<Par>" "<ID> pergunta: .maestri/conversas/<ID>.md"` (sem aspas internas nem barras invertidas).
-2. O par lê o arquivo, grava a resposta no **mesmo arquivo** e **responde no próprio turno** com uma linha curta (`<ID> respondido`). **Nunca** responde com outro `maestri ask`.
-3. O solicitante lê a resposta no arquivo e segue a tarefa.
+**Protocol (consultation):**
+1. The requester writes the question to `.maestri/conversas/<ID>.md` (template in `documentos.md`) and runs, with a **300 s** limit: `maestri ask "<Par>" "<ID> pergunta: .maestri/conversas/<ID>.md"` (no inner quotes or backslashes).
+2. The peer reads the file, writes the answer to the **same file**, and **replies in its own turn** with a short line (`<ID> respondido`). **Never** replies with another `maestri ask`.
+3. The requester reads the answer in the file and continues the task.
 
-**Direção única:** quem consome pergunta ao dono (contrato, fato mapeado); o dono nunca pergunta de volta.
+**Single direction:** the consumer asks the owner (contract, mapped fact); the owner never asks back.
 
-**Proibido pelo canal:** pedir trabalho novo, mudar escopo ou contrato, git, recrutar, `connect`, segredos, e falar com quem não está na linha `Canais:`/`Ciclo direto:`.
+**Forbidden on the channel:** requesting new work, changing scope or contract, git, recruiting, `connect`, secrets, and talking to anyone not on the `Canais:`/`Ciclo direto:` line.
 
-**Ciclo direto (só revisão):** com `Ciclo direto: <Autor>` no despacho do revisor, vale **1 ciclo** — o despacho original do autor (ou a correção) também precisa autorizar o ciclo com `Ciclo direto: <Revisor>` e `Canais:`; sem isso, o autor só responde em leitura. O revisor manda os apontamentos ao autor pelo canal; o autor corrige como `<ID da tarefa do autor>-C1` (o batch retira o sufixo de revisão `-R` ou `-R<n>`) e responde no turno; o revisor confere e **só então** grava o veredito ao Maestro. Use `Papel e limites: revisor, N1 de risco baixo` ou `Papel e limites: revisor, N2 de risco baixo`. O batch também aceita `Risco: baixo` em linha própria com revisor e N1/N2 em `Papel e limites:`. N2 de risco alto e N3 seguem com `-V1` mediado pelo Maestro (`fluxos.md`).
+**Direct correction cycle (review only):** with `Ciclo direto: <Autor>` in the reviewer's dispatch, **1 cycle** applies — the author's original dispatch (or the fix) must also authorize the cycle with `Ciclo direto: <Revisor>` and `Canais:`; without this, the author only replies in read-only mode. The reviewer sends findings to the author over the channel; the author fixes as `<ID da tarefa do autor>-C1` (the batch strips the `-R` or `-R<n>` review suffix) and replies in the turn; the reviewer checks and **only then** writes the verdict to Maestro. Use `Papel e limites: revisor, N1 de risco baixo` or `Papel e limites: revisor, N2 de risco baixo`. The batch also accepts `Risco: baixo` on its own line with `revisor` and N1/N2 in `Papel e limites:`. N2 de risco alto and N3 follow `-V1` mediated by Maestro (`fluxos.md`).
 
-**Escala ao Maestro** (relatório `STATUS: bloqueado`, como hoje, com o motivo na primeira linha de PENDÊNCIAS): `CANAL estourou teto` (passou do `max`), `CANAL sem resposta` (300 s sem retorno), `ciclo direto sem acordo` (discordância após 1 ciclo) ou necessidade de mudar escopo. O produtor não insiste nem tenta outro caminho.
+**Escalate to Maestro** (report `STATUS: bloqueado`, as today, with the reason on the first line of `PENDENCIAS`): `CANAL estourou teto` (exceeded `max`), `CANAL sem resposta` (300 s with no return), `ciclo direto sem acordo` (disagreement after 1 cycle), or need to change scope. The producer does not insist or try another path.
 
-**Conexão pelo batch:** antes do envio, o `maestri_batch.py` roda `maestri connect` só para os pares declarados e registra em `.maestri/canais.log` se cada ligação foi criada ou já existia. O Maestro delega a conexão ao batch. O CLI atual não oferece desconexão. O resumo lista as ligações novas, que permanecem no canvas e podem ser removidas manualmente. O relatório do produtor registra o uso na seção `CONVERSAS` (`documentos.md`).
+**Connection by the batch:** before sending, `maestri_batch.py` runs `maestri connect` only for the declared pairs and logs in `.maestri/canais.log` whether each link was created or already existed. Maestro delegates connection to the batch. The current CLI does not offer disconnection. The summary lists new links, which remain on the canvas and can be removed manually. The producer's report logs usage in the `CONVERSAS` section (`documentos.md`).

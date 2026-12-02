@@ -1,112 +1,112 @@
-# Catálogo de modelos: quem é bom em quê
+# Model catalog: who is good at what
 
-Atualizado em **2026-11-18**. Fontes e números completos: `docs/pesquisa/2026-11-18b/` do repositório da skill. `[incerto]` = não confirmado em fonte oficial. Preço de API (US$/MTok entrada/saída) serve para comparar o "peso" do modelo dentro do mesmo pool de assinatura; o que manda no dia a dia é a cota (`scripts/cotas.py`).
+Updated on **2026-11-18**. Sources and full numbers: `docs/pesquisa/2026-11-18b/` in the skill's repository. `[incerto]` = not confirmed by an official source. API price (US$/MTok input/output) is for comparing a model's "weight" within the same subscription pool; day to day, quota decides (`scripts/cotas.py`).
 
-Nomes e IDs mudam rápido. Antes de criar presets, confira com `python <skill>/scripts/inventario.py` (lista o que o ambiente tem de verdade). Seção final: como atualizar este catálogo.
+Names and IDs change fast. Before creating presets, check with `python <skill>/scripts/inventario.py` (it lists what the environment really has). Last section: how to update this catalog.
 
-## Escadas por família
+## Ladders by family
 
-| Família | Degrau | Forte em | Evite |
+| Family | Tier | Strong at | Avoid |
 |---|---|---|---|
-| Claude | **Haiku 5.5** | Batedor, conversão de binário, abertura de URL e verificação com shell e prova bruta | lógica N2+ e tarefas que outro pool elegível cobre |
-| | **Sonnet 5.5** | produção cuidadosa, revisão de outra família, verificação com shell no Claude Code | volume que cabe no Hydrogen ou no Sol |
-| | **Opus 5.5** | Conselho (voz Claude), N3 de risco e escalada com avaliação | rotina, redação comum e uso do Claude Pro fora das condições de `roteamento.md` §4 |
-| Gemini | **Gemini 3.8 Flash** | triagem e classificação N0 de texto já convertido | agente de terminal, código e verificação de fonte/fato |
-| | **Hydrogen** | código e UI bem especificados em lote, lógica difícil em `high`, QA visual correto e barato, pesquisa ampla, comandos com aprovação | escopo vago e servidor MCP grande em modo Eager (corte por tamanho de schema) |
-| | **Argon** | tarefa longa, redação ou engenharia cuidadosa em `medium`, diff curto | N3 de risco alto |
-| | **Neon** | degrau pesado (peso 30): N3 de risco, Conselho, escalada ou MCP Lazy; exige `Pesado:` | trivial, `high` sem motivo e `xhigh` sem ganho real |
-| GPT | **Luna** | 1 passo fechado ou leitura N0–N1 | código com teste multi-passo (vai a Sol ou Hydrogen), engenharia aberta, redação e verificação de fonte/fato |
-| | **Terra** | escrita rápida, resumo, conversão de formato e visão | código difícil |
-| | **Sol** | degrau médio GPT: código por especificação, revisão de diff e verificação com shell e prova bruta | tarefa sem critério de aceite e N0–N1 que cabem em Luna ou Terra |
-| | **Astra** | Conselho (voz GPT), N3 de risco e escalada com avaliação | rotina, lotes grandes e uso sem avaliação de custo |
-| Abertos | **OpenCode grátis** (ex.: `deepseek-v4.1-flash-free`) | Batedor de custo zero: leitura, resumo, testes com saída verificável | agente longo e código em modelo que treina com os dados |
-| | **OpenCode pago** (quando contratado) | implementação média com um modelo disponível e adequado ao perfil | assumir equivalência ou cota com base só no provedor |
+| Claude | **Haiku 5.5** | Batedor, binary conversion, opening URLs and verification with shell and raw proof | N2+ logic and tasks another eligible pool covers |
+| | **Sonnet 5.5** | careful production, review of another family's work, verification with shell in Claude Code | volume that fits in Hydrogen or Sol |
+| | **Opus 5.5** | Conselho (Claude voice), N3 risk and escalation with evaluation | routine, ordinary drafting and use of Claude Pro outside the conditions of `roteamento.md` §4 |
+| Gemini | **Gemini 3.8 Flash** | triage and N0 classification of already-converted text | terminal agent, code and source/fact verification |
+| | **Hydrogen** | well-specified code and UI in batches, hard logic at `high`, correct and cheap visual QA, broad research, commands with approval | vague scope and a large MCP server in Eager mode (cut by schema size) |
+| | **Argon** | long tasks, careful drafting or engineering at `medium`, short diffs | high-risk N3 |
+| | **Neon** | heavy tier (weight 30): N3 risk, Conselho, escalation or MCP Lazy; requires `Pesado:` | trivial work, `high` without reason and `xhigh` without real gain |
+| GPT | **Luna** | 1 closed step or N0–N1 reading | code with a multi-step test (goes to Sol or Hydrogen), open-ended engineering, drafting and source/fact verification |
+| | **Terra** | fast writing, summaries, format conversion and vision | hard code |
+| | **Sol** | GPT middle tier: code from a specification, diff review and verification with shell and raw proof | tasks without acceptance criteria and N0–N1 that fit in Luna or Terra |
+| | **Astra** | Conselho (GPT voice), N3 risk and escalation with evaluation | routine, large batches and use without a cost evaluation |
+| Open | **OpenCode grátis** (e.g. `deepseek-v4.1-flash-free`) | zero-cost Batedor: reading, summaries, tests with verifiable output | long agents and code on a model that trains on the data |
+| | **Paid OpenCode** (when contracted) | medium implementation with an available model suited to the profile | assuming equivalence or quota from the provider alone |
 
-Os abertos são a quarta família para roteamento. O catálogo de OpenCode abaixo detalha as opções. O pool "Claude and GPT" do Antigravity atende Agy Sonnet e Agy Opus. Hydrogen e Neon usam "Gemini Models", Argon tem teto semanal próprio e os quatro GPT compartilham o medidor Codex. O Gemini 3.8 Flash tem medidor desconhecido até confirmação do vínculo no provedor. Só use a folga de "Gemini Models" para ele se esse vínculo for confirmado.
+The open models are the fourth family for routing. The OpenCode catalog below details the options. The Antigravity "Claude and GPT" pool serves Agy Sonnet and Agy Opus. Hydrogen and Neon use "Gemini Models", Argon has its own weekly cap, and the four GPT models share the Codex meter. Gemini 3.8 Flash has an unknown meter until its link to the provider is confirmed. Use the "Gemini Models" headroom for it only if that link is confirmed.
 
-A qualidade relativa de Argon × Neon e Argon × Sonnet segue sem medida `[incerto]`. **Custo, qualidade e cota nos modelos Gemini:** avalie sempre o par `modelo × effort` pelo custo por entrega (`roteamento.md`). **Hydrogen** (peso 15) entrega volume bem especificado (código/UI em lote, Batedor, QA visual, pesquisa) e lógica/depuração difícil em `high` pelo menor custo; **Argon** (peso 15, teto semanal próprio) fica para tarefa longa de cuidado em `medium` para preservar sua cota separada; **Neon** (peso 30, qualidade máxima da linha Gemini) é degrau pesado e exige `Pesado:` nas categorias de `roteamento.md` §4c (`medium` como base, `high` com motivo escrito). Veja a matriz e as regras de cota em `roteamento.md`.
+The relative quality of Argon × Neon and Argon × Sonnet remains unmeasured `[incerto]`. **Cost, quality and quota on the Gemini models:** always evaluate the `model × effort` pair by cost per deliverable (`roteamento.md`). **Hydrogen** (weight 15) delivers well-specified volume (code/UI in batches, Batedor, visual QA, research) and hard logic/debugging at `high` at the lowest cost; **Argon** (weight 15, own weekly cap) is kept for long, careful tasks at `medium` to preserve its separate quota; **Neon** (weight 30, top quality of the Gemini line) is a heavy tier and requires `Pesado:` in the categories of `roteamento.md` §4c (`medium` as base, `high` with a written reason). See the matrix and quota rules in `roteamento.md`.
 
-## Peso do par modelo × effort `[incerto]`
+## Weight of the model × effort pair `[incerto]`
 
-Custo estimado por despacho: **`peso do modelo × effort × tamanho`** (valores `[incerto]` até medição real em `.maestri/distribuicao.log`). `high` em modelo leve (ex.: `Luna high` P = 4; `Hydrogen high` M = 180) costuma custar menos que subir degrau. No mínimo apto sem conflito basta `mínimo apto` em `Roteamento:`; `custo ≥ 100` ou alternativa real em conflito exige `descartado: <par> porque <motivo>`; contexto ou mesmo terminal sem raiz de dificuldade real é motivo fraco (`roteamento.md` §4c).
+Estimated cost per dispatch: **`model weight × effort × size`** (values `[incerto]` until real measurement in `.maestri/distribuicao.log`). `high` on a light model (e.g. `Luna high` P = 4; `Hydrogen high` M = 180) usually costs less than raising the tier. For the minimum fit with no conflict, `mínimo apto` in `Roteamento:` is enough; `custo ≥ 100` or a real alternative in conflict requires `descartado: <par> porque <motivo>`; `contexto` or `mesmo terminal` without a real root cause (`logica`, `julgamento`, `risco`, `seguranca`, `familia`, `depura`, `integra`, `algoritmo`, `concorr`, `ambig`) is a weak reason (`roteamento.md` §4c).
 
-| Dimensão | Pesos `[incerto]` |
+| Dimension | Weights `[incerto]` |
 |---|---|
-| **Modelo** | OpenCode grátis `0` · Luna / Haiku / Flash `1` · Terra `10` · Hydrogen `15` · Argon `15` · Sol / Sonnet `20` · Neon `30` · Opus `40` · Astra / Fable `80` |
+| **Model** | `OpenCode grátis` `0` · Luna / Haiku / Flash `1` · Terra `10` · Hydrogen `15` · Argon `15` · Sol / Sonnet `20` · Neon `30` · Opus `40` · Astra / Fable `80` |
 | **Effort** | `low` `1` · `medium` `2` · `high` `4` · `xhigh` `8` · `max` / `ultra` `16` |
-| **Tamanho** (alteração; leitura à parte) | `P` `1` (1 arquivo e até ~50 linhas) · `M` `3` (2–3 arquivos ou até ~200 linhas) · `G` `9` (implementação: quebrar; consulta indivisível: só com motivo) |
+| **Size** (change; reading separate) | `P` `1` (1 file and up to ~50 lines) · `M` `3` (2–3 files or up to ~200 lines) · `G` `9` (implementation: split; indivisible consultation: only with a reason) |
 
-## Claude (Opus e Sonnet: PRIMEIRO no Antigravity, pool "Claude and GPT"; SÓ DEPOIS no Claude Code)
+## Claude (Opus and Sonnet: FIRST on Antigravity, "Claude and GPT" pool; ONLY THEN on Claude Code)
 
-A escolha de família é imparcial (árvore de decisão no `SKILL.md`). A **única regra parcial** só ordena dentro da família Claude depois que Claude foi escolhido (não desempata o passo 4): o modelo pedido roda no Antigravity (`Agy Sonnet` / `Agy Opus`, pool "Claude and GPT", com shell sob aprovação) se ele existir lá e houver cota. **Haiku** (não existe no Antigravity) e recursos exclusivos (`--chrome`) vão direto ao Claude Code (Claude Pro utilizável, < 95% e sem veto); Sonnet/Opus só vão ao Claude Code se "Claude and GPT" estiver vetado/indisponível e o Pro estiver utilizável, sujeitos à mesma trava de equilíbrio de `roteamento.md` §4 (volte ao Antigravity no reset).
+Family choice is impartial (decision tree in `SKILL.md`). The **only partial rule** orders only within the Claude family after Claude has been chosen (it does not break ties in step 4): the requested model runs on Antigravity (`Agy Sonnet` / `Agy Opus`, "Claude and GPT" pool, with shell under approval) if it exists there and quota is available. **Haiku** (does not exist on Antigravity) and exclusive resources (`--chrome`) go straight to Claude Code (usable Claude Pro, < 95% and no veto); Sonnet/Opus go to Claude Code only if "Claude and GPT" is vetoed/unavailable and the Pro is usable, subject to the same balance lock in `roteamento.md` §4 (return to Antigravity at the reset).
 
-| Modelo | Bom em | Evite | Effort |
+| Modelo | Good at | Avoid | Effort |
 |---|---|---|---|
-| **Fable 5.2** ($8/$40) | o mais capaz: raciocínio muito difícil, agente de longo horizonte | rotina; prompt prescritivo demais (piora); no plano Pro só com créditos | medium/high só em escalada extrema ou N3 de risco com avaliação; xhigh só com ganho medido |
-| **Opus 5.5** ($4/$20) | o Maestro; Conselho, N3 de risco e escalada, agentes longos; OSWorld 87% | volume, trivial, uso sem avaliação de custo | medium (ponto de partida); high só em Conselho, N3 de risco ou escalada com avaliação |
-| **Sonnet 5.5** ($2/$10) | código do dia a dia, agentes com várias ferramentas, tarefas bem delimitadas, olho para design (WebDev 1773 em xhigh), revisão de código de outra família | — | medium em código agêntico; low em chat; high só em lógica difícil ou escalada |
-| **Haiku 5.5** ($0,10/$0,50 até 100K de prompt) | exploração, busca, extração, resumo de código para o Maestro, config repetitiva, lote, checagens com saída verificável | lógica N2+, prompt acima de 100K (preço 5x), instrução longa em low (pula checagens) | low em lote trivial; medium (ponto de partida); high em instrução rígida e longa (peso 1) |
+| **Fable 5.2** ($8/$40) | the most capable: very hard reasoning, long-horizon agents | routine; overly prescriptive prompts (they hurt); on the Pro plan only with credits | medium/high only in extreme escalation or N3 risk with evaluation; xhigh only with measured gain |
+| **Opus 5.5** ($4/$20) | the Maestro; Conselho, N3 risk and escalation, long agents; OSWorld 87% | volume, trivial work, use without a cost evaluation | medium (starting point); high only in Conselho, N3 risk or escalation with evaluation |
+| **Sonnet 5.5** ($2/$10) | everyday code, agents with several tools, well-bounded tasks, an eye for design (WebDev 1773 at xhigh), review of another family's code | — | medium for agentic code; low in chat; high only for hard logic or escalation |
+| **Haiku 5.5** ($0,10/$0,50 up to 100K of prompt) | exploration, search, extraction, code summaries for the Maestro, repetitive config, batches, checks with verifiable output | N2+ logic, prompts above 100K (5x price), long instructions at low (it skips checks) | low on trivial batches; medium (starting point); high on rigid, long instructions (weight 1) |
 
-- Claude Code: `--model haiku|sonnet|opus|fable` e `--effort low|medium|high|xhigh|max`. O padrão do Claude Code é medium para os quatro; declare sempre.
-- Anthropic mediu: Opus orquestrando Sonnet ≈ 1/3 mais barato com a mesma nota; Fable orquestrando, 19% mais caro sem ganho; trabalhadores Haiku −32% de custo e −4 pts. Por isso o Maestro roda Opus, e Haiku entra como Batedor em tarefas compatíveis no Claude Code com Pro utilizável.
-- Plano: Pro e Max dividem 5 h + semanal entre o chat e o Claude Code (e com o Maestro). Max = 5x Pro; Ultra (ex-Max 20x) = 10x Pro por semana.
+- Claude Code: `--model haiku|sonnet|opus|fable` and `--effort low|medium|high|xhigh|max`. Claude Code's default is medium for all four; always declare it.
+- Anthropic measured: Opus orchestrating Sonnet ≈ 1/3 cheaper with the same score; Fable orchestrating, 19% more expensive with no gain; Haiku workers −32% cost and −4 pts. That is why the Maestro runs Opus, and Haiku joins as a Batedor on compatible tasks in Claude Code with a usable Pro.
+- Plan: Pro and Max share 5 h + weekly between chat and Claude Code (and with the Maestro). Max = 5x Pro; Ultra (formerly Max 20x) = 10x Pro per week.
 
-## Gemini (Antigravity `agy`; pool "Gemini Models" 5 h + semanal; Argon tem teto semanal próprio no Pro)
+## Gemini (Antigravity `agy`; "Gemini Models" pool 5 h + weekly; Argon has its own weekly cap on the Pro)
 
-IDs = `<modelo>-<effort>` (ex.: `gemini-4-neon-high`). Effort maior gasta mais cota.
+IDs = `<model>-<effort>` (e.g. `gemini-4-neon-high`). Higher effort spends more quota.
 
-| Modelo | Bom em | Evite | Effort |
+| Modelo | Good at | Avoid | Effort |
 |---|---|---|---|
-| **Gemini 4 Neon** (18/11/2026; $3/$15; 512K no agy) | o mais forte do plano Pro: implementação e refatoração difíceis, **diagnóstico** e **edição via MCP** de primeira (carrega ferramentas em modo Lazy; comprovado com 44 ferramentas do Canva + `curl`/Python), multimodal e documentos longos, **revisão** (menor fabricação medida, honestidade 99,2%) e QA visual apenas quando elegíveis com `Pesado:`; Coding Agent Index 59 (Opus 5.5 max: 58); Terminal-Bench 4.1 65,2% | `high` sem motivo; tarefa simples em xhigh (pensa demais) | medium (ponto de partida); high só quando pedir raciocínio difícil + julgamento/contexto amplo; xhigh só em problema muito difícil de vários passos |
-| **Gemini 4 Hydrogen** ($1,50/$7,50) | o "burro de carga": volume de código bem especificado, UI em lotes por página/fluxo, **QA visual correto e barato**, lógica/depuração difícil em `high`, edições cirúrgicas (até 81% menos overreach), pesquisa web; TB 4.1 57%; ~2,5x mais rápido que o 3.8 Flash | tarefa vaga, sem escopo fechado; servidor MCP grande em modo Eager (corta ferramentas acima de ~10,5 KB) | low em Batedor/trivial; medium (padrão em código/UI); high em lógica/depuração difícil (mais barato que subir degrau) |
-| **Orchestrator (Neon)** `gemini-pro-orchestrator-neon` | features, bugs, refatoração e debug **multi-arquivo**: Neon planeja só-leitura e revisa, Hydrogen executa; exige `Pesado:` (na versão Carbon: −24% de cota) | design de sistemas, concorrência, migrações (use o modelo puro) | fixo |
-| **Orchestrator (Carbon)** `gemini-pro-orchestrator` | Gemini: Carbon planeja e Hydrogen executa; peso relativo e pool [não confirmado] | não usar: peso e pool não confirmados | fixo |
-| **Orchestrator (Argon)** `gemini-pro-orchestrator-argon` | o mesmo, com Argon planejando | — | fixo |
-| **Gemini 4 Argon** (30/09/2026) | **modelo principal de nível médio** da escada Gemini: tarefa longa e de redação/engenharia que pede mais cuidado que o Hydrogen, refatoração ampla, segunda voz Gemini com o Neon ocupado; AA 50, DeepSWE 77,9%, multimodal denso (LVBench 91,7%); **teto semanal próprio** (não gasta o pool Gemini principal) | N3 de risco alto (o Neon supera o Argon em qualidade `[incerto]`); volume trivial (gasta o teto à toa) | medium (ponto de partida); high só se somar raciocínio difícil + contexto amplo; low em trivial |
-| **Gemini 3.8 Flash** | triagem e classificação N0 de texto já convertido; disponível em todos os planos | agente de terminal (TB 4.1 18%), código e verificação de fonte/fato | low/medium |
-| **Gemini 4 Carbon** | o mais forte para tarefas longas | só Ultra/Enterprise (aparece "Unavailable" no Pro); lento | medium |
-| **Claude Opus 5.5 / Sonnet 5.5 no agy** | os mesmos modelos da Anthropic **sem gastar o Claude Pro** (pool "Claude and GPT"); **1ª escolha dentro da família Claude**, antes do Claude Code | — | medium (ponto de partida); high só com avaliação |
-| **GPT-OSS 120B** | — | sendo removido ("Notice", 18/11/2026) | não rotear |
+| **Gemini 4 Neon** (18/11/2026; $3/$15; 512K on agy) | the strongest on the Pro plan: hard implementation and refactoring, **diagnosis** and **editing via MCP** on the first try (loads tools in Lazy mode; proven with 44 Canva tools + `curl`/Python), multimodal and long documents, **review** (lowest measured fabrication, honesty 99,2%) and visual QA only when eligible with `Pesado:`; Coding Agent Index 59 (Opus 5.5 max: 58); Terminal-Bench 4.1 65,2% | `high` without reason; simple tasks at xhigh (it overthinks) | medium (starting point); high only when it needs hard reasoning + judgment/broad context; xhigh only for very hard multi-step problems |
+| **Gemini 4 Hydrogen** ($1,50/$7,50) | the "workhorse": well-specified code volume, UI in page/flow batches, **correct and cheap visual QA**, hard logic/debugging at `high`, surgical edits (up to 81% less overreach), web research; TB 4.1 57%; ~2,5x faster than 3.8 Flash | vague tasks without closed scope; a large MCP server in Eager mode (cuts tools above ~10,5 KB) | low on Batedor/trivial work; medium (default for code/UI); high on hard logic/debugging (cheaper than raising the tier) |
+| **Orchestrator (Neon)** `gemini-pro-orchestrator-neon` | **multi-file** features, bugs, refactoring and debugging: Neon plans read-only and reviews, Hydrogen executes; requires `Pesado:` (on the Carbon version: −24% quota) | systems design, concurrency, migrations (use the plain model) | fixed |
+| **Orchestrator (Carbon)** `gemini-pro-orchestrator` | Gemini: Carbon plans and Hydrogen executes; relative weight and pool [não confirmado] | do not use: weight and pool not confirmed | fixed |
+| **Orchestrator (Argon)** `gemini-pro-orchestrator-argon` | the same, with Argon planning | — | fixed |
+| **Gemini 4 Argon** (30/09/2026) | **main middle-tier model** of the Gemini ladder: long, drafting/engineering tasks that need more care than Hydrogen, broad refactoring, a second Gemini voice when Neon is busy; AA 50, DeepSWE 77,9%, dense multimodal (LVBench 91,7%); **own weekly cap** (does not spend the main Gemini pool) | high-risk N3 (Neon beats Argon on quality `[incerto]`); trivial volume (spends the cap for nothing) | medium (starting point); high only if it adds hard reasoning + broad context; low on trivial work |
+| **Gemini 3.8 Flash** | triage and N0 classification of already-converted text; available on all plans | terminal agent (TB 4.1 18%), code and source/fact verification | low/medium |
+| **Gemini 4 Carbon** | the strongest for long tasks | Ultra/Enterprise only (shows "Unavailable" on the Pro); slow | medium |
+| **Claude Opus 5.5 / Sonnet 5.5 on agy** | the same Anthropic models **without spending the Claude Pro** ("Claude and GPT" pool); **1st choice within the Claude family**, before Claude Code | — | medium (starting point); high only with evaluation |
+| **GPT-OSS 120B** | — | being removed ("Notice", 18/11/2026) | do not route |
 
-- Prompt: XML ou Markdown, contexto primeiro, restrições e formato no fim; não pedir "pense passo a passo" (o thinking é nativo); escopo fechado (ver `prompts.md`).
+- Prompt: XML or Markdown, context first, constraints and format at the end; do not ask for "think step by step" (thinking is native); closed scope (see `prompts.md`).
 
-## GPT (Codex CLI; e via OpenCode com login ChatGPT ou chave de API)
+## GPT (Codex CLI; and via OpenCode with ChatGPT login or API key)
 
-Versão vigente: **GPT-6.2** (17/11/2026). Efforts no Codex: `low`, `medium`, `high`, `xhigh`, `max`, `ultra` (ultra usa subagentes; quase nunca vale).
+Current version: **GPT-6.2** (17/11/2026). Efforts in Codex: `low`, `medium`, `high`, `xhigh`, `max`, `ultra` (ultra uses subagents; almost never worth it).
 
-| Modelo | Bom em | Evite | Effort |
+| Modelo | Good at | Avoid | Effort |
 |---|---|---|---|
-| **gpt-6.2-astra** ($8/$40) | Conselho (voz GPT), N3 de risco e escalada com avaliação | rotina (Plus: só 6–50 msgs por 5 h) e uso sem avaliação de custo | medium/high só em Conselho, N3 de risco ou escalada com avaliação; xhigh só com ganho real |
-| **gpt-6.2-sol** ($2/$10) | degrau médio GPT: código por especificação, verificação com shell e **revisão de diff** (a 0,5 pt da Astra por ~1/5 do custo) | N0–N1 simples que cabem em Luna ou Terra | medium (padrão; `low` só sob demanda em código simples); high em lógica ou revisão difícil |
-| **gpt-6.1-terra** ($1/$5) | escrita rápida, resumo, conversão de formato e visão | código difícil (TB 53%) | low em triagem textual; medium em texto/visão |
-| **gpt-6-luna** ($0,10/$0,50) | N0–N1 em 1 passo fechado ou leitura | código com teste multi-passo (vai a Sol ou Hydrogen), engenharia aberta, redação e verificação de fonte/fato (alucinação 77%, TB 15%) | medium em N0 trivial; high em 1 passo fechado (peso 1) |
-| gpt-5.6 sol/terra/luna | geração anterior (aparecem no plano Free) | — | — |
-| gpt-reserve | "Luna Reserve": uso extra com 5.6 Luna quando a cota acaba | não é modelo de trabalho | — |
-| codex-auto-review | revisor automático de pedidos de sandbox | não despachar tarefas | — |
+| **gpt-6.2-astra** ($8/$40) | Conselho (GPT voice), N3 risk and escalation with evaluation | routine (Plus: only 6–50 msgs per 5 h) and use without a cost evaluation | medium/high only in Conselho, N3 risk or escalation with evaluation; xhigh only with real gain |
+| **gpt-6.2-sol** ($2/$10) | GPT middle tier: code from a specification, verification with shell and **diff review** (0,5 pt behind Astra for ~1/5 of the cost) | simple N0–N1 that fit in Luna or Terra | medium (default; `low` only on demand for simple code); high for difficult logic or difficult reviews |
+| **gpt-6.1-terra** ($1/$5) | fast writing, summaries, format conversion and vision | hard code (TB 53%) | low on text triage; medium on text/vision |
+| **gpt-6-luna** ($0,10/$0,50) | N0–N1 in 1 closed step or reading | code with a multi-step test (goes to Sol or Hydrogen), open-ended engineering, drafting and source/fact verification (hallucination 77%, TB 15%) | medium on trivial N0; high on 1 closed step (weight 1) |
+| gpt-5.6 sol/terra/luna | previous generation (they appear on the Free plan) | — | — |
+| gpt-reserve | "Luna Reserve": extra use with 5.6 Luna when the quota runs out | not a work model | — |
+| codex-auto-review | automatic reviewer of sandbox requests | do not dispatch tasks | — |
 
-- Planos: Free/Go = Luna (cota mensal pequena); Plus/Business = todos (por 5 h: Astra 6–50, Sol 17–180, Terra 35–285, Luna 350–3000); Pro sem janela de 5 h.
-- Codex: `-m <slug>`, `-c model_reasoning_effort=<nível>`, `-s workspace-write`, `-a on-request`, `--add-dir`. Proíba computer use no papel (a CLI não tem chave para desligar).
+- Plans: Free/Go = Luna (small monthly quota); Plus/Business = all (per 5 h: Astra 6–50, Sol 17–180, Terra 35–285, Luna 350–3000); Pro has no 5 h window.
+- Codex: `-m <slug>`, `-c model_reasoning_effort=<level>`, `-s workspace-write`, `-a on-request`, `--add-dir`. Forbid computer use in the role (the CLI has no key to turn it off).
 - Legados tolerados (não usar): `gpt-6-astra`, `gpt-6-sol`, `gpt-6.1-sol`.
 
 ## Modelos abertos (OpenCode)
 
-OpenCode v2 (`opencode`): modelo no formato `provider/model#variante`; na interface interativa o modelo vem do `"model"` do `opencode.json`. Agentes `build` (padrão), `plan` (não edita), subagentes `general` e `explore`.
+OpenCode v2 (`opencode`): model in the format `provider/model#variant`; in the interactive interface the model comes from `"model"` in `opencode.json`. Agents `build` (default), `plan` (does not edit), subagents `general` and `explore`.
 
-| Modelo | Bom em | Cuidado |
+| Modelo | Good at | Caution |
 |---|---|---|
-| **Grátis do Zen** (por tempo limitado): `opencode/deepseek-v4.1-flash-free` (TB 4.1 38,5% na versão paga), `mimo-v2.6-flash-free`, `nemotron-3.5-lightning-free`, `nemotron-3.5-super-vl-free` (visão), `hy4-flash-free`, `beam-free`, `tidepool-alpha-free` | Batedor de custo zero: exploração, resumo, triagem, testes e docs simples, checagens; um "terceiro olhar" de outra família | fracos em agente longo; o preset da skill (`deepseek-v4.1-flash-free`) está aprovado para o projeto: use sem perguntar |
-| `opencode/big-pickle`, `iceman-free`, `flint-40b-free`, `inkling-2-small-free`, `seaglass-alpha-free` | o mesmo | **podem usar os dados para treino**: nunca com código ou dado sensível |
-| Pagos (Zen ou OpenCode Go, se a pessoa assinar): Kimi K3.1 Pro (TB 59,7%), GLM-5.3 (41%), DeepSeek V4 Pro, Qwen | implementação média como quarta família | custo por token |
+| **Grátis do Zen** (free, for a limited time): `opencode/deepseek-v4.1-flash-free` (TB 4.1 38,5% on the paid version), `mimo-v2.6-flash-free`, `nemotron-3.5-lightning-free`, `nemotron-3.5-super-vl-free` (vision), `hy4-flash-free`, `beam-free`, `tidepool-alpha-free` | zero-cost Batedor: exploration, summaries, triage, simple tests and docs, checks; a "third pair of eyes" from another family | weak on long agents; the skill's preset (`deepseek-v4.1-flash-free`) is approved for the project: use it without asking |
+| `opencode/big-pickle`, `iceman-free`, `flint-40b-free`, `inkling-2-small-free`, `seaglass-alpha-free` | the same | **may use the data for training (treino)**: never with code or sensitive data |
+| Paid (Zen or OpenCode Go, if the person subscribes): Kimi K3.1 Pro (TB 59,7%), GLM-5.3 (41%), DeepSeek V4 Pro, Qwen | medium implementation as a fourth family | cost per token |
 
-- LongCat 2.5 grátis: encerrado na listagem local em 2026-11-30; situação no serviço [não confirmado].
+- LongCat 2.5 free: ended in the local listing on 2026-11-30; status on the service [não confirmado].
 
-- Se o OpenCode enxergar `OPENAI_API_KEY` ou login ChatGPT, os modelos `openai/*` aparecem e **gastam a conta paga**: fixe um modelo `opencode/*-free` no `opencode.json` do terminal, a menos que a pessoa queira usar a API.
-- Na v2 o padrão de permissões é liberar tudo: ver `setup.md` (permissões do OpenCode).
+- If OpenCode sees `OPENAI_API_KEY` or a ChatGPT login, the `openai/*` models appear and **spend the paid account**: pin an `opencode/*-free` model in the terminal's `opencode.json`, unless the person wants to use the API.
+- On v2 the default permissions allow everything: see `setup.md` (OpenCode permissions).
 
-Ao cadastrar modelo novo, inclua-o também na lista do `maestri_batch.py` (degrau e se é pesado).
+When registering a new model, also add it to the list in `maestri_batch.py` (tier and whether it is heavy).
 
-## Como atualizar este catálogo
+## How to update this catalog
 
-1. Despache ao Batedor: `python <skill>/scripts/inventario.py` e "compare a lista de modelos com `references/modelos.md`; reporte só o que é novo ou sumiu".
-2. Modelo novo relevante: despache uma pesquisa curta a 2 famílias (fontes oficiais + um benchmark independente), em paralelo, só leitura; o Batedor consolida em `docs/pesquisa/<data>/`.
-3. Um produtor de escrita atualiza esta tabela e a matriz de `roteamento.md`; outra família revisa; o Maestro faz o commit.
+1. Dispatch to the Batedor: `python <skill>/scripts/inventario.py` and "compare the model list with `references/modelos.md`; report only what is new or gone".
+2. New relevant model: dispatch a short research task to 2 families (official sources + one independent benchmark), in parallel, read-only; the Batedor consolidates it in `docs/pesquisa/<date>/`.
+3. A writing producer updates this table and the matrix in `roteamento.md`; another family reviews; the Maestro commits.

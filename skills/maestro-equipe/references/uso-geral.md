@@ -1,34 +1,34 @@
-# Uso geral: trabalho que não é código
+# General Use: Non-Code Work
 
-Para documento, pesquisa, dados pessoais, entrega ao usuário e design. O ciclo (planejar, despachar, validar, revisar por outra família, integrar) é o mesmo de `fluxos.md`; muda a evidência. Em trabalho que não é código, as regras de estado, `Tamanho:` e integração deste arquivo substituem as do ciclo do `SKILL.md`.
+For documents, research, personal data, user-facing deliverables, and design. The cycle (plan, dispatch, validate, cross-family review, integrate) matches `fluxos.md`; only the evidence changes. For non-code work, the state, `Tamanho:`, and integration rules in this file replace the code-specific ones in `SKILL.md`.
 
-## 1. Como o ciclo se traduz
+## 1. How the cycle translates
 
-| Em código | Fora de código |
+| In code | Non-code |
 |---|---|
-| Estado por `git status`/`diff` | Lista de arquivos da pasta de entrega (`ls` com data e tamanho) e `maestri list` |
-| `Tamanho:` P/M/G por arquivos e linhas | **P** = 1 entregável curto (até 1 página, 1 slide, 1 seção). **M** = até ~5 páginas/slides ou 2–3 peças. **G** = acima disso: quebre em entregas P/M |
-| Validação = teste | Checagem de **fonte** (cada fato rastreável), **estilo** (guia do usuário) e **formato** (tamanho, export, abre sem erro) |
-| Integrar = commit | Entregar = arquivo na pasta de entrega + nota de entrega; o usuário decide o uso |
-| Revisão de diff | Revisão do texto/peça contra o brief e as fontes, por outra família |
+| State via `git status`/`diff` | Delivery folder file listing (`ls` with date and size) and `maestri list` |
+| `Tamanho:` P/M/G by files and lines | **P** = 1 short deliverable (up to 1 page, 1 slide, 1 section). **M** = up to ~5 pages/slides or 2–3 pieces. **G** = above that: split into P/M deliverables |
+| Validation = test | Check **source** (every fact traceable), **style** (user guide), and **format** (length, export, opens cleanly) |
+| Integrate = commit | Deliver = file in the delivery folder + delivery note; the user decides how to use it |
+| Diff review | Review of the text/piece against the brief and sources, by another model family |
 
-Evidência bruta continua obrigatória: comando de checagem e saída, ou URL + HTTP + trecho.
+Raw evidence remains mandatory: check command and output, or URL + HTTP code + literal excerpt.
 
-## 2. Fluxo por tipo
+## 2. Flow by work type
 
-| Tipo | Brief e fluxo | Aceite |
+| Type | Brief and flow | Acceptance |
 |---|---|---|
-| **Documento para terceiros** | Brief com público, tom, tamanho, formato e fatos obrigatórios. Guia de estilo do usuário: extraia das reclamações e correções dele (palavras proibidas, ritmo, o que soou artificial) e cole no brief. Autor → revisão de fonte e estilo por outra família | Fatos batem com a fonte; estilo sem as marcas vetadas; formato e tamanho conferidos |
-| **Pesquisa com fontes** | Coleta em famílias diferentes (visões distintas); consolidado em tabela `URL / HTTP / trecho literal / data` | Sem prova não entra no consolidado; fonte primária preferida; conflito entre fontes vai ao usuário |
-| **Dados pessoais** | Minimizar: só o que a peça usa. Nunca em modelo grátis; não colar no relatório nem no despacho (passe o caminho do arquivo). Entrega e rascunhos em `.maestri/entregas/` | Relatório sem dado pessoal; arquivos sensíveis listados para o usuário apagar |
-| **Entrega para o usuário avaliar** | Nota de entrega junto ao arquivo: o que abrir, como avaliar, o que está pendente | Usuário abre e avalia sem ler o relatório técnico |
-| **Design/visual** | Brief com formato, dimensões, paleta, tipografia, referências e export | QA por imagem ou PDF renderizado (confere medidas, contraste, texto cortado), não por leitura do código |
+| **Document for third parties** | Brief with audience, tone, length, format, and required facts. User style guide: extract from their complaints and edits (forbidden words, pacing, what sounded artificial) and paste into the brief. Author → cross-family source and style review | Facts match sources; style free of banned phrasing; format and length checked |
+| **Research with sources** | Collect across different families (distinct perspectives); consolidate in a `URL / HTTP / literal excerpt / date` table | Nothing enters the consolidation without proof; primary source preferred; source conflicts go to the user |
+| **Personal data** | Minimize: only what the piece uses. Never send to any free model; never paste into reports or dispatches (pass file paths instead). Deliverables and drafts stay in `.maestri/entregas/` | Report contains no personal data; sensitive files listed for the user to delete |
+| **Deliverable for user review** | Delivery note alongside the file: what to open, how to evaluate, what is pending | User opens and evaluates without reading the technical report |
+| **Design/visual** | Brief with format, dimensions, palette, typography, references, and export | QA via rendered image or PDF (check dimensions, contrast, clipped text), not by reading source code |
 
-## 3. Mini-exemplo: texto de currículo para um portal
+## 3. Mini-example: resume bio text for a portal
 
-1. Maestro lê o pedido e despacha a produtores a extração de fatos e do guia de estilo a partir do arquivo do usuário (passado por caminho para `.maestri/contexto/`).
-2. Produtores extraem os fatos e o guia de estilo das reclamações do usuário (ex.: sem frases genéricas, verbos concretos, números onde houver).
-3. Produção em até 3 famílias: cada autor (ex.: Gemini, GPT ou Claude) entrega sua versão identificada por autor/fonte em `.maestri/entregas/` (`Tamanho: P`, 1 seção cada).
-4. Cada versão recebe revisão de fonte e estilo por família diferente da do seu autor (revisão cruzada entre as famílias disponíveis, sem supor uma quarta família).
-5. Maestro apenas decide o que escolher ou fundir e despacha a um produtor a consolidação, a gravação da versão final e a nota de entrega (onde abrir, como avaliar).
-6. Relatórios citam só caminhos; nenhum dado pessoal vai ao despacho ou ao relatório.
+1. Maestro reads the request and dispatches producers to extract facts and the style guide from the user's file (passed by path into `.maestri/contexto/`).
+2. Producers extract facts and the style guide from the user's complaints (e.g., no generic filler, concrete verbs, numbers where available).
+3. Drafting across up to 3 families: each author (e.g., Gemini, GPT, or Claude) delivers its version tagged by author/source in `.maestri/entregas/` (`Tamanho: P`, 1 section each).
+4. Each draft receives a source and style review from a family different from its author (cross-family review across available families, without assuming a fourth family).
+5. Maestro only decides what to pick or merge and dispatches a producer to consolidate, write the final version, and prepare the delivery note (where to open, how to evaluate).
+6. Reports cite paths only; no personal data goes into any dispatch or report.

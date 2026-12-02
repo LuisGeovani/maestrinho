@@ -1,8 +1,8 @@
-# Modelos de documentos e notas
+# Document and Note Templates
 
-## Formação (`.maestri/equipe.md`; o Maestro escreve ao recrutar e relê em toda sessão)
+## Team roster (`.maestri/equipe.md`; written by the Maestro on recruitment and reread every session)
 
-O `maestri list` não mostra o modelo, e no Claude Code o modelo só aparece no banner do topo, que some depois que o terminal trabalha. Por isso a formação fica anotada:
+`maestri list` does not show the model, and in Claude Code the model only appears in the top banner, which disappears once the terminal starts working. Keep the roster recorded here:
 
 ```
 | Terminal | Ferramenta | Modelo | Conta | Família | Perfis |
@@ -12,161 +12,161 @@ O `maestri list` não mostra o modelo, e no Claude Code o modelo só aparece no 
 | Musgo | OpenCode | deepseek-v4.1-flash-free | grátis | aberto | Batedor (não sensível) |
 ```
 
-Atualize a linha ao mudar modelo, ferramenta, conta ou perfis. Uma coluna `effort atual` é opcional e informativa; o Maestro decide o effort em `Roteamento:` a cada despacho. O custo do par é calculado para a tarefa (`modelos.md`), não é atributo da formação.
+Update the row whenever model, tool, account, or profiles change. An `effort atual` column is optional and informational; the Maestro sets effort in `Roteamento:` on each dispatch. Pair cost is calculated per task (`modelos.md`), not as a roster attribute.
 
-## Quadro da rodada (nota do Maestri, fichário "Rodadas"; só o Maestro escreve)
+## Round board (Maestri note, `"Rodadas"` stack; Maestro-only)
 
 ```
-QUADRO Rodada NN (só o Maestro escreve aqui)
-Legenda: N0-N4 | status: a fazer > fazendo > revisão > aprovado | revisor sempre de outra família
-Cota no início: <saída curta do cotas.py>
+QUADRO Rodada NN (Maestro-only)
+Legenda: N0-N4 | status: a fazer > fazendo > revisão > aprovado | reviewer always from another family
+Cota no início: <short cotas.py output>
 
-[RNN-T1] N? · <título>
-  Autor: <terminal> (<modelo, effort>) · Tamanho: <P|M> (G = quebrar) · Custo: <n> · Revisor: <terminal> (<família>) · Testes: <terminal ou —>
-  Pastas: <pastas> · Migração reservada: <V? ou —> · Risco: <segurança/dinheiro/dado pessoal ou —>
+[RNN-T1] N? · <title>
+  Autor: <terminal> (<model, effort>) · Tamanho: <P|M> (G = split) · Custo: <n> · Revisor: <terminal> (<family>) · Testes: <terminal or —>
+  Pastas: <folders> · Migração reservada: <V? or —> · Risco: <security/money/personal data or —>
   Status: a fazer · Relatório: .maestri/relatorios/RNN-T1.md
-  Pronto quando: <critério verificável>
+  Pronto quando: <verifiable criterion>
 ```
 
-## Pendências de retomada (`.maestri/quadro/pendencias.md`; só o Maestro escreve)
+## Open items for resuming work (`.maestri/quadro/pendencias.md`; Maestro-only)
 
-Complementa o quadro da rodada: mantenha até 30 linhas, sobrescrevendo ao fim de cada rodada e ao encerrar, sem histórico. O hook de início injeta o conteúdo para retomar o trabalho; limita a 40 linhas e 3000 caracteres e avisa quando corta. Use as quatro seções, com itens curtos:
+Complements the round board: keep to 30 lines or fewer, overwriting at the end of each round and on closeout, without accumulating history. The SessionStart hook injects this content to resume work; it truncates at 40 lines or 3000 characters and warns when truncated. Use these four sections with short items:
 
 ```markdown
 ## Em andamento
-- <rodada> · <ID> · <terminal> · <o que espera>
+- <round> · <ID> · <terminal> · <what is pending>
 ## Revisar/integrar
-- <ID> · <próximo passo>
+- <ID> · <next step>
 ## Decisão do usuário
-- <pergunta curta>
+- <short question>
 ## Próximo
-- <1–3 itens>
+- <1–3 items>
 ```
 
-## Despacho (`.maestri/despachos/<rodada>.md`, molde PACIF — `prompts.md` §0)
+## Dispatch (`.maestri/despachos/<round>.md`, PACIF template — `prompts.md` §0)
 
 ```markdown
 ### <Terminal> | <ID>
-Tamanho: <P|M|G> (G só com linha `Indivisível: <motivo>` em consulta/auditoria indivisível; G de implementação: quebrar)
-Leitura ampla: <opcional — quando lê muito mas altera pouco>
-Roteamento: <modelo> <effort> | custo <n> | <mínimo apto | descartado: <par mais barato> porque <motivo>>
+Tamanho: <P|M|G> (G only with `Indivisível: <reason>` on indivisible query/audit; G implementation: split)
+Leitura ampla: <optional — when reading broadly but editing little>
+Roteamento: <model> <effort> | custo <n> | <mínimo apto | descartado: <cheaper pair> porque <reason>>
 
-Papel e limites: <perfil>, N<0-4>, <EDIÇÃO | SOMENTE LEITURA>. Raiz: <RAIZ> (branch <b>). Leitura: <arquivos/pastas>. Escrita: <arquivos/pastas | só o relatório>. Permissões: <por operação, ex.: git só diff; rodar suíte>.
-Ação: <verbo + entrega concreta>.
-Contexto: <insumos acessíveis, fatos confirmados, decisões anteriores>.
-Intenção: <quem usa a entrega e qual decisão toma>.
-Formato: <esquema, limite de linhas; em revisão: VEREDITO e orçamento de achados>.
-Aceite e prova: <critério → resultado esperado → prova bruta>. Se faltar <insumo>, <plano B>.
+Papel e limites: <profile>, N<0-4>, <EDIT | READ-ONLY>. Root: <RAIZ> (branch <b>). Read: <files/folders>. Write: <files/folders | report only>. Permissions: <per operation, e.g. git diff only; run suite>.
+Ação: <verb + concrete deliverable>.
+Contexto: <accessible inputs, confirmed facts, prior decisions>.
+Intenção: <who uses the deliverable and what decision it unblocks>.
+Formato: <schema, line limit; in review: VEREDITO and findings budget>.
+Aceite e prova: <criterion → expected result → raw proof>. If <input> is missing, <fallback plan>.
 ```
 
-## Rodada (`docs/rodadas/RNN.md`, escrita por um Batedor a mando do Maestro)
+## Round log (`docs/rodadas/RNN.md`, written by a scout on the Maestro's behalf)
 
 ```markdown
-# Rodada NN — <objetivo em uma linha>
+# Rodada NN — <one-line goal>
 
-**Cota no início:** <cotas.py resumido>
-**Donos de arquivos compartilhados:** `package.json` → <terminal> · rotas → <terminal> · tema → <terminal> · `docs/contratos/` → <terminal>
+**Cota no início:** <summarized cotas.py>
+**Shared file owners:** `package.json` → <terminal> · routes → <terminal> · theme → <terminal> · `docs/contratos/` → <terminal>
 **Migrações reservadas:** V<n> → RNN-T<x>
 
 ## Tarefas
 
-### RNN-T1 · N<0-4> · <título>
-- **Autor:** <terminal> · **Tamanho:** <P|M|G> (G só com linha `Indivisível: <motivo>` em consulta/auditoria indivisível; G de implementação: quebrar; leitura ampla à parte) · **Roteamento:** `<modelo> <effort> | custo <n> | <mínimo apto | descartado: <par mais barato> porque <motivo>>` · **Revisor:** <outra família> · **Testes:** <terminal ou —>
-- **Leitura:** <arquivos/pastas> · **Escrita:** <arquivos/pastas> · **Permissões:** <por operação> · **Floor:** <nome ou —> · **Risco:** <—>
-- **Ação e intenção:** <entrega concreta e decisão que destrava>
-- **Aceite e prova:** <critério verificável + evidência; UI inclui portal em 390x844 e 1280>
+### RNN-T1 · N<0-4> · <title>
+- **Autor:** <terminal> · **Tamanho:** <P|M|G> (G only with `Indivisível: <reason>` on indivisible query/audit; G implementation: split; broad reading separate) · **Roteamento:** `<model> <effort> | custo <n> | <mínimo apto | descartado: <cheaper pair> porque <reason>>` · **Revisor:** <other family> · **Testes:** <terminal or —>
+- **Leitura:** <files/folders> · **Escrita:** <files/folders> · **Permissões:** <per operation> · **Floor:** <name or —> · **Risco:** <—>
+- **Ação e intenção:** <concrete deliverable and decision unblocked>
+- **Aceite e prova:** <verifiable criterion + evidence; UI includes portal at 390x844 and 1280>
 
-## Conselho (só em N4)
-Pergunta, visões por família, síntese do Maestro, decisão do usuário (vira ADR).
+## Conselho (N4 only)
+Question, per-family views, Maestro synthesis, user decision (becomes ADR).
 
 ## Resultado
-Status de cada tarefa, ajustes, VISÃO registrada, commits.
-- **Aceite de primeira (por nível N0–N4):** `Aceite de primeira: X/Y tarefas aprovadas na 1ª revisão; custo estimado total (inclui correções) por tarefa aceita` (separado por nível; listar pendentes à parte).
+Status of each task, adjustments, recorded VISÃO, commits.
+- **First-pass acceptance (by level N0–N4):** `Aceite de primeira: X/Y tarefas aprovadas na 1ª revisão; estimated total cost (including fixes) per accepted task` (broken down by level; list pending items separately).
 ```
 
-## Relatório do produtor (`.maestri/relatorios/<ID>.md`)
+## Producer report (`.maestri/relatorios/<ID>.md`)
 
 ```
 TAREFA: <ID>
 STATUS: pronto | parcial | bloqueado
-VEREDITO: aprovado | aprovado com ajustes | reprovado (só em revisão)
-ARQUIVOS: <criados ou alterados>
-VALIDAÇÃO: <comandos rodados e resultado>
-PENDÊNCIAS: <o que ficou de fora ou precisa de decisão>
-VISÃO: <opcional: discordância ou risco real>
-CONVERSAS: <n perguntas> em .maestri/conversas/<ID>.md | nenhuma    (opcional; só quando o despacho autorizou `Canais:`/`Ciclo direto:`)
+VEREDITO: aprovado | aprovado com ajustes | reprovado (review only)
+ARQUIVOS: <created or modified>
+VALIDACAO: <commands run and output>
+PENDENCIAS: <what remains or needs a decision>
+VISAO: <optional: disagreement or real risk>
+CONVERSAS: <n perguntas> em .maestri/conversas/<ID>.md | nenhuma    (optional; only when dispatch authorized `Canais:`/`Ciclo direto:`)
 ```
 
-## Conversa entre produtores (`.maestri/conversas/<ID>.md`)
+## Producer-to-producer conversation (`.maestri/conversas/<ID>.md`)
 
-Só existe com canal autorizado (`comunicacao.md` §9). Texto curto, só leitura: a resposta não muda escopo nem contrato. Um bloco por mensagem, numerado; o par responde no mesmo arquivo.
+Only exists with an authorized channel (`comunicacao.md` §9). Short text, read-only: replies never change scope or contracts. One numbered block per message; the peer replies in the same file.
 
 ```
-## PERGUNTA 1 | <de> -> <para> | <hora>
-<pergunta objetiva, com o caminho ou trecho em dúvida>
+## PERGUNTA 1 | <from> -> <to> | <time>
+<focused question with the path or snippet in doubt>
 
-## RESPOSTA 1 | <para> | <hora>
-<resposta curta; cite arquivo:linha ou contrato>
+## RESPOSTA 1 | <to> | <time>
+<short answer; cite file:line or contract>
 ```
 
-## Contexto do Batedor (`.maestri/contexto/<ID>.md`, até ~40 linhas)
+## Scout context (`.maestri/contexto/<ID>.md`, up to ~40 lines)
 
 ```
 CONTEXTO <ID>
-Arquivos envolvidos: <caminho: papel em 1 linha>
-Contratos e tipos: <onde estão>
-Comandos: build <...> · teste <...> · lint <...>
+Arquivos envolvidos: <path: 1-line role>
+Contratos e tipos: <where they live>
+Comandos: build <...> · test <...> · lint <...>
 Fatos confirmados: <...>
 Riscos e dúvidas: <...>
 ```
 
-## Pacote de retomada (`.maestri/contexto/<ID>-retomada.md`, ≤ 15 linhas)
+## Handoff packet (`.maestri/contexto/<ID>-retomada.md`, ≤ 15 lines)
 
-Regra: o Maestro gera o pacote ao trocar/reiniciar terminal ou ao continuar um parcial; o produtor novo lê só o pacote e os arquivos citados.
+Rule: the Maestro writes the package when switching/restarting a terminal or continuing a `parcial` task; the new producer reads only the package and the cited files.
 
 ```
 RETOMADA <ID>
-Despacho de origem: .maestri/despachos/<rodada>.md (<ID>)
-Última etapa confirmada: <etapa> · Evidência: <comando/saída ou relatório>
-Arquivos tocados: <caminho: alteração em 1 linha>
-Pendência: <o que falta>
-Próximo passo autorizado: <ação/comando permitido e escopo>
+Despacho de origem: .maestri/despachos/<round>.md (<ID>)
+Última etapa confirmada: <step> · Evidência: <command/output or report>
+Arquivos tocados: <path: 1-line change>
+Pendência: <what remains>
+Próximo passo autorizado: <allowed action/command and scope>
 ```
 
-## Lições por recorrência (`.maestri/contexto/licoes.md`)
+## Lessons from recurrence (`.maestri/contexto/licoes.md`)
 
-Quando o mesmo erro aparecer em 2 tarefas, registre em 1 linha cada (gatilho, correção e IDs); o despacho cita **só a lição aplicável**.
+When the same mistake occurs in 2 tasks, record it in 1 line (trigger, fix, and IDs); the dispatch cites **only the applicable lesson**.
 
 ```markdown
-- [Gatilho: papel exige leitura obrigatória de AGENTS.md] → Correção: marcar AGENTS.md/CLAUDE.md/GEMINI.md como opcionais no papel para não bloquear produtores (IDs: sessão atual).
-- [Gatilho: rodapé do despacho contradiz o corpo sobre escrita/entrega] → Correção: validar coerência entre corpo e rodapé antes do envio (IDs: MKT-T3).
-- [Gatilho: despacho pede ao revisor prova que só o Maestro pode coletar] → Correção: o Maestro coleta e fornece o insumo no despacho antes da revisão (IDs: sessão atual).
+- [Trigger: role requires mandatory read of AGENTS.md] → Fix: mark AGENTS.md/CLAUDE.md/GEMINI.md optional in the role so producers are not blocked (IDs: current session).
+- [Trigger: dispatch footer contradicts body on write/delivery] → Fix: check body-vs-footer consistency before sending (IDs: MKT-T3).
+- [Trigger: dispatch asks reviewer for proof only the Maestro can collect] → Fix: Maestro collects and provides the input in the dispatch before review (IDs: current session).
 ```
 
 ## `docs/contratos/README.md`
 
 ```markdown
-# Contratos
-Fixados antes de trabalho em paralelo; ninguém muda sem passar pelo dono da rodada.
-- API: rotas, métodos, DTOs, códigos de erro (`<recurso>.md` ou `openapi.yaml`).
-- Tipos do front (`*.ts`) e mocks (`*.mock.json`).
-- Tabela de casos (N3): entrada → resultado esperado, base dos testes de terceiro.
+# Contracts
+Frozen before parallel work; no one edits without going through the round owner.
+- API: routes, methods, DTOs, error codes (`<resource>.md` or `openapi.yaml`).
+- Front-end types (`*.ts`) and mocks (`*.mock.json`).
+- Test-case table (N3): input → expected output, basis for third-party tests.
 ```
 
-## Linhas para os docs de agentes do projeto
+## Lines for project agent docs
 
-`AGENTS.md` (todos os produtores leem):
+`AGENTS.md` (read by all producers):
 ```
-- Não faça commit, push nem troca de branch; o git é do Maestro.
-- Cada tarefa vem com ID, nível (N0–N4) e escopo; quem revisa é de outra família de modelo.
-- Ao terminar, grave o relatório em .maestri/relatorios/<ID>.md e avise o Maestro com o comando curto do despacho.
-- Arquivos compartilhados têm um dono por rodada: não edite os que não são seus.
-```
-
-`CLAUDE.md` (lido pelo Maestro e pelos produtores Claude):
-```
-- O Maestro só coordena (skill maestro-equipe): não edita arquivos do projeto, não lê código, não pesquisa, não roda build ou teste e não usa subagentes internos; todo trabalho vai para os terminais do Maestri.
-- Commits só no nome do usuário: sem Co-Authored-By e sem rodapé de PR.
+- Never run git commit, push, or branch switches; git belongs to the Maestro.
+- Every task comes with an ID, level (N0–N4), and scope; review is done by a different model family.
+- On completion, write the report to .maestri/relatorios/<ID>.md and notify the Maestro with the short command from the dispatch.
+- Shared files have one owner per round: do not edit files that are not yours.
 ```
 
-`.gitignore`: inclua `.maestri/` (papéis gerados, despachos, relatórios, contexto).
+`CLAUDE.md` (read by the Maestro and Claude producers):
+```
+- The Maestro only coordinates (skill maestro-equipe): never edits project files, reads code, searches, runs builds/tests, or spawns internal subagents; all work goes to Maestri terminals.
+- Commits in the user's name only: no Co-Authored-By and no PR footer.
+```
+
+`.gitignore`: include `.maestri/` (generated roles, dispatches, reports, context).
