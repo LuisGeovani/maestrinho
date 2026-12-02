@@ -1,169 +1,169 @@
-# Setup da equipe no Maestri
+# Team Setup in Maestri
 
-Confirme cada bloco com o usuário antes de executar (presets, papéis, recrutamento e qualquer configuração global). `<SKILL>` é a pasta desta skill; `<RAIZ>`, o caminho absoluto do projeto. Testado em 2026-11-18 (Windows 11, Maestri e80f02c7, Claude Code 2.1.328, agy 1.5.12, Codex 0.170.0, OpenCode 2.3.2): `docs/testes/` do repositório da skill.
+Confirm each block with the user before running (presets, roles, recruitment, and any global configuration). `<SKILL>` is this skill's folder; `<RAIZ>`, the project's absolute path. Tested on 2026-11-18 (Windows 11, Maestri e80f02c7, Claude Code 2.1.328, agy 1.5.12, Codex 0.170.0, OpenCode 2.3.2): `docs/testes/` in the skill repository.
 
-## 1. Inventário (sempre primeiro)
+## 1. Inventory (always first)
 
 ```
-python <SKILL>/scripts/inventario.py      # CLIs, modelos disponíveis, seu nome no Maestri, cotas
-maestri list                              # quem já está conectado (não recrute de novo quem existe)
-maestri preset list                       # presets (comando de Maestro)
-maestri role list                         # papéis do workspace
+python <SKILL>/scripts/inventario.py      # CLIs, available models, your name in Maestri, quotas
+maestri list                              # who is already connected (do not re-recruit existing)
+maestri preset list                       # presets (Maestro command)
+maestri role list                         # workspace roles
 ```
 
-Comandos de Maestro (`preset`, `role`, `recruit`...) respondendo "This terminal is not the Maestro": o modo Maestro não está ligado **neste** terminal. Peça ao usuário para ligar a opção Maestro no terminal certo do canvas; a mudança pode levar alguns segundos para valer.
+Maestro commands (`preset`, `role`, `recruit`...) returning "This terminal is not the Maestro": Maestro mode is not enabled on **this** terminal. Ask the user to turn on the Maestro option on the right terminal in the canvas; the change may take a few seconds to take effect.
 
-Planos e cotas vêm do `inventario.py` e do `cotas.py`: não pergunte. Pergunte só o que não dá para descobrir e muda o trabalho, como regras de git de um repositório compartilhado (branch protegida, quem faz push). Modelos grátis que treinam com os dados (Big Pickle, Iceman, Flint, Inkling) ficam fora da equipe; os demais presets da skill estão aprovados.
+Plans and quotas come from `inventario.py` and `cotas.py`: do not ask. Ask only what cannot be discovered and changes the work, such as git rules of a shared repository (protected branch, who pushes). Free models that train on data (Big Pickle, Iceman, Flint, Inkling) stay out of the team; the other skill presets are approved.
 
-### Graphify: instalação e grafo local
+### Graphify: installation and local graph
 
-Faça backup das configurações e instruções existentes antes de instalar ou registrar integrações. Fixe a versão: `uv tool install graphifyy==0.9.123`; sem uv, `python -m pip install --user graphifyy==0.9.123`. Registre cada cliente com `graphify install --platform claude`, `graphify install --platform codex` e `graphify install --platform opencode`; no Antigravity use `graphify antigravity install`, que também cria arquivos em `.agents/` no projeto.
+Back up existing configs and instructions before installing or registering integrations. Pin the version: `uv tool install graphifyy==0.9.123`; without uv, `python -m pip install --user graphifyy==0.9.123`. Register each client with `graphify install --platform claude`, `graphify install --platform codex`, and `graphify install --platform opencode`; in Antigravity use `graphify antigravity install`, which also creates files in `.agents/` in the project.
 
-**PATH no Windows:** descubra a pasta Scripts com `python -c "import sysconfig;print(sysconfig.get_path('scripts','nt_user'))"` e faça backup de `[Environment]::GetEnvironmentVariable('Path','User')` em `.maestri/backup-path/path-usuario-<AAAAMMDD-HHMM>.txt`. Se a pasta não estiver no Path do usuário, acrescente-a com `[Environment]::SetEnvironmentVariable('Path', $atual + ';' + $scripts, 'User')`; nunca use `setx`, que trunca em 1024 caracteres. Reabra o Maestri para os terminais herdarem o PATH; enquanto isso, use `python -m graphify`.
+**PATH on Windows:** find the Scripts folder with `python -c "import sysconfig;print(sysconfig.get_path('scripts','nt_user'))"` and back up `[Environment]::GetEnvironmentVariable('Path','User')` in `.maestri/backup-path/path-usuario-<AAAAMMDD-HHMM>.txt`. If the folder is not in the user Path, append it with `[Environment]::SetEnvironmentVariable('Path', $atual + ';' + $scripts, 'User')`; never use `setx`, which truncates at 1024 characters. Reopen Maestri so terminals inherit the PATH; meanwhile, use `python -m graphify`.
 
-Na raiz, para gerar ou atualizar somente código local, rode `graphify extract . --code-only` (AST local, sem chave de API; sem extração semântica) e depois `graphify cluster-only . --no-label` para gerar `graphify-out/graph.json` e `graphify-out/GRAPH_REPORT.md`. Não use extração semântica: ela pode enviar conteúdo ao modelo. Inclua `graphify-out/` no `.gitignore`. Após cada rodada com código integrado, despache ao Batedor a atualização por esses comandos; se o grafo faltar ou estiver desatualizado, registre a limitação e atualize antes de confiar nele.
+At root, to build or update local code only, run `graphify extract . --code-only` (local AST, no API key; no semantic extraction) and then `graphify cluster-only . --no-label` to generate `graphify-out/graph.json` and `graphify-out/GRAPH_REPORT.md`. Do not use semantic extraction: it may send content to the model. Add `graphify-out/` to `.gitignore`. After each round with integrated code, dispatch the update via these commands to the Batedor; if the graph is missing or stale, log the limitation and update before relying on it.
 
-## 2. Presets e formação
+## 2. Presets and formation
 
-Presets são globais: use um preset básico por ferramenta, sem caminho de projeto e sem definir modelo ou nível de raciocínio como padrão. Com papel, `--add-dir ../../..` aponta para a raiz do projeto; no Codex preserve as variáveis `MAESTRI_*` da seção 6. Não crie combinações de modelo e nível como presets.
+Presets are global: use one basic preset per tool, without a project path and without setting a model or reasoning level as default. With a role, `--add-dir ../../..` points to the project root; in Codex preserve the `MAESTRI_*` variables from section 6. Do not create model-and-level combinations as presets.
 
-Terminal = modelo + ferramenta + conta. Anote em `.maestri/equipe.md` modelo, ferramenta, conta, família e perfis (`documentos.md`). O Maestro escolhe o effort de cada tarefa em `Roteamento:`; o batch o ajusta antes do envio e confere o rodapé (`roteamento.md` §3). Em tarefa em andamento, mudar o valor exige correção `-C1` com o novo effort.
+Terminal = model + tool + account. Record model, tool, account, family, and profiles in `.maestri/equipe.md` (`documentos.md`). Maestro chooses each task's effort in `Roteamento:`; the batch adjusts it before sending and checks the footer (`roteamento.md` §3). For an in-progress task, changing the value requires a `-C1` fix with the new effort.
 
-Forme a equipe com os modelos aptos dos planos disponíveis e OpenCode grátis; mantenha outra família qualificada para revisão. Escolha modelos pesados para N3 de risco, Conselho, escalada ou MCP Lazy conforme `roteamento.md`. Na família Claude, Sonnet e Opus rodam primeiro no Antigravity se houver cota; Haiku e recursos exclusivos vão ao Claude Code. Se Antigravity estiver indisponível, mantenha no máximo um produtor Claude Code generalista; volte ao Antigravity no reset. Se faltar família qualificada para revisão, avise e registre pendência.
+Form the team with fit models from available plans and free OpenCode; keep another qualified family for review. Choose heavy models for N3 de risco, Conselho, escalada, or MCP Lazy per `roteamento.md`. In the Claude family, Sonnet and Opus run first in Antigravity if quota is available; Haiku and exclusive features go to Claude Code. If Antigravity is unavailable, keep at most one generalist Claude Code producer; return to Antigravity on reset. If a qualified review family is missing, warn and log an open item.
 
-Revise a formação a cada sessão, corte duplicação sem trabalho paralelo e mantenha recursos exclusivos registrados em Perfis. Quando mudar o modelo ou a conta, atualize `equipe.md`; reiniciar um terminal exige reenviar seu contexto. Confira IDs disponíveis com `inventario.py` e não use `--dangerously-skip-permissions` nem `--yolo` em produtor.
+Review the formation each session, cut duplication without parallel work, and keep exclusive features recorded under Profiles. When changing model or account, update `equipe.md`; restarting a terminal requires resending its context. Check available IDs with `inventario.py` and do not use `--dangerously-skip-permissions` or `--yolo` on a producer.
 
-## 3. Papéis
+## 3. Roles
 
-Papéis são do workspace atual. Modelos em `papeis.md`. Dois terminais com o **mesmo papel compartilham a mesma pasta de papel**; isso funciona, mas um papel por terminal deixa cada um com sua identidade.
+Roles belong to the current workspace. Templates are in `papeis.md`. Two terminals with the **same role share the same role folder**; this works, but one role per terminal gives each its own identity.
 
-Monte o papel com o script (monta o texto a partir dos blocos de `papeis.md`, sem copiar o texto para o script):
+Build the role with the script (assembles text from the blocks in `papeis.md`, without copying text into the script):
 
 ```
 python <SKILL>/scripts/criar_papel.py "<Nome>" --projeto "<Projeto>" --raiz "<RAIZ>" --modelo "<Modelo>" --familia <Claude|Gemini|GPT|aberto> --perfis "<Batedor,Volume,...>" [--pastas "..."] [--entrega "<pasta>"] [--ferramenta agy|codex|opencode] [--aplicar]
 ```
 
-- Grava `<RAIZ>/.maestri/papeis/<Nome>.md` (UTF-8 sem BOM). Sem `--aplicar`, só grava e mostra o resumo; revise e rode de novo com `--aplicar`.
-- `--aplicar` roda `maestri role create`, ou `maestri role write` se o `role show` achar o papel (só no terminal Maestro). Use em `--perfis` os rótulos dos [perfis de papel](papeis.md). Sem `--pastas`: "as do despacho"; sem `--entrega`: "nenhuma". `--ferramenta` junta o bloco do Antigravity, Codex ou OpenCode.
-- Os campos de caminho (`<RAIZ>`, `--pastas`, `--entrega`) vão com barras normais (o CLI decodifica `\n` e `\t` nos argumentos). Depois do `--aplicar` o script confere com `role show` e avisa (saída 3) se o texto ficou truncado.
+- Writes `<RAIZ>/.maestri/papeis/<Nome>.md` (UTF-8 without BOM). Without `--aplicar`, it only writes and shows the summary; review and run again with `--aplicar`.
+- `--aplicar` runs `maestri role create`, or `maestri role write` if `role show` finds the role (Maestro terminal only). Use the labels from [role profiles](papeis.md) in `--perfis`. Without `--pastas`: "as indicadas em cada despacho"; without `--entrega`: "nenhuma". `--ferramenta` appends the Antigravity, Codex, or OpenCode block.
+- Path fields (`<RAIZ>`, `--pastas`, `--entrega`) use forward slashes (the CLI decodes `\n` and `\t` in arguments). After `--aplicar`, the script checks with `role show` and warns (exit 3) if text was truncated.
 
-À mão (ajustes e papéis fora do padrão):
+By hand (spot tweaks and non-standard roles):
 
 ```
-maestri role create "Nome do papel" "<texto>"
-maestri role write "Nome do papel" "$(cat .maestri/papeis/<arquivo>.md)"   # texto longo, gravado por um produtor
-maestri role show "Nome do papel"
+maestri role create "Role name" "<texto>"
+maestri role write "Role name" "$(cat .maestri/papeis/<arquivo>.md)"   # long text, written by a producer
+maestri role show "Role name"
 ```
 
-Nos papéis Claude Code, `scripts/criar_papel.py` importa o `AGENTS.md` da raiz somente quando ele existe e não há `CLAUDE.md` na raiz; se houver `CLAUDE.md`, ele precisa importar o `AGENTS.md` por conta própria.
-Para papéis existentes, rode `criar_papel.py ... --aplicar` com os mesmos argumentos originais, nome exato do papel e workspace certo; abra uma sessão no papel, aprove o diálogo de importação externa se aparecer e confirme o `AGENTS.md` no contexto (`/context`) antes de contar com a regra.
+In Claude Code roles, `scripts/criar_papel.py` imports root `AGENTS.md` only when it exists and there is no `CLAUDE.md` at root; if `CLAUDE.md` exists, it must import `AGENTS.md` itself.
+For existing roles, run `criar_papel.py ... --aplicar` with the same original arguments, exact role name, and right workspace; open a session in the role, approve the external import dialog if shown, and confirm `AGENTS.md` in context (`/context`) before relying on the rule.
 
-## 4. Recrutar
+## 4. Recruit
 
 ```
 python <SKILL>/scripts/recrutar.py <Nome> --ferramenta <ferramenta> --modelo <modelo> --effort <effort>
 ```
 
-O script usa o preset básico; o valor informado na abertura não define as tarefas posteriores. Depois de recrutar, para cada terminal:
-1. Espere ~15 s e rode `maestri check "<Codinome>"`. Confira: **modelo, effort, conta/plano e pasta** (`.maestri/roles/<id>` deste projeto). Anote a linha do terminal em `.maestri/equipe.md` (`documentos.md`): no Claude Code o modelo só aparece no banner do topo, que some depois do primeiro trabalho, e o `maestri list` não mostra modelo.
-2. **Confiança de pasta** (Antigravity e Codex perguntam na primeira vez em cada pasta de papel; o Claude Code não perguntou): o `maestri_batch.py` aprova sozinho quando a pasta é de papel do Maestri (`.maestri/roles/<id>`) e o "sim" já está destacado; não pergunte ao usuário. Na mão: `maestri ask "<Codinome>" --raw "\r"` e confira com `check` (o retorno do `--raw` pode mostrar a tela antiga). Pasta fora de `.maestri/roles`: não aprove sem olhar.
-3. Avisos no banner (regra inválida, MCP sem autenticação, cota baixa): anote; os de cota viram decisão de roteamento.
-4. Só então o primeiro despacho. Despachar para quem ainda está abrindo perde o Enter ou corta o texto (testado); o `maestri_batch.py` já espera a tela ficar pronta, mas um `maestri ask` direto não espera.
+The script uses the basic preset; the value passed at launch does not define later tasks. After recruiting, for each terminal:
+1. Wait ~15 s and run `maestri check "<Codinome>"`. Check: **model, effort, account/plan, and folder** (`.maestri/roles/<id>` of this project). Record the terminal's row in `.maestri/equipe.md` (`documentos.md`): in Claude Code the model only appears in the top banner, which disappears after the first job, and `maestri list` does not show the model.
+2. **Folder trust** (Antigravity and Codex ask the first time in each role folder; Claude Code did not ask): `maestri_batch.py` approves automatically when the folder is a Maestri role folder (`.maestri/roles/<id>`) and "sim"/"yes" is already highlighted; do not ask the user. Manually: `maestri ask "<Codinome>" --raw "\r"` and confirm with `check` (`--raw` output may show the old screen). Folder outside `.maestri/roles`: do not approve without looking.
+3. Banner warnings (invalid rule, unauthenticated MCP, low quota): note them; quota warnings become routing decisions.
+4. Only then send the first dispatch. Dispatching to a terminal still opening drops Enter or cuts text (tested); `maestri_batch.py` already waits for the screen to be ready, but a direct `maestri ask` does not wait.
 
-Para trocar o agente ou modelo, use `scripts/recrutar.py` com a ferramenta, modelo e effort necessários e atualize a formação. O processo reinicia sem o histórico da ferramenta: reenvie o contexto. Dispense quem ficou ocioso por muito tempo: `maestri dismiss "<Codinome>"` (apaga o nó; para trocar, use `--replace`).
+To switch agent or model, use `scripts/recrutar.py` with the needed tool, model, and effort and update the formation. The process restarts without the tool's history: resend context. Dismiss terminals idle for too long: `maestri dismiss "<Codinome>"` (deletes the node; to swap, use `--replace`).
 
-Não crie band sem o usuário pedir, e não conecte produtores entre si: tudo passa pelo Maestro (exceto conexões feitas pelo batch para `Canais:`/`Ciclo direto:`, `comunicacao.md` §9; o revisor lê o relatório do autor pelo caminho do arquivo).
+Do not create a band unless the user asks, and do not connect producers to each other: everything goes through Maestro (except connections made by the batch for `Canais:`/`Ciclo direto:`, `comunicacao.md` §9; the reviewer reads the author's report by file path).
 
 ## 5. Antigravity (`agy`)
 
-- **Configure com o script, sem perguntar:** `python <SKILL>/scripts/configurar_antigravity.py` (idempotente, faz backup, só muda o que falta; `--checar` só confere; o `inventario.py` já mostra o estado). Ele garante a regra abaixo e o `allowNonWorkspaceAccess`, e remove a regra antiga do nome fixo. É uma regra estreita (só o aviso curto), por isso faz parte do setup padrão; avise o usuário em uma linha.
-- **Regra para o aviso de relatório** em `~/.gemini/antigravity-cli/settings.json`, `permissions.allow`, exatamente:
+- **Configure with the script without asking:** `python <SKILL>/scripts/configurar_antigravity.py` (idempotent, backs up, changes only what is missing; `--checar` only checks; `inventario.py` already shows status). It ensures the rule below and `allowNonWorkspaceAccess`, and removes the old fixed-name rule. It is a narrow rule (only the short notice), so it is part of standard setup; inform the user in one line.
+- **Report notice rule** in `~/.gemini/antigravity-cli/settings.json`, `permissions.allow`, exactly:
 
   ```
   "command(regex:^maestri ask \"[^\"]+\" \"[^\"$`;&|<>]*\"$)"
   ```
 
-  Serve para qualquer nome de Maestro e só aceita o aviso curto: bloqueia encadeamento (`;`, `&&`, `|`), substituição (`$(...)`, crase) e redirecionamento. Não use `(?s)...(\s+.*)?$`: aceitava `maestri ask "X" "y"; outro-comando`. Regra `unsandboxed(...)` não existe (o agy avisa que ignora).
-- A regra só vale para terminais abertos **depois** da mudança: `recruit --replace`.
-- `"allowNonWorkspaceAccess": true` no mesmo arquivo evita pedido de permissão para ler fora da pasta de papel.
-- O papel do Antigravity leva o bloco "Antigravity" de `papeis.md` (se der access denied, rode SOMENTE o comando maestri fora do sandbox).
-- O agy abre em modo `auto` (edições e comandos seguros aprovados). Ao lançar modelo novo, aparece um banner "Introducing …"; ele some sozinho com o primeiro prompt.
-- Skills globais do agy: `~/.gemini/config/skills/` (também lê `~/.gemini/skills/`).
-- **Shell, MCP e limites reais:** o agy **roda shell** (`curl`, `python`, PowerShell) no sandbox ou fora dele com aprovação do Maestro, e **usa servidores MCP** (ex.: Canva). Atenção ao carregamento MCP: o mesmo servidor pode carregar em modo **Lazy** num terminal (ex.: Neon, todas as ferramentas) e em modo **Eager** em outro (ex.: Hydrogen, cortando ferramentas maiores por limite de tamanho). O `read_file` do agy continua **recusando binários** (PDF, Office, zip...): converta binários para texto/imagem antes; texto e imagem o agy lê normalmente. Permissões do agy: `comunicacao.md` §6.
+  Works for any Maestro name and only accepts the short notice: blocks chaining (`;`, `&&`, `|`), substitution (`$(...)`, backticks), and redirection. Do not use `(?s)...(\s+.*)?$`: it accepted `maestri ask "X" "y"; other-command`. There is no `unsandboxed(...)` rule (agy warns that it ignores it).
+- The rule only applies to terminals opened **after** the change: `recruit --replace`.
+- `"allowNonWorkspaceAccess": true` in the same file avoids permission prompts to read outside the role folder.
+- Antigravity roles include the "Antigravity" block from `papeis.md` (if access denied, re-run ONLY the maestri command outside the sandbox).
+- agy opens in `auto` mode (edits and safe commands approved). When launching a new model, an "Introducing …" banner appears; it disappears on its own with the first prompt.
+- Global agy skills: `~/.gemini/config/skills/` (also reads `~/.gemini/skills/`).
+- **Shell, MCP, and real limits:** agy **runs shell** (`curl`, `python`, PowerShell) in the sandbox or outside it with Maestro's approval, and **uses MCP servers** (e.g., Canva). Watch MCP loading: the same server may load in **Lazy** mode on one terminal (e.g., Neon, all tools) and **Eager** mode on another (e.g., Hydrogen, cutting larger tools by size limit). agy's `read_file` still **refuses binaries** (PDF, Office, zip...): convert binaries to text/image first; agy reads text and images normally. agy permissions: `comunicacao.md` §6.
 
 ## 6. Codex
 
-O comando Codex preserva o bloco `MAESTRI_*` abaixo, pois o Codex não herda essas variáveis sozinho. O recrutamento fornece modelo e valor inicial; cada despacho define seu próprio effort.
+The Codex command preserves the `MAESTRI_*` block below, as Codex does not inherit these variables on its own. Recruitment provides model and initial value; each dispatch sets its own effort.
 
 ```
 codex -m <modelo> -c model_reasoning_effort=<effort> --add-dir ../../.. -c "shell_environment_policy.set.MAESTRI_PIPE='$env:MAESTRI_PIPE'" -c "shell_environment_policy.set.MAESTRI_TERMINAL_ID='$env:MAESTRI_TERMINAL_ID'" -c "shell_environment_policy.set.MAESTRI_WORKSPACE_ID='$env:MAESTRI_WORKSPACE_ID'" -c "shell_environment_policy.set.MAESTRI_DATA_DIR='$env:MAESTRI_DATA_DIR'" -c "shell_environment_policy.set.MAESTRI_CLI='$env:MAESTRI_CLI'"
 ```
 
-- Com `--role`, o Codex abre em `<RAIZ>/.maestri/roles/<id>/`. Use `--add-dir ../../..` para incluir a raiz do projeto, como nos outros presets com papel. Sem `--role`, omita essa opção.
-- O comando de recrutamento roda no PowerShell no Windows (por isso `$env:`); em macOS/Linux use `$MAESTRI_PIPE` etc.
-- **Configuração do usuário:** produtores Codex ficam no modo de aprovação que o usuário escolheu (YOLO em `~/.codex/config.toml`); não proponha sandbox restritivo de novo e preserve o preset básico e as regras de escopo do papel e do despacho. Deixe alterações nas regras globais de permissão para pedidos explícitos.
-- Sandbox no Windows: o sandbox elevado roda como outro usuário e não alcança a pasta do Maestri (doc de troubleshooting do Maestri). Opções: o modo sem sandbox que o usuário já usa, ou o sandbox não elevado em `[windows]` do `~/.codex/config.toml` `[incerto: nome exato do valor; confira em codex doctor]`. Libere comandos que começam com `maestri`.
-- Primeira vez numa pasta de papel: "Trust this folder?" (aprove com `--raw "\r"`).
-- O banner mostra a cota restante ("monthly limit: 8% left"): aplique as faixas da cota de `roteamento.md` §4.
-- Proíba computer use e `/model` no papel.
+- With `--role`, Codex opens in `<RAIZ>/.maestri/roles/<id>/`. Use `--add-dir ../../..` to include the project root, as in other presets with a role. Without `--role`, omit this option.
+- The recruitment command runs in PowerShell on Windows (hence `$env:`); on macOS/Linux use `$MAESTRI_PIPE` etc.
+- **User configuration:** Codex producers stay in the approval mode the user chose (YOLO in `~/.codex/config.toml`); do not propose a restrictive sandbox again and preserve the basic preset and the scope rules in the role and dispatch. Leave changes to global permission rules for explicit requests.
+- Sandbox on Windows: the elevated sandbox runs as another user and cannot reach the Maestri folder (Maestri troubleshooting doc). Options: the unsandboxed mode the user already uses, or the non-elevated sandbox under `[windows]` in `~/.codex/config.toml` `[uncertain: exact value name; check codex doctor]`. Allow commands starting with `maestri`.
+- First time in a role folder: "Trust this folder?" (approve with `--raw "\r"`).
+- The banner shows remaining quota ("monthly limit: 8% left"): apply the quota bands in `roteamento.md` §4.
+- Forbid computer use and `/model` in the role.
 
 ## 7. OpenCode
 
-- Instalação: `npm i -g @opencode/cli` (v2). Se a pessoa usa o app desktop do OpenCode, **não use a v1** (`opencode-ai`): ela falha com "Database is not empty and has no session table" no banco que o app cria.
-- Na v2 a interface interativa **não tem `--model`**: o modelo vem da config. E ela usa um serviço em segundo plano que **ignora** variáveis do terminal; com `--standalone` a config por terminal vale (testado: sem `--standalone` abriu em "Tidepool Alpha Free"; com ele, no modelo configurado).
-- Config do terminal: `<SKILL>/maestro/opencode-gratis.json` (modelo grátis fixo + permissões que negam git e pacotes). Preset: `$env:OPENCODE_CONFIG="<SKILL>/maestro/opencode-gratis.json"; opencode --standalone` (macOS/Linux: `OPENCODE_CONFIG=<...> opencode --standalone`).
-- Se houver `OPENAI_API_KEY` no ambiente, o OpenCode lista os modelos `openai/*` e eles **gastam a conta paga**: mantenha o modelo grátis fixo na config.
-- Não interativo (para scripts): `opencode run -m opencode/<modelo> --archived "<mensagem>"`.
+- Installation: `npm i -g @opencode/cli` (v2). If the user runs the OpenCode desktop app, **do not use v1** (`opencode-ai`): it fails with "Database is not empty and has no session table" on the database the app creates.
+- In v2 the interactive UI **has no `--model`**: the model comes from config. And it uses a background service that **ignores** terminal env vars; with `--standalone` per-terminal config applies (tested: without `--standalone` it opened on "Tidepool Alpha Free"; with it, on the configured model).
+- Terminal config: `<SKILL>/maestro/opencode-gratis.json` (fixed free model + permissions denying git and packages). Preset: `$env:OPENCODE_CONFIG="<SKILL>/maestro/opencode-gratis.json"; opencode --standalone` (macOS/Linux: `OPENCODE_CONFIG=<...> opencode --standalone`).
+- If `OPENAI_API_KEY` is in the environment, OpenCode lists `openai/*` models and they **spend the paid account**: keep the free model fixed in config.
+- Non-interactive (for scripts): `opencode run -m opencode/<modelo> --archived "<mensagem>"`.
 
-## 8. Kit do Maestro (blindagem)
+## 8. Maestro Kit (guardrails)
 
 ```
 python <SKILL>/maestro/instalar.py
 ```
 
-Gera `maestro/settings.gerado.json` e imprime o comando do Maestro e a linha para cadastrar o preset. Ao atualizar a configuração gerada, salva a versão anterior em `settings.gerado.json.bak`.
-Use o preset que aponta para esse arquivo e reabra o Maestro em cada workspace. Rode o instalador novamente se mover a skill.
-Mantenha `resumeSessionsOnRelaunch` desligado e o preset do Maestro sem `--continue`.
-Em startup, resume, clear e compact, o hook reapresenta o checklist e reinicia o estado da sessão em `.maestri/sessoes-maestro/` (coberto por `.maestri/` no `.gitignore`).
-Rode `python <SKILL>/scripts/inventario.py` no Bash ou PowerShell. Após sucesso, o guarda libera batch, ask, recruit e escrita em `.maestri/despachos/`.
-Com `graphify-out/` na raiz, use `graphify query "<termo>"` para localizar arquivos ou conceitos e inclua a regra do graphify nos despachos.
-Teste: `python <SKILL>/maestro/guarda.py --teste`. Emergência: abra o terminal com `MAESTRO_GUARDA=off`.
+Generates `maestro/settings.gerado.json` and prints the Maestro command and the line to register the preset. When updating the generated config, it saves the previous version to `settings.gerado.json.bak`.
+Use the preset pointing to that file and reopen Maestro in each workspace. Re-run the installer if you move the skill.
+Keep `resumeSessionsOnRelaunch` disabled and Maestro's preset without `--continue`.
+On startup, resume, clear, and compact, the hook re-presents the checklist and resets session state in `.maestri/sessoes-maestro/` (covered by `.maestri/` in `.gitignore`).
+Run `python <SKILL>/scripts/inventario.py` in Bash or PowerShell. After success, the guard unlocks batch, ask, recruit, and writing to `.maestri/despachos/`.
+With `graphify-out/` at root, use `graphify query "<termo>"` to locate files or concepts and include the graphify rule in dispatches.
+Test: `python <SKILL>/maestro/guarda.py --teste`. Emergency: open the terminal with `MAESTRO_GUARDA=off`.
 
-## 9. Git do projeto
+## 9. Project Git
 
-- `.gitignore` com `.maestri/` (papéis, despachos, relatórios, contexto), `node_modules`, builds, `.env*` (menos `!.env.example`) e `.worktrees/`; quem edita é um produtor.
-- Commits pequenos, só no nome do usuário. Commit e push são do Maestro; push e abertura de PR exigem autorização explícita para aquele push ou PR. Produtor só pode abrir PR com `gh pr create` se o despacho disser que o usuário autorizou aquele PR e a branch já foi enviada pelo Maestro.
-- Em repositório compartilhado, preserve alterações fora do escopo do despacho. Confira os caminhos contra todos os despachos ativos e identifique o responsável. Peça autorização explícita do usuário antes de descartar. Após a autorização, confira com `git diff --stat` e faça backup da alteração afetada antes do descarte.
-- Em repositório compartilhado, não commite em `develop`/`main` e use `git pull --ff-only`. Para trazer arquivos de outra branch sem commit, use `git restore --source=<ref> --worktree -- <pasta>`. Reescrita de histórico exige confirmação e `--force-with-lease`.
+- `.gitignore` with `.maestri/` (roles, dispatches, reports, context), `node_modules`, builds, `.env*` (except `!.env.example`), and `.worktrees/`; a producer edits it.
+- Small commits, only in the user's name. Commit and push belong to Maestro; push and opening a PR require explicit authorization for that push or PR. A producer may only open a PR with `gh pr create` if the dispatch states the user authorized that PR and the branch was already pushed by Maestro.
+- In a shared repository, preserve changes outside the dispatch scope. Check paths against all active dispatches and identify the owner. Ask explicit user authorization before discarding. After authorization, check with `git diff --stat` and back up the affected change before discarding.
+- In a shared repository, do not commit to `develop`/`main` and use `git pull --ff-only`. To bring files from another branch without committing, use `git restore --source=<ref> --worktree -- <pasta>`. Rewriting history requires confirmation and `--force-with-lease`.
 
-## Workspace copiado de outro projeto
+## Workspace copied from another project
 
-Sintoma: papéis citando outro projeto, presets com `--add-dir` de outra pasta, rodapé com caminho antigo. Correção (com ok do usuário): o Maestro refaz cada papel com `scripts/criar_papel.py ... --aplicar` (ele usa `role write` nos que já existem); use os presets básicos (seção 2) e reabra cada terminal com `recruit --replace`.
+Symptom: roles citing another project, presets with `--add-dir` from another folder, footer with an old path. Fix (with user's ok): Maestro rebuilds each role with `scripts/criar_papel.py ... --aplicar` (it uses `role write` on existing ones); use the basic presets (section 2) and reopen each terminal with `recruit --replace`.
 
-## Problemas conhecidos
+## Known issues
 
-| Sintoma | Causa | Correção |
+| Symptom | Cause | Fix |
 |---|---|---|
-| "This terminal is not the Maestro" | modo Maestro desligado neste terminal | o usuário liga a opção Maestro no terminal certo; espere alguns segundos |
-| Produtor pede permissão para ler cada arquivo do projeto | abre na pasta de papel, fora do projeto | `--add-dir ../../..` no preset (com papel); no Antigravity também `allowNonWorkspaceAccess` |
-| Aviso do produtor não chega ou chega a outro | nome "Maestro" fixo no papel/regra | nome real do `maestri list` (`You:`); o `maestri_batch.py` já usa |
-| Relatório cortado, sem aspas ou com quebras estranhas | aspas no PowerShell 5.1, `\n`/`\t` decodificados pelo CLI | relatório em arquivo + aviso curto (`comunicacao.md`) |
-| Antigravity demora minutos ou pede confirmação a cada aviso | `maestri ask` no sandbox sem regra | regra da seção 5 e `--replace` |
-| Codex: `MAESTRI_PIPE not set` | Codex não herda as variáveis | preset da seção 6 |
-| OpenCode abre em outro modelo | serviço em segundo plano ignora a config do terminal | `--standalone` + `OPENCODE_CONFIG` |
-| OpenCode v1: "Database is not empty and has no session table" | banco criado pelo app desktop (v2) | instalar a v2 (`@opencode/cli`) |
-| `maestri: command not found` | CLI fora do PATH | adicionar `%LOCALAPPDATA%\Programs\Maestri\resources\cli` ao PATH, ou usar `$MAESTRI_CLI` |
-| Arquivo com caractere estranho no início | PowerShell 5.1 grava UTF-8 com BOM | o produtor remove o BOM e grava com `-Encoding utf8` (ou via Python) |
-| Terminal voltou ao shell após atualização | a ferramenta fechou ao atualizar | `recruit --replace` |
-| Terminal reiniciou sozinho e voltou ao banner da ferramenta | atualização interrompeu o despacho antes do relatório | o batch reenvia uma vez ao reconhecer o banner com o campo de entrada vazio. Se avisar de novo, confira a tela e o progresso antes de reencaminhar |
-| Pedido de permissão parou o terminal | o comando precisa de confirmação ou o menu não foi reconhecido | o batch trata pedidos de shell conforme a política da §6 de `comunicacao.md`. Se avisar `PERMISSAO pendente`, confira o comando na tela e consulte `.maestri/permissoes.log` |
-| Classificador do Claude Code bloqueia `recruit --replace`, `git commit` ou push do Maestro | ação sensível no modo automático | explicar ao usuário e pedir que aprove ou rode |
-| Pergunta ao usuário some ou é respondida sozinha | aviso de produtor digitado em cima do diálogo | sem AskUserQuestion com tarefa em andamento |
-| Terminal Antigravity bloqueado ao ler PDF/Office/zip ou fora da pasta no sandbox | `read_file` recusa binário; rede ou escrita fora da pasta de papel pede aprovação fora do sandbox | converta binários para texto em terminal com shell antes; para `curl`/Python/PowerShell no escopo, aprove a execução fora do sandbox (`comunicacao.md` §6) |
-| Antigravity MCP: `tool X is not enabled for server Y` | o servidor carregou em modo Eager naquele terminal e cortou ferramentas maiores por limite de tamanho (~10,5 KB no Canva: só as 11 menores passam) | troque para um terminal em que o servidor carregue em modo Lazy (ex.: Neon) em vez de editar a configuração; o Antigravity bloqueia ler `settings.json` e `config.json` por regra fixa |
-| Banner "Introducing …" no Antigravity | novidade de modelo | some com o primeiro prompt; não precisa de ação |
-| Produtor reporta despacho "truncado" ou o texto fica na caixa de entrada | despacho enviado enquanto o terminal abria | usar `maestri_batch.py` (espera o terminal ficar pronto e recupera o texto parado); com `maestri ask` direto, espere o prompt aparecer no `check` |
-| Relatório ou pesquisa vira instrução de projeto de repente | no Windows (e no macOS padrão) `claude.md` = `CLAUDE.md`, `agents.md` = `AGENTS.md`, `gemini.md` = `GEMINI.md`: as ferramentas carregam o arquivo como regra | nunca dê esses nomes a relatórios, pesquisas ou notas (use `anthropic.md`, `pesquisa-claude.md`...) |
-| Terminais Gemini ignoram o fim do `AGENTS.md` | o Antigravity corta cada arquivo de regras em 24.000 **bytes** (acentos contam 2) e as regras globais dividem 20.000 tokens | mantenha o `AGENTS.md` abaixo de ~20 KB (`wc -c AGENTS.md`); detalhes vão para arquivos que o despacho cita. Não use "Sincronizar" do Maestri às cegas: `CLAUDE.md` e `AGENTS.md` podem ter papéis diferentes |
-| PowerShell: `python -c "..."` ou `maestri ask "..."` perde aspas internas | PowerShell 5.1 remove aspas de argumentos de programas nativos | script em arquivo ou heredoc no Bash; relatório em arquivo |
-| Kit do Maestro bloqueia um laço `for … do maestri check …` | versão antiga do `guarda.py` | atualize a skill (`git pull`); laços e `sed -n` em arquivos permitidos são liberados |
+| "This terminal is not the Maestro" | Maestro mode off on this terminal | user turns on the Maestro option on the right terminal; wait a few seconds |
+| Producer asks permission to read every project file | opens in the role folder, outside the project | `--add-dir ../../..` in preset (with role); in Antigravity also `allowNonWorkspaceAccess` |
+| Producer notice does not arrive or goes to another | fixed name "Maestro" in role/rule | real name from `maestri list` (`You:`); `maestri_batch.py` already uses it |
+| Report truncated, missing quotes, or odd line breaks | quotes in PowerShell 5.1, `\n`/`\t` decoded by CLI | report in file + short notice (`comunicacao.md`) |
+| Antigravity takes minutes or asks confirmation on every notice | `maestri ask` in sandbox without rule | section 5 rule and `--replace` |
+| Codex: `MAESTRI_PIPE not set` | Codex does not inherit the variables | section 6 preset |
+| OpenCode opens on another model | background service ignores terminal config | `--standalone` + `OPENCODE_CONFIG` |
+| OpenCode v1: "Database is not empty and has no session table" | database created by desktop app (v2) | install v2 (`@opencode/cli`) |
+| `maestri: command not found` | CLI outside PATH | add `%LOCALAPPDATA%\Programs\Maestri\resources\cli` to PATH, or use `$MAESTRI_CLI` |
+| File with strange character at the start | PowerShell 5.1 writes UTF-8 with BOM | producer removes BOM and writes with `-Encoding utf8` (or via Python) |
+| Terminal dropped to shell after update | tool closed while updating | `recruit --replace` |
+| Terminal restarted on its own and returned to tool banner | update interrupted the dispatch before report | batch resends once on recognizing the banner with empty input box. If it warns again, check screen and progress before rerouting |
+| Permission request stopped the terminal | command needs confirmation or menu was not recognized | batch handles shell prompts per `comunicacao.md` §6 policy. If it warns `PERMISSAO pendente`, check command on screen and inspect `.maestri/permissoes.log` |
+| Claude Code classifier blocks Maestro's `recruit --replace`, `git commit`, or push | sensitive action in auto mode | explain to the user and ask them to approve or run |
+| User question disappears or answers itself | producer notice typed over the dialog | no AskUserQuestion with a task in progress |
+| Antigravity terminal blocked reading PDF/Office/zip or outside folder in sandbox | `read_file` refuses binary; network or write outside role folder asks approval outside sandbox | convert binaries to text on a shell terminal first; for `curl`/Python/PowerShell in scope, approve execution outside sandbox (`comunicacao.md` §6) |
+| Antigravity MCP: `tool X is not enabled for server Y` | server loaded in Eager mode on that terminal and cut larger tools by size limit (~10.5 KB in Canva: only the 11 smallest pass) | switch to a terminal where the server loads in Lazy mode (e.g., Neon) instead of editing config; Antigravity blocks reading `settings.json` and `config.json` by fixed rule |
+| "Introducing …" banner in Antigravity | model announcement | disappears with the first prompt; no action needed |
+| Producer reports "truncated" dispatch or text stays in input box | dispatch sent while terminal was opening | use `maestri_batch.py` (waits for terminal ready and recovers stuck text); with direct `maestri ask`, wait for prompt to appear in `check` |
+| Report or research suddenly becomes project instruction | on Windows (and default macOS) `claude.md` = `CLAUDE.md`, `agents.md` = `AGENTS.md`, `gemini.md` = `GEMINI.md`: tools load the file as a rule | never give those names to reports, research, or notes (use `anthropic.md`, `pesquisa-claude.md`...) |
+| Gemini terminals ignore the end of `AGENTS.md` | Antigravity cuts each rules file at 24,000 **bytes** (accents count 2) and global rules share 20,000 tokens | keep `AGENTS.md` under ~20 KB (`wc -c AGENTS.md`); details go to files cited by the dispatch. Do not blindly use Maestri's "Sync": `CLAUDE.md` and `AGENTS.md` may have different roles |
+| PowerShell: `python -c "..."` or `maestri ask "..."` loses inner quotes | PowerShell 5.1 strips quotes from native program arguments | script in file or heredoc in Bash; report in file |
+| Maestro Kit blocks a `for … do maestri check …` loop | old version of `guarda.py` | update the skill (`git pull`); loops and `sed -n` on allowed files are permitted |
