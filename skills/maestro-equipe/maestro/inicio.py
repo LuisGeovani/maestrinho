@@ -1,4 +1,5 @@
 """Hook SessionStart e estado local do início de sessão do Maestro."""
+import argparse
 import hashlib
 import json
 import sys
@@ -7,6 +8,22 @@ from pathlib import Path
 INVENTARIO = Path(__file__).resolve().parent.parent / "scripts" / "inventario.py"
 EXEMPLOS = Path(__file__).resolve().parent.parent / "references" / "exemplos.md"
 COMANDO = f'python "{INVENTARIO.as_posix()}"'
+
+
+def parser_cli():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--cli", choices=("claude", "codex", "agy"), default="claude")
+    return parser
+
+
+def normalizar_sessao(chamada, cli):
+    if cli != "agy":
+        return chamada
+    return {
+        **chamada,
+        "session_id": chamada.get("conversationId"),
+        "hook_event_name": chamada.get("hookEventName"),
+    }
 
 
 def raiz(cwd):
@@ -46,7 +63,9 @@ def pendencias(projeto):
 
 
 def main():
+    cli = parser_cli().parse_args().cli
     chamada = json.loads(sys.stdin.buffer.read().decode("utf-8"))
+    chamada = normalizar_sessao(chamada, cli)
     projeto = raiz(chamada.get("cwd") or Path.cwd())
     estado = marcador(chamada, projeto)
     if estado is not None:
@@ -72,9 +91,13 @@ def main():
             '(somente leitura do grafo). Os despachos devem mandar os produtores usar o graphify.'
         )
     contexto += pendencias(projeto)
-    print(json.dumps({"hookSpecificOutput": {
-        "hookEventName": "SessionStart", "additionalContext": contexto,
-    }}))
+    if cli == "agy":
+        saida = {"injectSteps": [{"systemMessage": {"systemMessage": contexto}}]}
+    else:
+        saida = {"hookSpecificOutput": {
+            "hookEventName": "SessionStart", "additionalContext": contexto,
+        }}
+    print(json.dumps(saida))
 
 
 if __name__ == "__main__":

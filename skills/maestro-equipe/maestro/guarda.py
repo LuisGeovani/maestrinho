@@ -1,4 +1,4 @@
-"""Hook PreToolUse do Claude Code que impede o Maestro de executar trabalho.
+"""Hook PreToolUse que impede o Maestro de executar trabalho.
 
 O Maestro coordena: comandos `maestri`, git de integração, scripts desta skill,
 leitura de relatórios e escrita só em .maestri/ (despachos, quadro, contexto).
@@ -10,8 +10,7 @@ arquivo e imprime o comando do preset do Maestro.
 Desligar numa emergência: abrir o terminal do Maestro com MAESTRO_GUARDA=off.
 Teste: python guarda.py --teste
 
-Protocolo do hook: lê o JSON da chamada no stdin; sai 0 para liberar e 2 para
-bloquear (a mensagem no stderr volta para o modelo).
+Protocolo do hook: lê o JSON da chamada no stdin e responde no formato do CLI.
 """
 import json
 import os
@@ -21,7 +20,7 @@ import sys
 from collections import namedtuple
 from pathlib import Path
 
-from inicio import COMANDO, INVENTARIO, marcador, raiz
+from inicio import COMANDO, INVENTARIO, marcador, normalizar_sessao, parser_cli, raiz
 
 SKILL = Path(__file__).resolve().parent.parent
 SCRIPTS = SKILL / "scripts"
@@ -57,6 +56,8 @@ GIT_SO_COM_RESUMO = {"diff", "show"}
 GIT_FLAGS_RESUMO = {"--stat", "--shortstat", "--numstat", "--name-only", "--name-status", "--check", "--summary"}
 REDIR_LIVRE = {"/dev/null", "$null", "nul"}
 SHELLS = ("Bash", "PowerShell")
+FERRAMENTAS_AGY = {"read_file": "Read", "write_file": "Write", "edit_file": "Edit"}
+PATCH_ARQUIVO = re.compile(r"\*\*\* (?:Add File|Delete File|Update File|Move to): (.+)")
 PYTHON = ("python", "python3", "py")
 TOKEN_SHELL = re.compile(r"""
     (?P<espaco>[^\S\n]+)
@@ -453,34 +454,131 @@ def teste():
     return 1 if erros else 0
 
 
+def normalizar_ferramenta(chamada, cli, cwd):
+    if cli == "claude":
+        return chamada
+    if cli == "agy":
+        ferramenta = chamada.get("toolCall")
+        if not isinstance(ferramenta, dict):
+            return None
+        nome, entrada = ferramenta.get("name"), ferramenta.get("args")
+    else:
+        nome, entrada = chamada.get("tool_name"), chamada.get("tool_input")
+    if not isinstance(nome, str) or not nome:
+        return None
+    if not isinstance(entrada, dict):
+        return None
+    if cli == "codex" and entrada.get("workdir"):
+        if not isinstance(entrada["workdir"], str):
+            return None
+        cwd = _norm(entrada["workdir"], cwd)
+    if (cli == "agy" and nome == "run_command") or (cli == "codex" and nome == "Bash"):
+        if cli == "agy":
+            entrada = {
+                "command": entrada.get("CommandLine"),
+                "run_in_background": entrada.get("IsDaemon"),
+            }
+        if not isinstance(entrada.get("command"), str) or not entrada["command"].strip():
+            return None
+        nome = "PowerShell" if os.name == "nt" else "Bash"
+    elif cli == "agy" and nome in FERRAMENTAS_AGY:
+        if not isinstance(entrada.get("Path"), str) or not entrada["Path"].strip():
+            return None
+        nome, entrada = FERRAMENTAS_AGY[nome], {"file_path": entrada["Path"]}
+    return {**chamada, "tool_name": nome, "tool_input": entrada, "cwd": cwd}
+
+
+def decidir_patch(chamada, pendente):
+    comando = chamada["tool_input"].get("command")
+    linhas = comando.strip().splitlines() if isinstance(comando, str) else []
+    invalido = "formato de apply_patch não reconhecido"
+    if not linhas or linhas[0] != "*** Begin Patch" or linhas[-1] != "*** End Patch":
+        return invalido
+    alvos = []
+    for linha in linhas[1:-1]:
+        if achado := PATCH_ARQUIVO.fullmatch(linha):
+            alvos.append(achado[1])
+        elif linha.startswith("*** ") and linha != "*** End of File":
+            return invalido
+    if not alvos:
+        return invalido
+    for alvo in alvos:
+        escrita = {**chamada, "tool_name": "Write", "tool_input": {"file_path": alvo}}
+        if motivo := decidir(escrita, pendente):
+            return motivo
+    return None
+
+
+def responder(cli, motivo=None, *, pos=False):
+    if cli == "agy":
+        saida = {} if pos else {"decision": "deny" if motivo else "allow"}
+        if motivo:
+            saida["reason"] = motivo
+        print(json.dumps(saida))
+    elif motivo:
+        sys.stderr.buffer.write(motivo.encode("utf-8"))
+        return 2
+    return 0
+
+
+def inventario_concluido(chamada, cli):
+    if cli == "agy":
+        return not chamada.get("error")
+    if cli == "codex":
+        # Codex também emite PostToolUse após falha e pode enviar só o stdout.
+        resposta = chamada.get("tool_response")
+        return isinstance(resposta, str) and {"== CLIs", "== Cotas"} <= set(resposta.splitlines())
+    return True
+
+
 def main():
-    if "--teste" in sys.argv:
+    parser = parser_cli()
+    parser.add_argument("--teste", action="store_true")
+    parser.add_argument("--portao", action="store_true")
+    args = parser.parse_args()
+    if args.teste:
         return teste()
     if os.environ.get("MAESTRO_GUARDA", "").lower() in ("off", "desligado", "0"):
-        return 0
+        return responder(args.cli)
     try:
         chamada = json.loads(sys.stdin.buffer.read().decode("utf-8", "replace") or "{}")
     except json.JSONDecodeError:
-        return 0
+        chamada = None
+    if not isinstance(chamada, dict):
+        return 0 if args.cli == "claude" else responder(args.cli, "Payload de hook inválido.")
+    chamada = normalizar_sessao(chamada, args.cli)
+    evento = chamada.get("hook_event_name")
+    pos = evento == "PostToolUse"
+    if args.cli != "claude" and evento not in ("PreToolUse", "PostToolUse"):
+        return responder(args.cli, "Evento de hook inválido.")
     cwd = chamada.get("cwd") or os.getcwd()
+    ferramenta = normalizar_ferramenta(chamada, args.cli, cwd)
+    if ferramenta is None:
+        return responder(args.cli, None if pos else "Payload de ferramenta inválido.", pos=pos)
     estado = marcador(chamada, raiz(cwd))
-    if chamada.get("hook_event_name") == "PostToolUse":
-        entrada = chamada.get("tool_input") or {}
-        shell = chamada.get("tool_name")
-        if (estado is not None and shell in SHELLS
-                and not entrada.get("run_in_background")
-                and inventario_executado(entrada.get("command", ""), cwd, shell)):
+    entrada = ferramenta.get("tool_input") or {}
+    nome = ferramenta.get("tool_name", "")
+    if pos:
+        if (estado is not None and nome in SHELLS
+                and not entrada.get("run_in_background") and inventario_concluido(chamada, args.cli)
+                and inventario_executado(entrada.get("command", ""), ferramenta.get("cwd") or cwd, nome)):
             estado.parent.mkdir(parents=True, exist_ok=True)
             estado.touch()
-        return 0
+        return responder(args.cli, pos=True)
     # Presets antigos chamam este script sem instalar o PostToolUse.
-    pendente = "--portao" in sys.argv and estado is not None and not estado.is_file()
-    motivo = decidir(chamada, pendente=pendente)
+    pendente = args.portao and estado is not None and not estado.is_file()
+    if args.cli == "codex" and nome == "apply_patch":
+        motivo = decidir_patch(ferramenta, pendente)
+    elif args.cli == "agy" and nome == "manage_task" and entrada.get("Action") in ("list", "status"):
+        motivo = None
+    elif (args.cli != "claude" and nome not in (*SHELLS, "Read", "Write", "Edit",
+                                               "ask_question", "request_user_input", "update_plan")):
+        motivo = f"ferramenta fora do trabalho de coordenação ({nome})"
+    else:
+        motivo = decidir(ferramenta, pendente=pendente)
     if motivo:
-        mensagem = motivo if motivo == MSG_INICIO or DICA_GRAFO in motivo else MSG.format(motivo=motivo)
-        sys.stderr.buffer.write(mensagem.encode("utf-8"))
-        return 2
-    return 0
+        motivo = motivo if motivo == MSG_INICIO or DICA_GRAFO in motivo else MSG.format(motivo=motivo)
+    return responder(args.cli, motivo)
 
 
 if __name__ == "__main__":
