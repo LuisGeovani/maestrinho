@@ -9,6 +9,7 @@ Só leitura: roda comandos de listagem e lê caches locais.
 Também avisa, uma linha por preset, dos presets com --add-dir/--dir de caminho absoluto
 (precisa do terminal Maestro: usa `maestri preset list` e `maestri preset show`).
 """
+import json
 import os
 import re
 import site
@@ -450,6 +451,184 @@ def comparar_catalogo(vivos, indisponiveis=(), *, pagos_opencode=0, opencode_lis
     return linhas
 
 
+def _mesmo_caminho(a, b):
+    if not a or not b:
+        return False
+    try:
+        pa = Path(a).resolve()
+        pb = Path(b).resolve()
+    except OSError:
+        pa = Path(os.path.abspath(str(a)))
+        pb = Path(os.path.abspath(str(b)))
+    return os.path.normcase(str(pa)) == os.path.normcase(str(pb))
+
+
+def _selecionar_workspace(raiz, casa=None, workspace_id=None):
+    casa = Path(casa) if casa is not None else Path.home()
+    ws_dir = casa / ".maestri" / "workspaces"
+    if not ws_dir.is_dir():
+        return None, None
+    ws_id = (workspace_id if workspace_id is not None else os.environ.get("MAESTRI_WORKSPACE_ID", "")).strip()
+    aviso = None
+    if ws_id:
+        alvo = ws_dir / ws_id / "workspace.json"
+        if alvo.is_file():
+            try:
+                dados = json.loads(alvo.read_text(encoding="utf-8-sig"))
+                payload = dados.get("payload", dados)
+                if _mesmo_caminho(payload.get("workingDirectory", ""), raiz):
+                    return payload, None
+                ws_wd = payload.get("workingDirectory", "") or "?"
+                aviso = f'aviso: MAESTRI_WORKSPACE_ID={ws_id} aponta para "{ws_wd}" (!= raiz "{raiz}"); usando workspace da raiz'
+            except (OSError, UnicodeError, json.JSONDecodeError):
+                pass
+    melhor, melhor_ts = None, ""
+    for arq in sorted(ws_dir.glob("*/workspace.json")):
+        try:
+            dados = json.loads(arq.read_text(encoding="utf-8-sig"))
+        except (OSError, UnicodeError, json.JSONDecodeError):
+            continue
+        payload = dados.get("payload", dados)
+        if _mesmo_caminho(payload.get("workingDirectory", ""), raiz):
+            ts = str(payload.get("lastOpenedAt") or "")
+            if melhor is None or ts >= melhor_ts:
+                melhor, melhor_ts = payload, ts
+    return melhor, aviso
+
+
+def _carregar_workspace_atual(raiz, casa=None, workspace_id=None):
+    payload, _ = _selecionar_workspace(raiz, casa=casa, workspace_id=workspace_id)
+    return payload
+
+
+def _dados_recrutamento_terminal(term):
+    """Extrai ferramenta, modelo, effort e conta conhecidos de um nó de terminal."""
+    cmd = term.get("command") or ""
+    agente = (term.get("agentType") or "").strip().lower()
+    mapa_tool = {
+        "antigravity_cli": "agy",
+        "codex": "codex",
+        "claude_code": "claude",
+        "open_code": "opencode",
+    }
+    ferramenta = mapa_tool.get(agente)
+    if not ferramenta:
+        if "opencode" in cmd.lower():
+            ferramenta = "opencode"
+        elif re.match(r"^\s*agy\b", cmd):
+            ferramenta = "agy"
+        elif re.match(r"^\s*codex\b", cmd):
+            ferramenta = "codex"
+        elif re.match(r"^\s*claude\b", cmd):
+            ferramenta = "claude"
+    modelo, effort = None, None
+    m_mod = re.search(r"(?:--model|-m)\s+([^\s\"']+)", cmd)
+    if m_mod:
+        modelo = m_mod.group(1)
+        if ferramenta == "agy":
+            m_suf = re.match(r"^(.+)-(none|low|medium|high|xhigh|max)$", modelo)
+            if m_suf:
+                modelo, effort = m_suf.group(1), m_suf.group(2)
+    m_eff = re.search(r"(?:--effort|model_reasoning_effort=)\s*([^\s\"']+)", cmd)
+    if m_eff:
+        effort = m_eff.group(1)
+    conta = (term.get("account") or term.get("accountName") or "").strip() or None
+    return ferramenta, modelo, effort, conta
+
+
+def _linha_reparo_produtor(nome, term):
+    ferramenta, modelo, effort, conta = _dados_recrutamento_terminal(term)
+    partes = [
+        f'maestri check "{nome}" (ocioso)',
+        f'criar_papel.py "{nome}" ... --aplicar',
+        f'recrutar.py "{nome}" --replace --papel "{nome}"'
+        f' --ferramenta {ferramenta or "<tool>"} --modelo {modelo or "<model>"}',
+    ]
+    if effort:
+        partes[-1] += f" --effort {effort}"
+    if conta:
+        partes[-1] += f' --conta "{conta}"'
+    return f"  {nome}: " + " -> ".join(partes)
+
+
+def verificar_produtores_workspace(raiz, agentes=None, casa=None, workspace_id=None):
+    """Detecta produtores conectados sem roleId ou cujo --add-dir não resolve para a raiz."""
+    payload, aviso = _selecionar_workspace(raiz, casa=casa, workspace_id=workspace_id)
+    saida = [aviso] if aviso else []
+    if not payload:
+        return saida
+    ws_wd = (payload.get("workingDirectory") or "").strip()
+    conectados = set(agentes) if agentes else None
+    problemas, reparos = [], []
+    for node in payload.get("nodes", []):
+        term = node.get("content", {}).get("terminal", {})
+        if isinstance(term, dict) and isinstance(term.get("_0"), dict):
+            term = term["_0"]
+        if not isinstance(term, dict) or not term or term.get("isManager"):
+            continue
+        nome = (term.get("name") or "").strip()
+        if conectados is not None:
+            if nome not in conectados:
+                continue
+        elif term.get("status") == "stopped":
+            continue
+        role_id = (term.get("assignedRoleId") or term.get("roleId") or "").strip()
+        wd = (term.get("workingDirectory") or ws_wd).strip()
+        cmd = term.get("command") or ""
+        motivos = []
+        if not role_id:
+            motivos.append("sem roleId")
+        launch_cwd = (Path(wd) / ".maestri" / "roles" / role_id) if role_id else Path(wd or raiz)
+        for flag, valor in FLAG_DIR.findall(cmd):
+            if flag.lower() != "add-dir":
+                continue
+            val = valor.strip("\"'")
+            try:
+                alvo = (launch_cwd / val).resolve()
+            except OSError:
+                alvo = Path(os.path.normpath(str(launch_cwd / val)))
+            if not _mesmo_caminho(alvo, raiz):
+                motivos.append(f"--add-dir {val} != raiz")
+        if motivos:
+            nome_exib = nome or "?"
+            problemas.append(f"{nome_exib} ({', '.join(motivos)})")
+            reparos.append(_linha_reparo_produtor(nome_exib, term))
+    if not problemas:
+        return saida
+    saida.append(f"FALTA: produtores sem papel/raiz ({'; '.join(problemas)}; ver references/setup.md §2–4):")
+    saida.extend(reparos)
+    return saida
+
+
+def verificar_formacao_equipe(equipe_path):
+    """Alerta quando .maestri/equipe.md não tem nenhum terminal com perfil Volume."""
+    try:
+        texto = Path(equipe_path).read_text(encoding="utf-8-sig")
+    except (OSError, UnicodeError):
+        return []
+    col_perfis, tem_tabela, tem_volume = None, False, False
+    for linha in texto.splitlines():
+        if not linha.lstrip().startswith("|"):
+            col_perfis = None
+            continue
+        campos = [c.strip(" *`\t") for c in linha.strip().strip("|").split("|")]
+        chaves = [c.casefold() for c in campos]
+        if any(c in chaves for c in ("terminal", "agente", "nome", "produtor")):
+            tem_tabela = True
+            col_perfis = next((i for i, c in enumerate(chaves) if c in ("perfis", "perfil")), None)
+        elif col_perfis is not None and col_perfis < len(campos) and not all(
+            re.fullmatch(r":?-+:?", c) for c in campos
+        ):
+            if re.search(r"\bvolume\b", campos[col_perfis], re.I):
+                tem_volume = True
+    if tem_tabela and not tem_volume:
+        return [
+            "Formação: ALERTA — nenhum terminal com perfil Volume em .maestri/equipe.md"
+            " (regra de formação: references/setup.md §2)"
+        ]
+    return []
+
+
 def main() -> int:
     sys.stdout.reconfigure(encoding="utf-8")
     rapido = "--rapido" in sys.argv
@@ -513,11 +692,13 @@ def main() -> int:
         linhas += presets_com_caminho_fixo(achados["maestri"], plano_claude, medidores_agy)
         p = subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True)
         raiz = Path(p.stdout.decode("utf-8", "replace").strip()) if p.returncode == 0 else Path.cwd()
+        linhas += verificar_produtores_workspace(raiz, agentes=agentes)
         equipe = raiz / ".maestri" / "equipe.md"
         if equipe.exists():
             tabela = [l for l in equipe.read_text(encoding="utf-8").splitlines() if l.startswith("|") and "---" not in l]
             linhas.append(f"Formação anotada ({equipe}):")
             linhas += ["  " + l for l in tabela[1:13]]
+            linhas += verificar_formacao_equipe(equipe)
         else:
             linhas.append("Formação: sem .maestri/equipe.md (anote ao recrutar; o maestri list não mostra modelo)")
     linhas.append("== Cotas")

@@ -1,4 +1,5 @@
 import io
+import json
 import tempfile
 import unittest
 from contextlib import redirect_stdout
@@ -173,6 +174,142 @@ class TestCatalogoInventario(unittest.TestCase):
         vivos_novo = {"codex": sorted(cat["codex"] | cat["codex_legados"] | {"gpt-7-sol"})}
         linhas = inventario.comparar_catalogo(vivos_novo, catalogo=cat)
         self.assertEqual(linhas, ["== Catálogo", "fora do catálogo: Codex: gpt-7-sol"])
+
+
+class TestWorkspaceEFormacaoInventario(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.base = Path(self.tmp.name)
+        self.home = self.base / "home"
+        self.raiz = self.base / "projeto"
+        (self.raiz / ".maestri").mkdir(parents=True)
+
+    def _gravar_workspace(self, ws_id, working_dir, nodes):
+        ws_dir = self.home / ".maestri" / "workspaces" / ws_id
+        ws_dir.mkdir(parents=True, exist_ok=True)
+        payload = {
+            "id": ws_id,
+            "name": "Geral",
+            "workingDirectory": str(working_dir),
+            "lastOpenedAt": "2026-12-09T00:00:00Z",
+            "nodes": [{"content": {"terminal": {"_0": n}}} for n in nodes],
+        }
+        (ws_dir / "workspace.json").write_text(
+            json.dumps({"schemaVersion": 1, "type": "workspace", "payload": payload}),
+            encoding="utf-8",
+        )
+
+    def test_detecta_produtor_sem_role_e_add_dir_fora_da_raiz(self):
+        outro_proj = self.base / "outro"
+        self._gravar_workspace("ws-geral", self.raiz, [
+            {"name": "Maestro", "isManager": True, "status": "stopped", "command": "claude", "workingDirectory": ""},
+            {"name": "Cinza", "isManager": False, "status": "running", "command": "agy --model gemini-4-hydrogen-low --add-dir ../../..", "workingDirectory": str(self.raiz)},
+            {"name": "Copiado", "isManager": False, "status": "running", "assignedRoleId": "ROLE-1", "command": "codex --add-dir ../../..", "workingDirectory": str(outro_proj)},
+            {"name": "Neblina", "isManager": False, "status": "running", "assignedRoleId": "ROLE-2", "command": "agy --add-dir ../../..", "workingDirectory": str(self.raiz)},
+            {"name": "Parado", "isManager": False, "status": "stopped", "command": "agy --add-dir ../../..", "workingDirectory": str(self.raiz)},
+        ])
+        linhas = inventario.verificar_produtores_workspace(
+            self.raiz, agentes=["Cinza", "Copiado", "Neblina"], casa=self.home, workspace_id="",
+        )
+        texto = "\n".join(linhas)
+        self.assertEqual(len(linhas), 3)
+        self.assertTrue(linhas[0].startswith("FALTA:"))
+        self.assertIn("Cinza (sem roleId, --add-dir ../../.. != raiz)", linhas[0])
+        self.assertIn("Copiado (--add-dir ../../.. != raiz)", linhas[0])
+        self.assertIn("references/setup.md", linhas[0])
+        self.assertNotIn("Maestro", texto)
+        self.assertNotIn("Neblina", texto)
+        self.assertNotIn("Parado", texto)
+        self.assertIn('maestri check "Cinza" (ocioso)', linhas[1])
+        self.assertIn('criar_papel.py "Cinza" ... --aplicar', linhas[1])
+        self.assertIn('recrutar.py "Cinza" --replace --papel "Cinza" --ferramenta agy --modelo gemini-4-hydrogen --effort low', linhas[1])
+        self.assertIn('recrutar.py "Copiado" --replace --papel "Copiado" --ferramenta codex', linhas[2])
+
+    def test_workspace_id_de_outro_projeto_avisa_e_faz_fallback_para_raiz(self):
+        outro_proj = self.base / "outro-proj"
+        outro_proj.mkdir()
+        self._gravar_workspace("ws-geral", outro_proj, [
+            {"name": "Pena", "isManager": False, "status": "running", "command": "codex -m gpt-6.1-terra", "workingDirectory": str(outro_proj)},
+        ])
+        self._gravar_workspace("ws-raiz", self.raiz, [
+            {"name": "Neblina", "isManager": False, "status": "running", "assignedRoleId": "ROLE-2", "command": "agy --add-dir ../../..", "workingDirectory": str(self.raiz)},
+        ])
+        linhas = inventario.verificar_produtores_workspace(
+            self.raiz, agentes=["Neblina"], casa=self.home, workspace_id="ws-geral",
+        )
+        self.assertEqual(len(linhas), 1)
+        self.assertIn("aviso: MAESTRI_WORKSPACE_ID=ws-geral", linhas[0])
+        self.assertIn("usando workspace da raiz", linhas[0])
+        self.assertNotIn("Pena", "\n".join(linhas))
+
+    def test_workspace_com_papeis_e_add_dir_corretos_nao_gera_alarme(self):
+        self._gravar_workspace("ws-ok", self.raiz, [
+            {"name": "Maestro", "isManager": True, "status": "stopped", "command": "claude", "workingDirectory": ""},
+            {"name": "Neblina", "isManager": False, "status": "running", "assignedRoleId": "ROLE-2", "command": "agy --add-dir ../../..", "workingDirectory": str(self.raiz)},
+            {"name": "Musgo", "isManager": False, "status": "running", "assignedRoleId": "ROLE-3", "command": "opencode --standalone", "workingDirectory": str(self.raiz)},
+        ])
+        linhas = inventario.verificar_produtores_workspace(
+            self.raiz, agentes=["Neblina", "Musgo"], casa=self.home, workspace_id="ws-ok",
+        )
+        self.assertEqual(linhas, [])
+
+    def test_alerta_formacao_sem_perfil_volume_e_aceita_quando_presente(self):
+        equipe = self.raiz / ".maestri" / "equipe.md"
+        equipe.write_text(
+            "| Terminal | Ferramenta | Modelo | Família | Perfis |\n"
+            "|---|---|---|---|---|\n"
+            "| Cinza | Antigravity | Gemini 4 Hydrogen | Gemini | Batedor, Revisor |\n"
+            "| Pena | Codex | GPT-6.1 Terra | GPT | Revisor |\n",
+            encoding="utf-8",
+        )
+        linhas = inventario.verificar_formacao_equipe(equipe)
+        self.assertEqual(len(linhas), 1)
+        self.assertIn("Volume", linhas[0])
+        self.assertIn("references/setup.md", linhas[0])
+
+        equipe.write_text(
+            "| Terminal | Ferramenta | Modelo | Família | Perfis |\n"
+            "|---|---|---|---|---|\n"
+            "| Cinza | Antigravity | Gemini 4 Hydrogen | Gemini | Batedor, Revisor |\n"
+            "| Seixo | Codex | GPT-6.1 Terra | GPT | Volume: texto, Revisor |\n",
+            encoding="utf-8",
+        )
+        self.assertEqual(inventario.verificar_formacao_equipe(equipe), [])
+
+    def test_main_emite_alertas_curtos_com_fixture_geral(self):
+        self._gravar_workspace("ws-geral", self.raiz, [
+            {"name": "Cinza", "isManager": False, "status": "running", "command": "agy --add-dir ../../..", "workingDirectory": str(self.raiz)},
+        ])
+        equipe = self.raiz / ".maestri" / "equipe.md"
+        equipe.write_text(
+            "| Terminal | Ferramenta | Modelo | Família | Perfis |\n"
+            "|---|---|---|---|---|\n"
+            "| Cinza | Antigravity | Gemini 4 Hydrogen | Gemini | Batedor |\n",
+            encoding="utf-8",
+        )
+        saida = io.StringIO()
+        git_ok = type("P", (), {"returncode": 0, "stdout": str(self.raiz).encode("utf-8")})()
+        with (
+            patch.object(sys, "argv", ["inventario.py", "--rapido"]),
+            patch.object(inventario, "ler_cotas", return_value=([], [])),
+            patch.object(inventario.shutil, "which", side_effect=lambda c: "maestri" if c == "maestri" else None),
+            patch.object(inventario, "versao", return_value="1.0.0"),
+            patch.object(inventario, "graphify_status", return_value=("Graphify: ok", [])),
+            patch.object(inventario, "nome_do_maestro", return_value=("Maestro", ["Cinza"])),
+            patch.object(inventario, "presets_com_caminho_fixo", return_value=["Presets: nenhum com caminho fixo"]),
+            patch.object(inventario.subprocess, "run", return_value=git_ok),
+            patch.object(inventario.Path, "home", return_value=self.home),
+            patch.dict(inventario.os.environ, {"MAESTRI_WORKSPACE_ID": "ws-geral"}),
+            redirect_stdout(saida),
+            patch.object(sys.stdout, "reconfigure", create=True),
+        ):
+            codigo = inventario.main()
+        self.assertEqual(codigo, 0)
+        texto = saida.getvalue()
+        self.assertIn("FALTA: produtores sem papel/raiz (Cinza (sem roleId, --add-dir ../../.. != raiz); ver references/setup.md §2–4):", texto)
+        self.assertIn('recrutar.py "Cinza" --replace --papel "Cinza" --ferramenta agy', texto)
+        self.assertIn("Formação: ALERTA — nenhum terminal com perfil Volume", texto)
 
 
 if __name__ == "__main__":
