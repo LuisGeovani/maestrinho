@@ -30,12 +30,12 @@ class TestInstalar(unittest.TestCase):
         texto = saida.getvalue()
         caminho = SCRIPT.parent.as_posix()
         self.assertIn(
-            f'claude --model opus --append-system-prompt-file "{caminho}/sistema.md" '
+            f'claude --model opus --effort medium --append-system-prompt-file "{caminho}/sistema.md" '
             f'--settings "{caminho}/settings.gerado.json"',
             texto,
         )
         self.assertIn('maestri preset create "Maestro Claude"', texto)
-        self.assertNotIn("--effort", texto)
+        self.assertIn("--effort medium", texto)
         gravar.assert_not_called()
         abrir_path.assert_not_called()
         abrir_builtin.assert_not_called()
@@ -43,7 +43,7 @@ class TestInstalar(unittest.TestCase):
         self.assertIn("PreToolUse", texto)
         self.assertIn("guarda.py", texto)
 
-    def test_instalacao_normal_grava_settings_sem_effort(self):
+    def test_instalacao_normal_grava_settings_com_effort_padrao(self):
         instalar = runpy.run_path(str(SCRIPT), run_name="instalar_test")
         with tempfile.TemporaryDirectory() as temp:
             destino = Path(temp) / "settings.gerado.json"
@@ -58,7 +58,7 @@ class TestInstalar(unittest.TestCase):
             self.assertIn('"PreToolUse"', gravar.call_args.args[1])
             comando = next(line.strip() for line in saida.getvalue().splitlines()
                            if line.strip().startswith("claude --model"))
-            self.assertNotIn("--effort", comando)
+            self.assertIn("--effort medium", comando)
 
     def test_atualiza_hooks_sem_duplicar_e_preserva_backup(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -123,6 +123,12 @@ class TestInstalar(unittest.TestCase):
                     self.assertIn(arq_skill, texto)
                     self.assertIn(f"--cli {cli}", texto)
                     self.assertIn(modelo, texto)
+                    if cli == "codex":
+                        self.assertIn("model_reasoning_effort=medium", texto)
+                    self.assertIn(".maestri/quadro/maestro-ativo.md", texto)
+                    self.assertIn('passar_bastao.py --forcar --para "<You>" --motivo "..."', texto)
+                    self.assertIn('passar_bastao.py --iniciar --para "<You>" --motivo "..."', texto)
+                    self.assertIn('passar_bastao.py --para "<successor>" --motivo "..."', texto)
                     self.assertIn(f'maestri preset create "{preset}"', texto)
                     if cli == "agy":
                         self.assertIn("maestro-gemini", next(

@@ -26,7 +26,7 @@ if str(AQUI) not in sys.path:
 from inicio import raiz as achar_raiz
 
 DEFAULTS_CLI = {
-    "claude": {"modelo": "opus", "effort": None, "nome": "Maestro Claude"},
+    "claude": {"modelo": "opus", "effort": "medium", "nome": "Maestro Claude"},
     "codex": {"modelo": "gpt-6.2-sol", "effort": "medium", "nome": "Maestro GPT"},
     "agy": {"modelo": "gemini-4-neon", "effort": "medium", "nome": "Maestro Gemini"},
 }
