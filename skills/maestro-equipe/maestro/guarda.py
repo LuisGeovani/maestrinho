@@ -16,6 +16,7 @@ import json
 import os
 import re
 import shlex
+import subprocess
 import sys
 from collections import namedtuple
 from pathlib import Path
@@ -26,9 +27,8 @@ SKILL = Path(__file__).resolve().parent.parent
 SCRIPTS = SKILL / "scripts"
 
 MSG = (
-    "BLOQUEADO pelo kit do Maestro: {motivo}. Você coordena e não executa: "
-    "despache isto a um terminal (scripts/maestri_batch.py) ou peça um resumo a um Batedor. "
-    "Se o usuário quer mesmo que você faça, explique e peça que ele rode o comando ou desligue o kit."
+    "BLOQUEADO pelo kit do Maestro: {motivo}. Pare. Não procure outra rota. "
+    "Despache a tarefa a um terminal pelo scripts/maestri_batch.py."
 )
 
 MSG_INICIO = f"Inicie a sessão no Bash ou PowerShell rodando primeiro: {COMANDO}"
@@ -51,10 +51,17 @@ FILTROS = {"grep", "cut", "sort", "uniq", "select-string", "select-object", "fin
 NEUTROS = {"cd", "pwd", "echo", "printf", "true", "set-location", "write-output", "write-host", "date", "test", "["}
 OPCOES_COM_VALOR = {"-n", "-c", "-m", "-A", "-B", "-C", "-e", "-f", "-d", "-k", "-t",
                     "-Pattern", "-TotalCount", "-Tail", "-First", "-Last", "-Head"}
-GIT_CONTEUDO = {"grep", "blame", "apply", "am"}
+GIT_INTEGRACAO = {
+    "add", "branch", "checkout", "cherry-pick", "commit", "diff", "fetch", "log",
+    "merge", "pull", "push", "rebase", "remote", "reset", "restore", "rev-parse",
+    "show", "stash", "status", "switch", "tag", "worktree",
+}
 GIT_SO_COM_RESUMO = {"diff", "show"}
 GIT_FLAGS_RESUMO = {"--stat", "--shortstat", "--numstat", "--name-only", "--name-status", "--check", "--summary"}
-REDIR_LIVRE = {"/dev/null", "$null", "nul"}
+GIT_FLAGS_GLOBAIS = {"--no-pager", "--paginate", "--literal-pathspecs", "--no-optional-locks"}
+GIT_FLAGS_COM_VALOR = {"-C", "-c", "--git-dir", "--work-tree"}
+GIT_FLAGS_COM_IGUAL = ("--git-dir=", "--work-tree=")
+AREAS_ESCRITA_SHELL = ("despachos", "quadro", "contexto")
 SHELLS = ("Bash", "PowerShell")
 FERRAMENTAS_AGY = {"read_file": "Read", "write_file": "Write", "edit_file": "Edit"}
 PATCH_ARQUIVO = re.compile(r"\*\*\* (?:Add File|Delete File|Update File|Move to): (.+)")
@@ -126,22 +133,49 @@ def escrita_permitida(caminho, cwd):
     return _area_do_claude(p, partes)
 
 
-def sem_heredoc(cmd):
+def escrita_shell_permitida(caminho, cwd):
+    # Só autorize destinos literais. O shell pode expandir um padrão para vários arquivos.
+    if re.search(r"[$`*?\[\]{},~%]", caminho):
+        return False
+    alvo = _norm(caminho, cwd)
+    base = raiz(cwd) / ".maestri"
+    return alvo is not None and any(_dentro(alvo, base / pasta) for pasta in AREAS_ESCRITA_SHELL)
+
+
+def sem_heredoc(cmd, shell):
     """Remove corpos de heredoc e here-strings (o texto do despacho pode citar npm, sed etc.)."""
-    cmd = re.sub(r"@'.*?'@", " ", cmd, flags=re.S)
-    cmd = re.sub(r'@".*?"@', " ", cmd, flags=re.S)
-    saida, fim = [], None
+    if shell == "PowerShell":
+        def remover(match):
+            texto = match.group()
+            inicio = cmd.rfind("\n", 0, match.start()) + 1
+            prefixo = cmd[inicio:match.start()]
+            lexemas = list(TOKEN_SHELL.finditer(prefixo))
+            if "".join(t.group() for t in lexemas) != prefixo or any(t.lastgroup == "comentario" for t in lexemas):
+                return texto
+            return " " if texto.startswith("@'") or "$(" not in texto else texto
+
+        return re.sub(r"@'\r?\n.*?^'@|@\"\r?\n.*?^\"@", remover, cmd, flags=re.S | re.M)
+    saida, fim, literal = [], None, False
     for linha in cmd.split("\n"):
         if fim is not None:
             if linha.strip() == fim:
                 fim = None
+            elif not literal and re.search(r"[$`]", linha):
+                return None
             continue
-        m = re.search(r"<<-?\s*['\"]?([A-Za-z_]\w*)['\"]?", linha)
-        if m:
-            fim = m.group(1)
-            linha = linha[: m.start()]
+        herdados = [t for t in TOKEN_SHELL.finditer(linha)
+                    if t.lastgroup == "redir" and t.group().lstrip("0123456789") == "<<"]
+        if len(herdados) > 1:
+            return None
+        if herdados:
+            operador = herdados[0]
+            m = re.match(r"""-?\s*(['"]?)([A-Za-z_]\w*)\1(?=\s|[;&|<>()]|$)""", linha[operador.end():])
+            if not m:
+                return None
+            literal, fim = bool(m.group(1)), m.group(2)
+            linha = linha[:operador.start()] + " " + linha[operador.end() + m.end():]
         saida.append(linha)
-    return "\n".join(saida)
+    return "\n".join(saida) if fim is None else None
 
 
 ATRIBUICAO = re.compile(r"""(?:^|[;&|\n])[ \t]*([A-Za-z_]\w*)=(?:"([^"$`]*)"|'([^']*)'|([^\s;&|$`"'()]+))""")
@@ -158,10 +192,11 @@ def expandir_variaveis(cmd):
     return re.sub(r"\$(?:\{(\w+)\}|(\w+))", lambda m: valores.get(m.group(1) or m.group(2), m.group(0)), cmd)
 
 
-def segmentos(cmd, cwd):
+def segmentos(cmd, cwd, shell):
     """Separa comandos literais e acompanha a pasta para os próximos segmentos."""
     # Preserva a distinção entre operadores e palavras entre aspas.
-    cmd = re.sub(r"\\(?=[\w .:\-])", "/", cmd)
+    if shell == "PowerShell":
+        cmd = re.sub(r"\\(?=[\w .:\-])", "/", cmd)
     saida, args, redirecionamentos, pastas = [], [], [], []
     operador, pos = None, 0
     for token in TOKEN_SHELL.finditer(cmd + "\n"):
@@ -174,7 +209,7 @@ def segmentos(cmd, cwd):
             if operador is None:
                 args.append(palavra)
             else:
-                redirecionamentos.append((operador, palavra))
+                redirecionamentos.append((operador, palavra, texto))
                 operador = None
         elif tipo == "redir":
             if operador is not None:
@@ -196,8 +231,8 @@ def segmentos(cmd, cwd):
 
 
 def preparar_comando(cmd, shell):
-    cmd = sem_heredoc(cmd)
-    return expandir_variaveis(cmd) if shell == "Bash" else cmd
+    cmd = sem_heredoc(cmd, shell)
+    return expandir_variaveis(cmd) if cmd is not None and shell == "Bash" else cmd
 
 
 def programa(tok):
@@ -240,7 +275,10 @@ def alvo_despacho(caminho, cwd):
 
 
 def inventario_executado(cmd, cwd, shell="Bash"):
-    for args, _, pasta in segmentos(preparar_comando(cmd, shell), cwd) or ():
+    cmd = preparar_comando(cmd, shell)
+    if cmd is None:
+        return False
+    for args, _, pasta in segmentos(cmd, cwd, shell) or ():
         if not args or programa(args[0]) not in PYTHON:
             continue
         argumentos = iter(args[1:])
@@ -257,6 +295,33 @@ def inventario_executado(cmd, cwd, shell="Bash"):
     return False
 
 
+def git_subcomando(args):
+    pos = 0
+    while pos < len(args):
+        arg = args[pos]
+        if arg in GIT_FLAGS_GLOBAIS or arg.startswith(GIT_FLAGS_COM_IGUAL):
+            pos += 1
+        elif arg in GIT_FLAGS_COM_VALOR:
+            pos += 2
+        else:
+            break
+    return pos
+
+
+def checkout_de_branch(globais, args, cwd):
+    if len(args) != 1 or args[0].startswith("-") or re.search(r"[$`~%]", args[0]):
+        return False
+    # Um único argumento também pode ser um pathspec. Confirme a branch no repositório selecionado.
+    try:
+        resultado = subprocess.run(
+            ["git", *globais, "show-ref", "--verify", "--quiet", f"refs/heads/{args[0]}"],
+            cwd=cwd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return resultado.returncode == 0
+
+
 def checar_segmento(seg, cwd, pendente=False, tem_grafo=False):
     """Devolve None se liberado, ou o motivo do bloqueio."""
     seg = sem_prefixos(seg)
@@ -265,20 +330,30 @@ def checar_segmento(seg, cwd, pendente=False, tem_grafo=False):
     if seg[0] in ("for", "select", "case", "foreach"):  # for n in A B C: só a lista de valores
         return None
     prog, args = programa(seg[0]), seg[1:]
-    if prog == "sed" and not any(a.startswith("-i") or a == "--in-place" for a in args):
-        prog = "sed-leitura"
+    if prog == "sed":
+        # Um programa sed geral pode gravar com w/s///w ou executar comandos com e.
+        script = args[1:] if args[:1] == ["-n"] else args
+        if not script or not re.fullmatch(r"(?:\d+|\$)?(?:,(?:\d+|\$))?p", script[0]):
+            return "sed fora do modo de leitura (impressão de linhas)"
+        if any(a.startswith("-") for a in script[1:]):
+            return "opções não permitidas no sed de leitura"
+        prog, args = "sed-leitura", script[1:]
     if prog == "maestri":
         sub = next((a.lower() for a in args if not a.startswith("-")), "")
         return MSG_INICIO if pendente and sub in {"ask", "recruit"} else None
     if prog == "graphify" and args and args[0] in {"query", "path", "explain"}:
         return None
     if prog == "git":
-        sub = next((a for a in args if not a.startswith("-")), "")
-        if sub in GIT_CONTEUDO:
-            return f"git {sub} (ler ou aplicar conteúdo de código)"
-        if sub in GIT_SO_COM_RESUMO and not (set(args) & GIT_FLAGS_RESUMO):
+        pos = git_subcomando(args)
+        sub = args[pos] if pos < len(args) else ""
+        subargs = args[pos + 1:]
+        if sub not in GIT_INTEGRACAO or any(a.startswith("--output") for a in subargs):
+            return "git fora dos comandos de integração ou com saída em arquivo"
+        if sub == "checkout" and not checkout_de_branch(args[:pos], subargs, cwd):
+            return "git checkout fora da troca para uma branch local confirmada"
+        if sub in GIT_SO_COM_RESUMO and not (set(subargs) & GIT_FLAGS_RESUMO):
             return f"git {sub} sem --stat/--name-only (ler o diff é revisão, trabalho de outra família)"
-        if sub == "log" and {"-p", "--patch"} & set(args):
+        if sub == "log" and {"-p", "--patch"} & set(subargs):
             return "git log -p (ler diff)"
         return None
     if prog in PYTHON:
@@ -296,7 +371,7 @@ def checar_segmento(seg, cwd, pendente=False, tem_grafo=False):
         alvos = [a for a in args if not a.startswith("-")]
         if pendente and any(alvo_despacho(a, cwd) for a in alvos):
             return MSG_INICIO
-        return None if alvos and all(escrita_permitida(a, cwd) for a in alvos) else "mkdir fora de .maestri/"
+        return None if alvos and all(escrita_shell_permitida(a, cwd) for a in alvos) else "mkdir fora das áreas de coordenação"
     if prog in LEITORES or prog in FILTROS:
         alvos = _arquivos_lidos(prog, args)
         if tem_grafo and not alvos and prog in {"ls", "dir", "get-childitem"}:
@@ -313,6 +388,8 @@ def checar_segmento(seg, cwd, pendente=False, tem_grafo=False):
 
 def checar_comando(cmd, cwd, shell="Bash", pendente=False, tem_grafo=False):
     cmd = preparar_comando(cmd, shell)
+    if cmd is None:
+        return "heredoc que não consegui analisar com segurança"
     internos = re.findall(r"\$\(([^()]*)\)", cmd)
     if shell == "Bash":
         internos += re.findall(r"`([^`]*)`", cmd)
@@ -321,17 +398,21 @@ def checar_comando(cmd, cwd, shell="Bash", pendente=False, tem_grafo=False):
             motivo = checar_comando(interno, cwd, shell, pendente, tem_grafo)
             if motivo:
                 return motivo
-    partes = segmentos(cmd, cwd)
+    partes = segmentos(cmd, cwd, shell)
     if partes is None:
         return "comando que não consegui analisar (aspas ou redirecionamento)"
     for args, redirecionamentos, pasta in partes:
-        for operador, alvo in redirecionamentos:
+        for operador, alvo, original in redirecionamentos:
             if ">" not in operador:
                 continue
-            livre = operador.endswith("&") or alvo.lower() in REDIR_LIVRE
+            livre = (
+                (operador.endswith("&") and alvo.isascii() and alvo.isdecimal())
+                or (shell == "Bash" and alvo == "/dev/null")
+                or (shell == "PowerShell" and original.lower() == "$null")
+            )
             if pendente and not livre and alvo_despacho(alvo, pasta):
                 return MSG_INICIO
-            if not livre and not escrita_permitida(alvo, pasta):
+            if not livre and not escrita_shell_permitida(alvo, pasta):
                 return f"redirecionamento para arquivo do projeto ({alvo})"
         motivo = checar_segmento(args, pasta, pendente, tem_grafo)
         if motivo:
@@ -406,7 +487,7 @@ CASOS = [
     ("Bash", "cat src/main.ts", False),
     ("Bash", "head -40 .maestri/relatorios/PJ-T1.md 2>&1", True),
     ("Bash", "echo oi > src/x.ts", False),
-    ("Bash", "echo oi > .maestri/quadro.md", True),
+    ("Bash", "echo oi > .maestri/quadro/pendencias.md", True),
     ("Bash", "sed -i 's/a/b/' src/x.ts", False),
     ("Bash", 'maestri role write "Papel" "$(cat .maestri/papeis/x.md)"', True),
     ("Bash", 'maestri role write "Papel" "$(cat src/x.md)"', False),
@@ -577,7 +658,7 @@ def main():
     else:
         motivo = decidir(ferramenta, pendente=pendente)
     if motivo:
-        motivo = motivo if motivo == MSG_INICIO or DICA_GRAFO in motivo else MSG.format(motivo=motivo)
+        motivo = motivo if motivo == MSG_INICIO else MSG.format(motivo=motivo)
     return responder(args.cli, motivo)
 
 

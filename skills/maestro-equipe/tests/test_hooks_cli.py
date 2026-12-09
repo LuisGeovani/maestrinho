@@ -67,6 +67,101 @@ class TestHooksCli(unittest.TestCase):
                     retorno = self.hook(cli, SKILL.parents[1], "PreToolUse", *shell(cli, comando))
                     self.assert_decisao(retorno, cli, permitir)
 
+    def test_portao_git_checkout_e_opcoes_globais(self):
+        cwd = SKILL.parents[1]
+        caso = (
+            ("git checkout -- src/x.py", False),
+            ("git checkout HEAD -- src/x.py", False),
+            ("git checkout HEAD src/x.py", False),
+            ("git checkout src/x.py", False),
+            ("git checkout .", False),
+            ("git checkout --pathspec-from-file=arquivos.txt", False),
+            ("git --no-pager checkout -- src/x.py", False),
+            ("git switch branch", True),
+            ("git restore --source=HEAD --worktree -- src/x.py", True),
+            ("git --no-pager status", True),
+            ("git -c core.quotepath=false diff --stat", True),
+            ("git --no-pager diff src/x", False),
+            ("git --paginate --literal-pathspecs --no-optional-locks -C . --git-dir .git --work-tree=. status", True),
+            ("git --git-dir=.git --work-tree . diff src/x", False),
+        )
+        refs = subprocess.check_output(
+            ["git", "for-each-ref", "--count=1", "--format=%(refname:short)", "refs/heads"],
+            cwd=cwd, encoding="utf-8",
+        ).splitlines()
+        self.assertTrue(refs, "A fixture precisa de uma branch local para testar git checkout")
+        caso += (
+            (f'git checkout "{refs[0]}"', True),
+            (f'git --no-pager -C . checkout "{refs[0]}"', True),
+            (f'git --no-pager checkout "{refs[0]}" src/x.py', False),
+        )
+        for cli in CLIS:
+            for comando, permitir in caso:
+                with self.subTest(cli=cli, comando=comando):
+                    retorno = self.hook(cli, cwd, "PreToolUse", *shell(cli, comando), portao=True)
+                    self.assert_decisao(retorno, cli, permitir)
+
+    def test_portao_bloqueia_escrita_shell_e_mantem_coordenacao(self):
+        proibidos = (
+            "cp AGENTS.md src/app.py",
+            "mv .maestri/quadro/nota.md src/app.py",
+            "sed -i 's/a/b/' src/app.py",
+            "sed -n 'w src/app.py' AGENTS.md",
+            "sed --in-place=.bak 's/a/b/' AGENTS.md",
+            "echo texto | tee src/app.py",
+            "echo texto > src/app.py",
+            "echo texto >> src/app.py",
+            "echo texto >> .maestri/relatorios/fora.md",
+            "git diff --stat --output=src/app.py",
+            "Copy-Item -LiteralPath AGENTS.md -Destination src/app.py",
+            "Move-Item -LiteralPath AGENTS.md -Destination src/app.py",
+            "Set-Content -LiteralPath src/app.py -Value texto",
+            "echo texto | Out-File src/app.py",
+            "New-Item -Path src/app.py -ItemType File",
+            """python -c "open('src/app.py', 'w').write('texto')" """.rstrip(),
+            """node -e "require('fs').writeFileSync('src/app.py', 'texto')" """.rstrip(),
+        )
+        permitidos = (
+            "echo texto > .maestri/despachos/teste.md",
+            "echo texto >> .maestri/quadro/teste.md",
+            "echo texto > .maestri/contexto/teste.md",
+            "git add src/app.py && git commit -m integracao",
+            INVENTARIO,
+            "maestri ask Produtor mensagem",
+            "sed -n '1,10p' AGENTS.md",
+            "maestri list 2>&1",
+        )
+        post = {
+            "claude": {},
+            "codex": {"tool_response": "== CLIs\n== Cotas\n"},
+            "agy": {"error": ""},
+        }
+        for cli in CLIS:
+            with tempfile.TemporaryDirectory() as pasta:
+                cwd = Path(pasta)
+                (cwd / ".maestri").mkdir()
+                self.hook(cli, cwd, "PostToolUse", *shell(cli, INVENTARIO), **post[cli]).check_returncode()
+                for comando in (*proibidos, *permitidos):
+                    with self.subTest(cli=cli, comando=comando):
+                        retorno = self.hook(cli, cwd, "PreToolUse", *shell(cli, comando), portao=True)
+                        self.assert_decisao(retorno, cli, comando in permitidos)
+                        if comando in proibidos:
+                            motivo = json.loads(retorno.stdout)["reason"] if cli == "agy" else retorno.stderr
+                            self.assertIn("Pare. Não procure outra rota. Despache", motivo)
+
+    def test_heredoc_bash_preserva_comando_ao_lado_do_delimitador(self):
+        cwd = SKILL.parents[1]
+        for sufixo in ("; cp AGENTS.md src/app.py", " > src/app.py", r" > .maestri\quadro\fora.md", ""):
+            comando = f"maestri list <<'EOF'{sufixo}\ncp citado no texto\nEOF"
+            with self.subTest(sufixo=sufixo):
+                retorno = self.hook("claude", cwd, "PreToolUse", "Bash", {"command": comando}, portao=True)
+                self.assert_decisao(retorno, "claude", not sufixo)
+
+    def test_heredoc_bash_nao_esconde_substituicao_executavel(self):
+        comando = "maestri list <<EOF\n$(cp AGENTS.md src/app.py)\nEOF"
+        retorno = self.hook("claude", SKILL.parents[1], "PreToolUse", "Bash", {"command": comando}, portao=True)
+        self.assert_decisao(retorno, "claude", False)
+
     def test_pretooluse_escrita_mesma_politica_nos_tres_clis(self):
         for cli in CLIS:
             for arquivo, permitir in (("src/app.py", False), (".maestri/contexto/teste.md", True)):
