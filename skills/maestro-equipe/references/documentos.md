@@ -30,6 +30,8 @@ Cota no início: <short cotas.py output>
 
 - **Overnight autonomy ("pode fazer tudo"):** write a plan with guard-rails (Claude Pro 5h > 80% or weekly > 75% → pause; pool ≥ 80% only irreplaceable; no push or global config without authorization), run round after round, commit each approved task, and close with `.maestri/entregas/relatorio-noite.md` plus updated `pendencias.md`.
 
+The baton `.maestri/quadro/maestro-ativo.md` is UTF-8 without BOM, five lines with final LF: `Versão: 1`, `Ativo: <Nome>`, `Anterior: <Nome|->`, `Geração: <N>`, `Atualizado em: <UTC>`. Only `passar_bastao.py` writes it; absence keeps legacy behavior. Initial generation is 1 with `Anterior: -`. The handoff appends `- Bastão g<N> | <UTC> | <Anterior> → <Ativo> | <motivo>` to `pendencias.md`; forced recovery includes `(forçado)`. The next board summary may overwrite it.
+
 ## Open items for resuming work (`.maestri/quadro/pendencias.md`; Maestro-only)
 
 Complements the round board: keep to 30 lines or fewer, overwriting at the end of each round and on closeout, without accumulating history. The SessionStart hook injects this content to resume work; it truncates at 40 lines or 3000 characters and warns when truncated. Use these four sections with short items:

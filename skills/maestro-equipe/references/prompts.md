@@ -184,6 +184,9 @@ Aceite e prova: each step 1–3 with evidence in the report. If an essential inp
 
 ## 5. Consultation (Conselho, critique, research)
 
+For the three-Maestro N4 Conselho at fixed `medium`, write independent briefings at `.maestri/contexto/<ID>-<claude|gpt|gemini>.md`, with fields `ID`, `Solicitante`, `Pergunta`, `Ângulo`, `Fatos e limites`, `Leituras permitidas`, `Formato e prazo`. Give the same question and distinct angles; omit peers' opinions. Collect missing evidence through a producer first. The active Maestro fixes its own opinion before reading returns. Each voice answers in at most 12 lines, using `ID:`, `RECOMENDAÇÃO:`, `ALTERNATIVAS:` (up to two with trade-offs), `RISCO:`, `EVIDÊNCIA:` (file:line or verified source), `MUDARIA SE:`, `PENDÊNCIAS:`; mark unsupported claims `[incerto]`. The active Maestro records agreement, each dissent with reasons/evidence, absences and recommendation; the user decides.
+
+
 ```text
 Tamanho: <P|M|G> (G only with an `Indivisível: <motivo>` line in an indivisible consultation/audit; G for implementation: split it)
 Roteamento: <modelo> <effort> | custo <n> | <mínimo apto | descartado: <par mais barato> porque <motivo>>

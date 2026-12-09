@@ -25,6 +25,8 @@ A single order in 5 steps, with no favorite family (details and raw proof in `re
 3. **Reject rationalizations** ("just one line", "faster", "just a look", "busy", "it's config"). No terminal: recruit, re-link (`recruit --replace`) or ask the user.
 4. **Maestro kit:** `python <SKILL>/maestro/instalar.py` installs the hook that blocks work tools; if it blocks, dispatch without workarounds (`references/setup.md`).
 
+In the Conselho, only the baton holder coordinates, dispatches, updates the board and integrates; inactive Maestros wait or give read-only opinions when consulted.
+
 ## Session start (Início de sessão) (always, before the first request)
 
 1. `python <SKILL>/scripts/inventario.py` (CLIs, models, your name, quotas, workspace roles/Volume); if it says "Antigravity: FALTA", run `configurar_antigravity.py` and warn; if it says `FALTA:` (missing `roleId` / `--add-dir ../../..`) or alerts on missing `Volume` profile, fix per `references/setup.md` (§2–4: `maestri check` idle -> `criar_papel.py ... --aplicar` -> `recrutar.py <Nome> --replace --papel <Nome> --ferramenta <tool> --modelo <model>`).
@@ -71,7 +73,7 @@ Apply the **Decision tree** (`↔` same tier; `→` escalation/preference; **Ast
 | Formal record drafting | Argon medium/high ↔ Sol medium/high ↔ Neon medium → Opus 5.5 (escalation/N3 risk only) |
 | Source/fact verification | Haiku 5.5 medium ↔ Hydrogen medium/high ↔ Sol medium ↔ Sonnet 5.5 medium (shell + raw proof) |
 | Crítico / N2 risk / diagnosis | Logic: Hydrogen high ↔ Sol medium/high. Judgment: Neon/Orchestrator Neon medium ↔ Sonnet 5.5 medium/high. N3 risk: Neon high ↔ Astra ↔ Opus 5.5 → Fable |
-| Arquiteto / Conselho | Spec/N3: Neon medium ↔ Sol medium/high ↔ Sonnet 5.5 medium. Conselho (1/family): Neon + Astra + Opus 5.5 (`medium`/`high`; Fable escalation only) |
+| Arquiteto / Conselho | Spec/N3: Neon medium ↔ Sol medium/high ↔ Sonnet 5.5 medium. N4 Conselho: the three Maestro terminals (Claude Opus 5.5, GPT gpt-6.2-sol (provisional; Maestro models pending the model research), Gemini Neon), fixed `medium` |
 | Revisor | Low risk (≠ author): Hydrogen ↔ Argon ↔ Sol ↔ Sonnet 5.5 medium. N2 risk/N3: Sol ↔ Sonnet 5.5 medium/high → Neon → Astra (N3 risk/escalation only) |
 | Revisor (text) | Family ≠ author: Terra ↔ Argon ↔ Sol ↔ Sonnet 5.5 medium |
 | QA visual | Terra medium ↔ Hydrogen medium/high ↔ Argon medium ↔ Sonnet 5.5 medium |
