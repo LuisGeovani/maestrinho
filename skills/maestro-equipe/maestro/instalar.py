@@ -1,83 +1,306 @@
-﻿"""Prepara o kit do Maestro nesta máquina e imprime o comando do preset.
+"""Prepara o kit do Maestro nesta máquina e imprime o comando do preset.
 
 Uso:
-    python instalar.py [--modelo opus] [--effort EFFORT (opcional; omitido por padrão)] [--nome Maestro]
+    python instalar.py [--cli {claude,codex,agy}] [--modelo M] [--effort E]
+                       [--nome NOME] [--raiz PASTA] [--pasta-papel PASTA] [--dry-run]
 
-Gera settings.gerado.json (ao lado deste arquivo) com os hooks do kit
-apontando para os scripts com caminhos absolutos, e imprime:
-- o comando do terminal do Maestro (claude com --append-system-prompt-file e --settings);
-- a linha `maestri preset create` para cadastrar o preset com o modo Maestro ligado.
-Não altera nada fora desta pasta. Rode de novo se mover a skill de lugar.
+Para `--cli claude` (padrão), gera settings.gerado.json ao lado deste arquivo.
+Para `--cli codex` e `--cli agy`, cria/atualiza a pasta de papel do Maestro
+com instruções (`AGENTS.md` ou `.agents/rules/maestro.md`), hooks com `--cli`
+escopados só à pasta do Maestro, e disponibiliza a skill (junction ou cópia)
+sem sobrescrever pasta não relacionada.
 """
 import argparse
 import json
+import os
 import shutil
+import subprocess
 import sys
 from pathlib import Path
 
 AQUI = Path(__file__).resolve().parent
+SKILL = AQUI.parent
+if str(AQUI) not in sys.path:
+    sys.path.insert(0, str(AQUI))
+
+from inicio import raiz as achar_raiz
+
+DEFAULTS_CLI = {
+    "claude": {"modelo": "opus", "effort": None, "nome": "Maestro Claude"},
+    "codex": {"modelo": "gpt-6.2-sol", "effort": "medium", "nome": "Maestro GPT"},
+    "agy": {"modelo": "gemini-4-neon", "effort": "medium", "nome": "Maestro Gemini"},
+}
 
 
 def caminho(p: Path) -> str:
     return p.as_posix()  # barras normais funcionam no Windows e evitam escapes
 
 
+def _hooks_para_cli(cli: str, python: str) -> dict:
+    inicio_cmd = f'"{python}" "{caminho(AQUI / "inicio.py")}"'
+    guarda_cmd = f'"{python}" "{caminho(AQUI / "guarda.py")}"'
+    if cli != "claude":
+        inicio_cmd += f" --cli {cli}"
+        guarda_cmd += f" --cli {cli}"
+
+    if cli == "agy":
+        session_start = [{"command": inicio_cmd, "timeout": 15}]
+    else:
+        session_start = [{
+            "matcher": "startup|resume|clear|compact",
+            "hooks": [{"type": "command", "command": inicio_cmd, "timeout": 15}],
+        }]
+
+    if cli == "codex":
+        pre_matcher, post_matcher = "*", "Bash"
+    elif cli == "agy":
+        pre_matcher, post_matcher = "*", "run_command"
+    else:
+        pre_matcher, post_matcher = "*", "Bash|PowerShell"
+
+    return {"hooks": {
+        "SessionStart": session_start,
+        "PreToolUse": [{
+            "matcher": pre_matcher,
+            "hooks": [{"type": "command", "command": f"{guarda_cmd} --portao", "timeout": 15}],
+        }],
+        "PostToolUse": [{
+            "matcher": post_matcher,
+            "hooks": [{"type": "command", "command": guarda_cmd, "timeout": 15}],
+        }],
+    }}
+
+
+def _eh_link_ou_juncao(p: Path) -> bool:
+    if p.is_symlink() or getattr(os.path, "isjunction", lambda _p: False)(p):
+        return True
+    if not p.exists():
+        return False
+    try:
+        esperado = p.parent.resolve() / p.name
+        return p.resolve() != esperado
+    except OSError:
+        return True
+
+
+def _validar_destino_sem_escape(pasta_papel: Path, destino: Path) -> None:
+    """Reject links/junctions inside the role folder that escape it."""
+    base_res = pasta_papel.resolve()
+    atual = pasta_papel
+    for parte in destino.relative_to(pasta_papel).parts:
+        atual = atual / parte
+        if _eh_link_ou_juncao(atual):
+            raise ValueError(f"destino escapa da pasta de papel por link/junção: {caminho(atual)}")
+        if atual.exists():
+            try:
+                atual.resolve().relative_to(base_res)
+            except ValueError as exc:
+                raise ValueError(f"destino resolve fora da pasta de papel: {caminho(atual)}") from exc
+
+
+def _validar_pasta_papel_maestro(pasta_papel: Path, cli: str) -> None:
+    """Require positive Maestro ownership on an existing role folder and block link/junction escapes."""
+    alvo = pasta_papel
+    while not alvo.exists() and not _eh_link_ou_juncao(alvo) and alvo.parent != alvo:
+        alvo = alvo.parent
+    if _eh_link_ou_juncao(pasta_papel) or _eh_link_ou_juncao(alvo):
+        raise ValueError(f"pasta de papel é ou atravessa link/junção (recusada): {caminho(pasta_papel)}")
+    if not pasta_papel.exists():
+        return
+    if not pasta_papel.is_dir():
+        raise ValueError(f"pasta de papel não é diretório: {caminho(pasta_papel)}")
+
+    instr = pasta_papel / ("AGENTS.md" if cli == "codex" else ".agents/rules/maestro.md")
+    hooks = pasta_papel / (".codex/hooks.json" if cli == "codex" else ".agents/hooks.json")
+    for destino in (instr, instr.with_suffix(instr.suffix + ".bak"),
+                    hooks, hooks.with_suffix(hooks.suffix + ".bak")):
+        _validar_destino_sem_escape(pasta_papel, destino)
+
+    marcadores_instr = ("# You are this team's Maestro in Maestri", "# Você é o Maestro")
+    tem_instr_maestro = False
+    if instr.exists():
+        if not instr.is_file():
+            raise ValueError(f"arquivo de instruções inválido em pasta existente: {caminho(instr)}")
+        texto_instr = instr.read_text(encoding="utf-8", errors="replace")
+        if not any(m in texto_instr for m in marcadores_instr):
+            raise ValueError(f"pasta de papel existente pertence a outro papel/arquivo: {caminho(instr)}")
+        tem_instr_maestro = True
+
+    tem_hooks_maestro = False
+    if hooks.exists():
+        if not hooks.is_file():
+            raise ValueError(f"arquivo de hooks inválido em pasta existente: {caminho(hooks)}")
+        texto_hooks = hooks.read_text(encoding="utf-8", errors="replace")
+        if "guarda.py" not in texto_hooks and "inicio.py" not in texto_hooks:
+            raise ValueError(f"hooks existentes não pertencem ao kit do Maestro: {caminho(hooks)}")
+        tem_hooks_maestro = True
+
+    if not (tem_instr_maestro or tem_hooks_maestro):
+        raise ValueError(
+            f"pasta de papel existente sem identificação do Maestro (recusada): {caminho(pasta_papel)}"
+        )
+
+
+def _gravar_texto(destino: Path, conteudo: str, *, dry_run: bool, rotulo: str,
+                  pasta_papel: Path | None = None) -> None:
+    if dry_run:
+        print(f"Prévia de {rotulo}: {caminho(destino)}")
+        print(conteudo, end="" if conteudo.endswith("\n") else "\n")
+        return
+    bak = destino.with_suffix(destino.suffix + ".bak")
+    if pasta_papel is not None:
+        _validar_destino_sem_escape(pasta_papel, destino)
+        _validar_destino_sem_escape(pasta_papel, bak)
+    elif _eh_link_ou_juncao(destino) or _eh_link_ou_juncao(bak):
+        raise ValueError(f"destino ou backup é link/junção (recusado): {caminho(destino)}")
+    destino.parent.mkdir(parents=True, exist_ok=True)
+    if destino.exists():
+        if destino.read_text(encoding="utf-8", errors="replace") != conteudo:
+            shutil.copy2(destino, bak)
+    destino.write_text(conteudo, encoding="utf-8", newline="\n")
+    print(f"Gerado ({rotulo}): {caminho(destino)}")
+
+
+def _destino_skill(cli: str) -> Path:
+    if cli == "codex":
+        codex_home = os.environ.get("CODEX_HOME")
+        if codex_home:
+            return Path(codex_home) / "skills" / "maestro-equipe"
+        return Path.home() / ".agents" / "skills" / "maestro-equipe"
+    return Path.home() / ".gemini" / "config" / "skills" / "maestro-equipe"
+
+
+def _disponibilizar_skill(destino: Path, *, dry_run: bool) -> None:
+    if dry_run:
+        print(f"Prévia de skill: {caminho(destino)} -> {caminho(SKILL)}")
+        return
+    try:
+        origem_res = SKILL.resolve()
+        if destino.exists() or destino.is_symlink():
+            if destino.resolve() == origem_res:
+                print(f"Skill ok: {caminho(destino)}")
+                return
+            print(f"aviso: pasta de skill existente não relacionada mantida: {caminho(destino)}")
+            return
+        destino.parent.mkdir(parents=True, exist_ok=True)
+        if os.name == "nt":
+            res = subprocess.run(
+                ["cmd", "/c", "mklink", "/J", str(destino), str(SKILL)],
+                capture_output=True, text=True,
+            )
+            if res.returncode == 0 and destino.exists():
+                print(f"Skill (junction): {caminho(destino)} -> {caminho(SKILL)}")
+                return
+        else:
+            os.symlink(SKILL, destino, target_is_directory=True)
+            print(f"Skill (symlink): {caminho(destino)} -> {caminho(SKILL)}")
+            return
+        shutil.copytree(SKILL, destino)
+        print(f"Skill (cópia): {caminho(destino)}")
+    except OSError as exc:
+        print(f"aviso: não foi possível disponibilizar skill em {caminho(destino)}: {exc}")
+
+
+def _comando_preset(cli: str, modelo: str, effort: str | None, destino_cfg: Path,
+                    raiz_proj: Path, pasta_papel: Path) -> str:
+    if cli == "claude":
+        ef = f" --effort {effort}" if effort else ""
+        return (
+            f'claude --model {modelo}{ef} '
+            f'--append-system-prompt-file "{caminho(AQUI / "sistema.md")}" '
+            f'--settings "{caminho(destino_cfg)}"'
+        )
+    if cli == "codex":
+        ef_flag = f" -c model_reasoning_effort={effort}" if effort else ""
+        return (
+            f'codex --no-alt-screen --cd "{caminho(pasta_papel)}" '
+            f'--add-dir "{caminho(raiz_proj)}" --model {modelo}{ef_flag} '
+            '--sandbox workspace-write --ask-for-approval on-request '
+            '--enable hooks -c web_search=disabled'
+        )
+    modelo_agy = f"{modelo}-{effort}" if effort else modelo
+    agy_cmd = f'agy --model {modelo_agy} --mode auto --add-dir "{caminho(raiz_proj)}"'
+    if os.name == "nt":
+        return f'Set-Location "{caminho(pasta_papel)}"; if ($?) {{ {agy_cmd} }}'
+    return f'cd "{caminho(pasta_papel)}" && {agy_cmd}'
+
+
 def main() -> int:
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")
     ap = argparse.ArgumentParser()
-    ap.add_argument("--modelo", default="opus")
+    ap.add_argument("--cli", choices=("claude", "codex", "agy"), default="claude")
+    ap.add_argument("--modelo", help="modelo padrão do Maestro para a CLI escolhida")
     ap.add_argument("--effort", help="effort explícito para incluir no comando")
-    ap.add_argument("--nome", default="Maestro")
+    ap.add_argument("--nome", help="nome do preset no Maestri")
+    ap.add_argument("--raiz", help="raiz do projeto (para pasta de papel de codex/agy)")
+    ap.add_argument("--pasta-papel", help="pasta de papel do Maestro (codex/agy)")
     ap.add_argument("--dry-run", action="store_true", help="imprime o que seria gerado sem gravar ou cadastrar")
     args = ap.parse_args()
 
-    python = caminho(Path(sys.executable))
-    eventos = {
-        "SessionStart": ("startup|resume|clear|compact", "inicio.py"),
-        "PreToolUse": ("*", "guarda.py"),
-        "PostToolUse": ("Bash|PowerShell", "guarda.py"),
-    }
-    settings = {"hooks": {
-        evento: [{
-            "matcher": matcher,
-            "hooks": [{
-                "type": "command",
-                "command": f'"{python}" "{caminho(AQUI / script)}"'
-                + (" --portao" if evento == "PreToolUse" else ""),
-                "timeout": 15,
-            }],
-        }]
-        for evento, (matcher, script) in eventos.items()
-    }}
-    destino = AQUI / "settings.gerado.json"
-    settings_json = json.dumps(settings, indent=2, ensure_ascii=False) + "\n"
-    if not args.dry_run:
-        if destino.exists():
-            if destino.read_text(encoding="utf-8") != settings_json:
-                shutil.copy2(destino, destino.with_suffix(".json.bak"))
-        destino.write_text(settings_json, encoding="utf-8")
+    padrao = DEFAULTS_CLI[args.cli]
+    modelo = args.modelo or padrao["modelo"]
+    effort = args.effort if args.effort is not None else padrao["effort"]
+    nome = args.nome or padrao["nome"]
 
-    effort = f" --effort {args.effort}" if args.effort else ""
-    comando = (
-        f'claude --model {args.modelo}{effort} '
-        f'--append-system-prompt-file "{caminho(AQUI / "sistema.md")}" '
-        f'--settings "{caminho(destino)}"'
+    python = caminho(Path(sys.executable))
+    settings_json = json.dumps(_hooks_para_cli(args.cli, python), indent=2, ensure_ascii=False) + "\n"
+
+    raiz_proj = Path(args.raiz).resolve() if args.raiz else achar_raiz(Path.cwd())
+    pasta_papel_bruta = (
+        Path(os.path.abspath(args.pasta_papel))
+        if args.pasta_papel
+        else raiz_proj / ".maestri" / f"maestro-{'gpt' if args.cli == 'codex' else 'gemini'}"
     )
-    if args.dry_run:
-        print(f"Prévia de settings: {caminho(destino)}")
-        print(settings_json, end="")
+
+    if args.cli == "claude":
+        pasta_papel = pasta_papel_bruta.resolve()
+        destino = AQUI / "settings.gerado.json"
+        if not args.dry_run:
+            bak = destino.with_suffix(".json.bak")
+            if _eh_link_ou_juncao(destino) or _eh_link_ou_juncao(bak):
+                print(f"erro: destino ou backup é link/junção (recusado): {caminho(destino)}", file=sys.stderr)
+                return 2
+            if destino.exists():
+                if destino.read_text(encoding="utf-8") != settings_json:
+                    shutil.copy2(destino, bak)
+            destino.write_text(settings_json, encoding="utf-8")
+            print(f"Gerado: {caminho(destino)}")
+        else:
+            print(f"Prévia de settings: {caminho(destino)}")
+            print(settings_json, end="")
     else:
-        print(f"Gerado: {caminho(destino)}")
+        try:
+            _validar_pasta_papel_maestro(pasta_papel_bruta, args.cli)
+            pasta_papel = pasta_papel_bruta.resolve()
+            sistema = (AQUI / "sistema.md").read_text(encoding="utf-8")
+            if args.cli == "codex":
+                _gravar_texto(pasta_papel / "AGENTS.md", sistema, dry_run=args.dry_run,
+                              rotulo="instruções (AGENTS.md)", pasta_papel=pasta_papel)
+                destino = pasta_papel / ".codex" / "hooks.json"
+            else:
+                _gravar_texto(pasta_papel / ".agents" / "rules" / "maestro.md", sistema,
+                              dry_run=args.dry_run, rotulo="instruções (maestro.md)", pasta_papel=pasta_papel)
+                destino = pasta_papel / ".agents" / "hooks.json"
+            _gravar_texto(destino, settings_json, dry_run=args.dry_run, rotulo="hooks", pasta_papel=pasta_papel)
+        except ValueError as exc:
+            print(f"erro: {exc}", file=sys.stderr)
+            return 2
+        _disponibilizar_skill(_destino_skill(args.cli), dry_run=args.dry_run)
+
+    comando = _comando_preset(args.cli, modelo, effort, destino, raiz_proj, pasta_papel)
     print("\nComando do terminal do Maestro:")
     print(f"  {comando}")
+    if args.cli == "agy":
+        print(f"  (iniciar na pasta de papel: {caminho(pasta_papel)})")
     print("\nCadastrar o preset (rode num terminal com o modo Maestro ligado, ou peça ao usuário):")
-    linha_preset = f'maestri preset create "{args.nome}" --command ' + repr(comando) + " --maestro on"
+    linha_preset = f'maestri preset create "{nome}" --command ' + repr(comando) + " --maestro on"
     print(f"  {linha_preset}")
+    if args.cli == "claude":
+        print('  (alias legado: "Maestro"; se já existir, use esse nome ou recrie como "Maestro Claude")')
     print("\nTestar o guarda: python " + caminho(AQUI / "guarda.py") + " --teste")
     return 0
 
 
 if __name__ == "__main__":
     sys.exit(main())
-
