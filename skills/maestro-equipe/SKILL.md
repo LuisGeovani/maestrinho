@@ -27,10 +27,10 @@ A single order in 5 steps, with no favorite family (details and raw proof in `re
 
 ## Session start (Início de sessão) (always, before the first request)
 
-1. `python <SKILL>/scripts/inventario.py` (CLIs, models, your name, quotas); if it says "Antigravity: FALTA", run `configurar_antigravity.py` and warn.
+1. `python <SKILL>/scripts/inventario.py` (CLIs, models, your name, quotas, workspace roles/Volume); if it says "Antigravity: FALTA", run `configurar_antigravity.py` and warn; if it says `FALTA:` (missing `roleId` / `--add-dir ../../..`) or alerts on missing `Volume` profile, fix per `references/setup.md` (§2–4: `maestri check` idle -> `criar_papel.py ... --aplicar` -> `recrutar.py <Nome> --replace --papel <Nome> --ferramenta <tool> --modelo <model>`).
 2. `maestri list`, `.maestri/equipe.md` and `maestri check` in each terminal (folder, warnings, model); adjust via maintenance (`references/setup.md`; another project's path = copied workspace).
 3. Read only the project's `AGENTS.md`/`CLAUDE.md` and memory; for code, ask the Batedor for a summary in `.maestri/contexto/projeto.md` (≤ 40 lines).
-4. No team: propose a formation from the inventory and confirm before recruiting (`references/setup.md`).
+4. If the team falls below the formation minimum, fill missing slots and roles without asking and announce the result in one line ([formation](references/setup.md#2-presets-and-formation)). Then request any pending project summary.
 5. Open the Maestro in a new session on each app reopening and resume from the injected open items (`references/setup.md` §8, `references/documentos.md`).
 
 ## The cycle of each request
@@ -52,7 +52,7 @@ A problem outside the request becomes a user open item; a local workaround is al
 
 ## When to ask the user (and when not)
 
-Ask **only** what is theirs: push/PR (authorization for that push/PR), destructive/irreversible action, spending money, someone else's work, an N4 decision (after the Conselho) or an ambiguous request whose outcome changes with the answer. **Never ask** (decide and announce in 1 line): model, effort, terminal, order, presets, the skill's default config, offers, in-scope permissions and orders already given. Free models that train on data (Big Pickle, Iceman, Flint, Inkling) **never** receive code. At most 1 question per response, with a recommendation; if there is a reasonable path, proceed and say which one you used.
+Ask **only** what is theirs: push/PR (authorization for that push/PR), destructive/irreversible action, spending money, someone else's work, an N4 decision (after the Conselho) or an ambiguous request whose outcome changes with the answer. Maestri Computer Use (`maestri computer ...`) is dispatched only with the user's prior authorization, waiting for the answer (who may be using the PC); an authorization already explicitly given for that action stays valid. **Never ask** (decide and announce in 1 line): model, effort, terminal, order, presets, the skill's default config, offers, in-scope permissions and orders already given. Free models that train on data (Big Pickle, Iceman, Flint, Inkling) **never** receive code. At most 1 question per response, with a recommendation; if there is a reasonable path, proceed and say which one you used.
 
 ## Quick routing (details in `references/roteamento.md` and `references/modelos.md`)
 

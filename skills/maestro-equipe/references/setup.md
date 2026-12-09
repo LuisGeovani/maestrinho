@@ -1,6 +1,6 @@
 # Team Setup in Maestri
 
-Confirm each block with the user before running (presets, roles, recruitment, and any global configuration). `<SKILL>` is this skill's folder; `<RAIZ>`, the project's absolute path. Tested on 2026-11-18 (Windows 11, Maestri e80f02c7, Claude Code 2.1.328, agy 1.5.12, Codex 0.170.0, OpenCode 2.3.2): `docs/testes/` in the skill repository.
+Confirm changes to global configuration outside the workspace, including global presets, PATH, and Graphify installation. Formation, roles, and recruitment are standard workspace setup and need no confirmation (§2). `<SKILL>` is this skill's folder; `<RAIZ>`, the project's absolute path. Tested on 2026-11-18 (Windows 11, Maestri e80f02c7, Claude Code 2.1.328, agy 1.5.12, Codex 0.170.0, OpenCode 2.3.2): `docs/testes/` in the skill repository.
 
 ## 1. Inventory (always first)
 
@@ -17,7 +17,7 @@ Plans and quotas come from `inventario.py` and `cotas.py`: do not ask. Ask only 
 
 ### Graphify: installation and local graph
 
-Back up existing configs and instructions before installing or registering integrations. Pin the version: `uv tool install graphifyy==0.9.123`; without uv, `python -m pip install --user graphifyy==0.9.123`. Register each client with `graphify install --platform claude`, `graphify install --platform codex`, and `graphify install --platform opencode`; in Antigravity use `graphify antigravity install`, which also creates files in `.agents/` in the project.
+Back up existing configs and instructions before installing or registering integrations. Pin the version: `uv tool install graphifyy==0.9.123`; without uv, `python -m pip install --user graphifyy==0.9.123`. Register each client with `graphify install --platform claude`, `graphify install --platform codex`, and `graphify install --platform opencode`; in Antigravity use `graphify antigravity install`, which also creates files in `.agents/` in the project. In Claude Code, keep the global `/graphify` trigger in `~/.claude/CLAUDE.md` (`# graphify` pointing to `~/.claude/skills/graphify/SKILL.md`, invoked before anything else on `/graphify`).
 
 **PATH on Windows:** find the Scripts folder with `python -c "import sysconfig;print(sysconfig.get_path('scripts','nt_user'))"` and back up `[Environment]::GetEnvironmentVariable('Path','User')` in `.maestri/backup-path/path-usuario-<AAAAMMDD-HHMM>.txt`. If the folder is not in the user Path, append it with `[Environment]::SetEnvironmentVariable('Path', $atual + ';' + $scripts, 'User')`; never use `setx`, which truncates at 1024 characters. Reopen Maestri so terminals inherit the PATH; meanwhile, use `python -m graphify`.
 
@@ -29,9 +29,19 @@ Presets are global: use one basic preset per tool, without a project path and wi
 
 Terminal = model + tool + account. Record model, tool, account, family, and profiles in `.maestri/equipe.md` (`documentos.md`). Maestro chooses each task's effort in `Roteamento:`; the batch adjusts it before sending and checks the footer (`roteamento.md` §3). For an in-progress task, changing the value requires a `-C1` fix with the new effort.
 
-Form the team with fit models from available plans and free OpenCode; keep another qualified family for review. Choose heavy models for N3 de risco, Conselho, escalada, or MCP Lazy per `roteamento.md`. In the Claude family, Sonnet and Opus run first in Antigravity if quota is available; Haiku and exclusive features go to Claude Code. If Antigravity is unavailable, keep at most one generalist Claude Code producer; return to Antigravity on reset. If a qualified review family is missing, warn and log an open item.
+Use `maestrinho` as the style reference for roles, profiles, and `.maestri/equipe.md` columns. The minimum is three producers per available Claude, Gemini, or GPT family: one Batedor, one Volume, and one Revisor or Crítico. Add one free OpenCode Batedor for non-sensitive work. Give each producer the additional profiles it can cover and assign reviews across families.
 
-Review the formation each session, cut duplication without parallel work, and keep exclusive features recorded under Profiles. When changing model or account, update `equipe.md`; restarting a terminal requires resending its context. Check available IDs with `inventario.py` and do not use `--dangerously-skip-permissions` or `--yolo` on a producer.
+Choose the lowest apt Batedor in each family: Haiku in Claude Code, GPT Luna, and Gemini Flash only when its quota meter is confirmed. Otherwise use Gemini Hydrogen at low effort and record the fallback in `.maestri/equipe.md`.
+
+Use the existing basic presets. Create each producer's dedicated Maestri role with `scripts/criar_papel.py --aplicar` (§3), then launch it with `scripts/recrutar.py --papel <Nome>` (§4). For [non-code workspaces](uso-geral.md), use the same target and choose Volume producers suited to drafting, research, or design.
+
+At session start, compare the connected team and its roles with the target, fill missing slots, and announce the result in one line. For a roleless producer, run `maestri check "<Nome>"`. Leave it alone if a job is running or a permission request is pending, and retry after the job finishes or the request clears. Once `check` shows neither, apply the role with `scripts/criar_papel.py --aplicar`, then run `scripts/recrutar.py <Nome> --replace --papel <Nome> --ferramenta <tool> --modelo <model> [--conta <account>] [--effort <effort>]`. Pass the existing account when one is set and the effort for Claude, Codex, or Antigravity. Run `maestri list` to confirm the connection to this workspace's Maestro, then resend context.
+
+A family without usable quota is unavailable. Record slots that quota cannot cover in `.maestri/quadro/pendencias.md` and retry them at the next session start. Flag and record any gap in qualified cross-family review.
+
+Use the routing rules in `roteamento.md` for heavy models on N3 de risco, Conselho, escalada, or MCP Lazy. Prefer Antigravity for Sonnet and Opus when its Claude pool is available, and use Claude Code for Haiku and exclusive features. If that pool is unavailable, use Claude Code for Haiku plus at most one Sonnet generalist and count the third Claude slot as unavailable.
+
+Trim idle duplication above the minimum and record exclusive features under Profiles. When changing model or account, update `equipe.md` and resend context after a terminal restart. Check model IDs with `inventario.py` and do not use `--dangerously-skip-permissions` or `--yolo` on a producer.
 
 ## 3. Roles
 
@@ -57,6 +67,21 @@ maestri role show "Role name"
 
 In Claude Code roles, `scripts/criar_papel.py` imports root `AGENTS.md` only when it exists and there is no `CLAUDE.md` at root; if `CLAUDE.md` exists, it must import `AGENTS.md` itself.
 For existing roles, run `criar_papel.py ... --aplicar` with the same original arguments, exact role name, and right workspace; open a session in the role, approve the external import dialog if shown, and confirm `AGENTS.md` in context (`/context`) before relying on the rule.
+
+Claude Code producers also get the global producer rules from `~/.claude/CLAUDE.md`; if the block below is missing there, install it (with the user's ok):
+
+```markdown
+## Maestri producer rules
+Apply only when the prompt is a Maestri dispatch (it ends with a report footer from the Maestro).
+- Do only what the dispatch authorizes; touch other files only if the dispatch lists them.
+- Never run git write commands (add, commit, push, reset, restore, checkout of files); the Maestro integrates.
+- Write the report to `.maestri/relatorios/<ID>.md` and notify exactly as the footer says.
+- Claim a validation only with the literal command and its output; otherwise list it as pending.
+- Write text files as UTF-8 without BOM via your edit tool or Python; never PowerShell Set-Content/Out-File; keep accents intact.
+- Locate code with `graphify query "<term>"`; if `graphify` is not on PATH, use `python -m graphify`.
+- Do not install packages or change global config unless the dispatch says so.
+- Write deliverables in the language the dispatch states (default: the project's language).
+```
 
 ## 4. Recruit
 
@@ -118,17 +143,25 @@ codex -m <modelo> -c model_reasoning_effort=<effort> --add-dir ../../.. -c "shel
 ## 8. Maestro Kit (guardrails)
 
 ```
-python <SKILL>/maestro/instalar.py
+python <SKILL>/maestro/instalar.py --cli {claude,codex,agy} [--dry-run]
 ```
 
-Generates `maestro/settings.gerado.json` and prints the Maestro command and the line to register the preset. When updating the generated config, it saves the previous version to `settings.gerado.json.bak`.
-Use the preset pointing to that file and reopen Maestro in each workspace. Re-run the installer if you move the skill.
-Keep `resumeSessionsOnRelaunch` disabled and Maestro's preset without `--continue`.
-On startup, resume, clear, and compact, the hook re-presents the checklist and resets session state in `.maestri/sessoes-maestro/` (covered by `.maestri/` in `.gitignore`).
-Run `python <SKILL>/scripts/inventario.py` in Bash or PowerShell. After success, the guard unlocks batch, ask, recruit, and writing to `.maestri/despachos/`.
-With `graphify-out/` at root, use `graphify query "<termo>"` to locate files or concepts and include the graphify rule in dispatches.
-Test: `python <SKILL>/maestro/guarda.py --teste`. Emergency: open the terminal with `MAESTRO_GUARDA=off`.
-After a batch fix, prove it live with a tiny task on the affected terminal(s), including one case designed to fail.
+Supports three Maestro presets (all with `--maestro on`), so the Maestro can switch CLI when a quota runs out:
+
+| CLI | Preset name | Default model | Standing instructions & hook scope |
+|---|---|---|---|
+| `claude` (default) | **Maestro Claude** (legacy alias **Maestro**) | `opus` | `--append-system-prompt-file` + `maestro/settings.gerado.json` (`.json.bak` on change) |
+| `codex` | **Maestro GPT** | `gpt-6.2-sol` (`medium`) | `<RAIZ>/.maestri/maestro-gpt/AGENTS.md` + `.codex/hooks.json`; skill linked at `$CODEX_HOME/skills/maestro-equipe` or `~/.agents/skills/maestro-equipe` |
+| `agy` | **Maestro Gemini** | `gemini-4-neon` (`medium`) | `<RAIZ>/.maestri/maestro-gemini/.agents/rules/maestro.md` + `.agents/hooks.json`; skill linked at `~/.gemini/config/skills/maestro-equipe` |
+
+- **Hooks are the only hard block:** standing instructions (`sistema.md`, `AGENTS.md`, `maestro.md`) are advisory; `guarda.py` and `inicio.py` enforce the boundary. In Codex and Antigravity, the hook config is scoped to the Maestro role folder so producers never inherit it.
+- When the kit blocks a command, write dispatch, board, and context files only with the Maestro's file tool (Write/Edit), never via shell (`sed`, `cp`, redirection); use `maestri ask --raw` only for authorized cases (approving in-scope tool/file/shell permissions as in `references/comunicacao.md:169-172`, folder trust as in `setup.md:94`, or terminal maintenance) and announce it—never to work around blocked work.
+- **Codex hook trust:** Codex marks new or modified hooks for review and skips them until trusted. After running `instalar.py --cli codex` or updating hooks, open `/hooks` in the `Maestro GPT` terminal to review and trust the Maestro hooks before starting work, then verify discovery and blocking.
+- **Switching Maestro when quota runs out:** open the fallback Maestro preset (`Maestro GPT` or `Maestro Gemini`) in the canvas, turn Maestro mode on for that terminal, run `python <SKILL>/scripts/inventario.py` in Bash or PowerShell (unlocks the session gate and updates `You:`), and resume from `.maestri/quadro/pendencias.md`.
+- Re-run the installer if you move the skill (`--dry-run` prints every file and preset command without writing).
+- Keep `resumeSessionsOnRelaunch` disabled and Maestro's preset without `--continue`. In Claude Code and Codex, `SessionStart` fires on `startup`, `resume`, `clear`, and `compact` (`inicio.py` re-presents the checklist and resets session state in `.maestri/sessoes-maestro/`). In Antigravity (`agy`), `SessionStart` fires on new conversations, so keeping session resume disabled ensures every Maestro session runs the startup hook cleanly (`.maestri/` is covered by `.gitignore`).
+- Test: `python <SKILL>/maestro/guarda.py --teste`. Emergency: open the terminal with `MAESTRO_GUARDA=off`.
+- After a batch fix, prove it live with a tiny task on the affected terminal(s), including one case designed to fail.
 
 ## 9. Project Git
 
