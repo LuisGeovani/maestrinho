@@ -38,8 +38,8 @@ Template rules:
 
 ### Fixed producer rules (from lessons learned)
 
-- **UTF-8 writing without PowerShell:** when editing Portuguese or Unicode text, use `apply_patch` or Python with `encoding="utf-8"` (avoid writing through the PowerShell pipeline: `Set-Content`, `Out-File`, `-replace`; reading with `Get-Content` is allowed) and check `re.findall(r'\w\?\w', texto) == []`.
-- **Validation proof:** declare a suite or command OK only after running it and pasting the literal output into `VALIDACAO`. When the acceptance depends on a suite declared by the author, the reviewer runs the suite again and records the output.
+- **UTF-8 writing without PowerShell:** when editing Portuguese or Unicode text, use `apply_patch` or Python with `encoding="utf-8"` (never use PowerShell `Set-Content` or `Out-File`; avoid writing through the PowerShell pipeline, including `-replace`; reading with `Get-Content` is allowed) and check `re.findall(r'\w\?\w', texto) == []`.
+- **Validation proof:** declare a suite or command OK only after running it and pasting the literal output into `VALIDACAO`. The reviewer reruns the author's suite and records the output.
 
 **Short real example** (based on `.maestri/despachos/AUD-R10.md`):
 
@@ -134,6 +134,8 @@ Aceite e prova: <verifiable criteria + exact command>; check each criterion befo
 ```
 
 ## 3. GPT (Codex: Luna, Terra, Sol, Astra)
+
+On Windows, apply the UTF-8 editing and reviewer suite rules in section 0.
 
 **What differs in PACIF:** a **short objective and numbered criteria** (`criterion → yes/no → evidence`). Ask for the conclusion and an observable proof, dispensing with narration of internal reasoning. Start without examples on clear tasks; add input→output (1 case that passes, 1 that must be refused) when the acceptance is ambiguous. Record the decisions taken, the excerpts to preserve, and the conservative default when in doubt (asking it to record the assumption). Forbid exploring the whole repository, to preserve the 5 h window.
 

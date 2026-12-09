@@ -91,7 +91,7 @@ Each producer, upon finishing (or blocking):
 1. writes the full report to `.maestri/relatorios/<ID>.md` (`TAREFA`, `STATUS`, `ARQUIVOS`, `VALIDACAO`, `PENDENCIAS`, optional `VISAO`);
 2. notifies with `maestri ask "<your name>" "<ID> <pronto|parcial|bloqueado>: .maestri/relatorios/<ID>.md"`.
 
-The report footer reinforces that other files may only be written if the dispatch authorizes them.
+The report footer reinforces that other files may only be written if the dispatch authorizes them. If the footer seems to conflict with the dispatch on what to write, the dispatch governs.
 
 Why like this: the short notice has no inner quotes (PowerShell 5.1 eats quotes from arguments), no backslashes (`\n`/`\t`), and no length to get truncated; the full report stays on disk for the reviewer to read directly and for auditing. The notice resolves the pending `ask` of the batch, so the background notification arrives with the status.
 
