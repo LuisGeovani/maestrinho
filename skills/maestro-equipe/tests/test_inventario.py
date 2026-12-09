@@ -48,6 +48,125 @@ class TestGraphifyInventario(unittest.TestCase):
         self.assertIn("skill em claude/codex/opencode/antigravity: não/não/não/não", linha)
         self.assertEqual(faltam, ["graphify CLI", "claude", "codex", "opencode", "antigravity"])
 
+    def _init_git(self, pasta: Path, *, gitignore: str | None = None, exclude: str | None = None):
+        import subprocess
+        subprocess.run(["git", "init"], cwd=pasta, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        subprocess.run(["git", "config", "user.email", "t@example.com"], cwd=pasta, check=True)
+        subprocess.run(["git", "config", "user.name", "Test"], cwd=pasta, check=True)
+        if gitignore is not None:
+            (pasta / ".gitignore").write_text(gitignore, encoding="utf-8")
+        if exclude is not None:
+            (pasta / ".git" / "info" / "exclude").write_text(exclude, encoding="utf-8")
+        (pasta / "app.py").write_text("print(1)\n", encoding="utf-8")
+        subprocess.run(["git", "add", "app.py"], cwd=pasta, check=True)
+        subprocess.run(["git", "commit", "-m", "init"], cwd=pasta, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+    def test_graphify_projeto_fresco_e_ignorado_no_git(self):
+        import os
+        proj = self.home / "proj-ok"
+        proj.mkdir()
+        self._init_git(proj, gitignore="graphify-out/\n")
+        grafo = proj / "graphify-out" / "graph.json"
+        grafo.parent.mkdir()
+        grafo.write_text(json.dumps({"nodes": [{"id": "a"}, {"id": "b"}]}), encoding="utf-8")
+        mt_app = (proj / "app.py").stat().st_mtime
+        os.utime(grafo, (mt_app + 10, mt_app + 10))
+
+        linhas = inventario.graphify_projeto(proj)
+        texto = "\n".join(linhas)
+        self.assertEqual(linhas[0], "== Graphify")
+        self.assertIn("ok (2 nós)", texto)
+        self.assertIn("graphify-out/ ignorado pelo git: sim", texto)
+        self.assertNotIn("graphify update", texto)
+
+    def test_graphify_projeto_desatualizado_e_exclude_git(self):
+        import os
+        proj = self.home / "proj-stale"
+        proj.mkdir()
+        self._init_git(proj, exclude="graphify-out/\n")
+        grafo = proj / "graphify-out" / "graph.json"
+        grafo.parent.mkdir()
+        grafo.write_text(json.dumps({"nodes": [{"id": "a"}]}), encoding="utf-8")
+        mt_grafo = grafo.stat().st_mtime
+        os.utime(proj / "app.py", (mt_grafo + 10, mt_grafo + 10))
+
+        linhas = inventario.graphify_projeto(proj)
+        texto = "\n".join(linhas)
+        self.assertIn("desatualizado (1 nós)", texto)
+        self.assertIn("graphify-out/ ignorado pelo git: sim", texto)
+        self.assertIn(f'graphify update "{proj.resolve()}"', texto)
+        self.assertIn("AST", texto)
+
+    def test_graphify_projeto_ausente_em_git_sem_ignore(self):
+        proj = self.home / "proj-missing"
+        proj.mkdir()
+        self._init_git(proj)
+
+        linhas = inventario.graphify_projeto(proj)
+        texto = "\n".join(linhas)
+        self.assertIn("FALTA", texto)
+        self.assertIn("graphify-out/ ignorado pelo git: não", texto)
+        self.assertIn(f'graphify update "{proj.resolve()}"', texto)
+        self.assertIn("AST", texto)
+
+    def test_graphify_projeto_fora_de_git(self):
+        import os
+        proj = self.home / "proj-nongit"
+        proj.mkdir()
+        src = proj / "main.py"
+        src.write_text("x = 1\n", encoding="utf-8")
+        grafo = proj / "graphify-out" / "graph.json"
+        grafo.parent.mkdir()
+        grafo.write_text(json.dumps({"nodes": [{"id": "n1"}, {"id": "n2"}, {"id": "n3"}]}), encoding="utf-8")
+        mt_grafo = grafo.stat().st_mtime
+        os.utime(src, (mt_grafo - 10, mt_grafo - 10))
+        rel = proj / ".maestri" / "relatorios" / "R1.md"
+        rel.parent.mkdir(parents=True)
+        rel.write_text("STATUS: pronto\n", encoding="utf-8")
+        os.utime(rel, (mt_grafo + 20, mt_grafo + 20))
+
+        linhas_ok = inventario.graphify_projeto(proj)
+        texto_ok = "\n".join(linhas_ok)
+        self.assertIn("ok (3 nós)", texto_ok)
+        self.assertIn("graphify-out/ ignorado pelo git: n/a (não é repositório git)", texto_ok)
+
+        os.utime(src, (mt_grafo + 10, mt_grafo + 10))
+        linhas = inventario.graphify_projeto(proj)
+        texto = "\n".join(linhas)
+        self.assertIn("desatualizado (3 nós)", texto)
+        self.assertIn("graphify-out/ ignorado pelo git: n/a (não é repositório git)", texto)
+        self.assertIn(f'graphify update "{proj.resolve()}"', texto)
+
+    def test_graphify_projeto_git_inclui_nao_rastreado_e_ignora_maestri(self):
+        import os
+        proj = self.home / "proj-untracked"
+        proj.mkdir()
+        self._init_git(proj, gitignore="graphify-out/\n*.log\n")
+        grafo = proj / "graphify-out" / "graph.json"
+        grafo.parent.mkdir()
+        grafo.write_text(json.dumps({"nodes": [{"id": "a"}]}), encoding="utf-8")
+        mt_app = (proj / "app.py").stat().st_mtime
+        mt_grafo = mt_app + 10
+        os.utime(grafo, (mt_grafo, mt_grafo))
+
+        # Newer .maestri or ignored file must NOT mark graph stale
+        rel = proj / ".maestri" / "quadro" / "pendencias.md"
+        rel.parent.mkdir(parents=True)
+        rel.write_text("pendente\n", encoding="utf-8")
+        os.utime(rel, (mt_grafo + 20, mt_grafo + 20))
+        ign_log = proj / "debug.log"
+        ign_log.write_text("log\n", encoding="utf-8")
+        os.utime(ign_log, (mt_grafo + 20, mt_grafo + 20))
+        self.assertIn("ok (1 nós)", "\n".join(inventario.graphify_projeto(proj)))
+
+        # Newer untracked non-ignored source file MUST mark graph stale
+        novo = proj / "novo.py"
+        novo.write_text("y = 2\n", encoding="utf-8")
+        os.utime(novo, (mt_grafo + 30, mt_grafo + 30))
+        texto = "\n".join(inventario.graphify_projeto(proj))
+        self.assertIn("desatualizado (1 nós)", texto)
+        self.assertIn(f'graphify update "{proj.resolve()}"', texto)
+
 
 class TestPresetsInventario(unittest.TestCase):
     def linhas_do_preset_codex(self, *, omitir=None):

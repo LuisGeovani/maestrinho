@@ -295,6 +295,85 @@ def graphify_status(casa=None):
     return linha, faltam
 
 
+def _raiz_projeto():
+    p = subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True)
+    if p.returncode == 0:
+        topo = p.stdout.decode("utf-8", "replace").strip()
+        if topo:
+            return Path(topo), True
+    return Path.cwd(), False
+
+
+GRAPHIFY_IGNORAR_DIRS = {".git", "graphify-out", ".maestri", "node_modules", ".godot", "__pycache__"}
+
+
+def _mais_novo_projeto(raiz: Path, eh_git: bool) -> float | None:
+    mais_novo = None
+    if eh_git:
+        p = subprocess.run(
+            ["git", "-C", str(raiz), "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
+            capture_output=True,
+        )
+        if p.returncode == 0:
+            for item in p.stdout.decode("utf-8", "replace").split("\x00"):
+                if not item or (set(Path(item).parts) & GRAPHIFY_IGNORAR_DIRS):
+                    continue
+                alvo = raiz / item
+                if alvo.is_file():
+                    mt = alvo.stat().st_mtime
+                    if mais_novo is None or mt > mais_novo:
+                        mais_novo = mt
+            return mais_novo
+    for dirpath, dirnames, filenames in os.walk(raiz):
+        dirnames[:] = [d for d in dirnames if d not in GRAPHIFY_IGNORAR_DIRS]
+        for nome in filenames:
+            alvo = Path(dirpath) / nome
+            if alvo.is_file():
+                mt = alvo.stat().st_mtime
+                if mais_novo is None or mt > mais_novo:
+                    mais_novo = mt
+    return mais_novo
+
+
+def graphify_projeto(raiz=None, *, eh_git=None) -> list[str]:
+    """Verifica graphify-out/graph.json na raiz do projeto, frescor e regra no git."""
+    if raiz is None:
+        raiz, eh_git = _raiz_projeto()
+    else:
+        raiz = Path(raiz)
+        if eh_git is None:
+            p = subprocess.run(["git", "-C", str(raiz), "rev-parse", "--is-inside-work-tree"], capture_output=True)
+            eh_git = p.returncode == 0
+
+    raiz_abs = raiz.resolve()
+    grafo = raiz_abs / "graphify-out" / "graph.json"
+    estado, nos = "FALTA", None
+    if grafo.is_file():
+        try:
+            dados = json.loads(grafo.read_text(encoding="utf-8", errors="replace"))
+            if isinstance(dados, dict) and isinstance(dados.get("nodes"), list):
+                nos = len(dados["nodes"])
+                mtime_grafo = grafo.stat().st_mtime
+                mtime_fonte = _mais_novo_projeto(raiz_abs, bool(eh_git))
+                estado = "desatualizado" if (mtime_fonte is not None and mtime_fonte > mtime_grafo) else "ok"
+        except (OSError, json.JSONDecodeError):
+            estado, nos = "FALTA", None
+
+    linhas = ["== Graphify"]
+    if estado == "FALTA":
+        linhas.append(f"Grafo ({raiz_abs}): FALTA (sem graphify-out/graph.json)")
+    else:
+        linhas.append(f"Grafo ({raiz_abs}): {estado} ({nos} nós)")
+    if eh_git:
+        ign = subprocess.run(["git", "-C", str(raiz_abs), "check-ignore", "-q", "graphify-out/"], capture_output=True)
+        linhas.append(f"graphify-out/ ignorado pelo git: {'sim' if ign.returncode == 0 else 'não'}")
+    else:
+        linhas.append("graphify-out/ ignorado pelo git: n/a (não é repositório git)")
+    if estado in ("FALTA", "desatualizado"):
+        linhas.append(f'Reparo (somente AST): graphify update "{raiz_abs}"')
+    return linhas
+
+
 def _normalizar_opencode(ident):
     ident = ident.strip().lower()
     return ident if "/" in ident else f"opencode/{ident}"
@@ -683,6 +762,8 @@ def main() -> int:
     linhas += comparar_catalogo(
         vivos, indisponiveis, pagos_opencode=pagos_opencode, opencode_listado=opencode_listado,
     )
+    raiz, eh_git = _raiz_projeto()
+    linhas += graphify_projeto(raiz, eh_git=eh_git)
     if achados["maestri"]:
         nome, agentes = nome_do_maestro(achados["maestri"])
         linhas.append("== Maestri")
@@ -690,8 +771,6 @@ def main() -> int:
         linhas.append("Conectados: " + (", ".join(agentes) if agentes else "nenhum"))
         plano_claude = next((p["plano"].title() for p in pools if p["provedor"] == "Claude Code" and p["plano"]), "")
         linhas += presets_com_caminho_fixo(achados["maestri"], plano_claude, medidores_agy)
-        p = subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True)
-        raiz = Path(p.stdout.decode("utf-8", "replace").strip()) if p.returncode == 0 else Path.cwd()
         linhas += verificar_produtores_workspace(raiz, agentes=agentes)
         equipe = raiz / ".maestri" / "equipe.md"
         if equipe.exists():
