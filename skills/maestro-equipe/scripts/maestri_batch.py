@@ -43,6 +43,7 @@ from contextlib import suppress
 from datetime import datetime, timezone
 from pathlib import Path
 
+from bastao import ERRO_IDENTIDADE_MAESTRO, ler_bastao, maestros_na_listagem
 from cotas import LIMIAR_VETO, LOG_DISTRIBUICAO, formatar_distribuicao, ler_cotas, reset_veto
 from destravar import (
     RE_ASK, RE_ATIVIDADE_CAUDA, RE_PROMPT_VAZIO, assinatura_banner, banner_abertura, classificar_comando,
@@ -446,6 +447,7 @@ class Alertas:
         self.contagens = dict.fromkeys(("pronto", "parcial", "bloqueado", "sem relatório"), 0)
         self.marca_envio = f"{os.getpid()}-{time.time_ns()}"
         self.inicio_envios = None
+        self.inicio_gravado = False
         self.trava = threading.Lock()
 
     def marcar_envios(self, agentes, ids):
@@ -486,6 +488,8 @@ class Alertas:
         return posteriores
 
     def gravar(self, tipo, terminal, ident, detalhe):
+        if tipo == "INICIO":
+            self.inicio_gravado = True
         detalhe = " ".join(str(detalhe).splitlines())
         linha = f"{datetime.now():%H:%M:%S} {self.rodada} {tipo} {terminal} {ident}: {detalhe}\n"
         try:
@@ -544,6 +548,8 @@ class Alertas:
                 self.contagens["sem relatório"] -= 1
 
     def fim(self):
+        if not self.inicio_gravado:
+            return
         detalhe = " | ".join(f"{status} {n}" for status, n in self.contagens.items())
         self.gravar("FIM", "-", "-", detalhe)
 
@@ -2383,9 +2389,6 @@ def despachar(args, raiz, alertas):
         texto = Path(args.arquivo).read_text(encoding="utf-8-sig")
     comum, secoes = ler_despacho(texto)
     comum, plano = separar_plano(comum)
-    if alertas:
-        alertas.contagens["sem relatório"] = len(secoes)
-        alertas.gravar("INICIO", "-", "-", f"{len(secoes)} seções")
     if not secoes:
         print("ERRO: nenhuma seção '### Agente | ID' no despacho.")
         return 2
@@ -2413,21 +2416,52 @@ def despachar(args, raiz, alertas):
     pasta = raiz / ".maestri" / "relatorios"
     tem_graphify = (raiz / "graphify-out").is_dir()
 
+    try:
+        estado_bastao = ler_bastao(raiz)
+    except ValueError as exc:
+        print(str(exc), file=sys.stderr)
+        return 2
+
     exe = maestri_exe()
     achado, conectados, listagem = ler_list(exe, obrigatoria=not (args.mostrar and args.maestro))
-    maestro = args.maestro or achado
+    previa_sem_lista = args.mostrar and args.maestro and achado is None and not listagem
+
+    if estado_bastao is not None:
+        you_nome, you_eh_maestro, _ = maestros_na_listagem(listagem)
+        if you_nome is None:
+            print(ERRO_IDENTIDADE_MAESTRO, file=sys.stderr)
+            return 2
+        if you_eh_maestro:
+            if args.maestro and args.maestro != you_nome:
+                print(ERRO_IDENTIDADE_MAESTRO, file=sys.stderr)
+                return 2
+            maestro = you_nome
+            if you_nome != estado_bastao["ativo"]:
+                print(
+                    f"ERRO: despacho recusado: {you_nome} não é o Maestro ativo ({estado_bastao['ativo']}).",
+                    file=sys.stderr,
+                )
+                return 2
+        else:
+            maestro = args.maestro or achado
+    else:
+        maestro = args.maestro or achado
+
     if not maestro:
         print("ERRO: não achei o seu nome em `maestri list` (seção You:). Passe --maestro \"Nome\".")
         return 2
 
     orcamento_sub = None
-    previa_sem_lista = args.mostrar and args.maestro and achado is None and not listagem
     if not previa_sem_lista and not maestro_na_listagem(listagem):
         try:
             membros_sub, orcamento_sub = ler_lider_sub(raiz, achado, args.arquivo)
         except ValueError as exc:
             print(f"== {Path(args.arquivo).name}: NÃO ENVIADO, {exc}")
             return 1
+
+    if alertas:
+        alertas.contagens["sem relatório"] = len(secoes)
+        alertas.gravar("INICIO", "-", "-", f"{len(secoes)} seções")
 
     formacao = ler_formacao(raiz)
     try:
