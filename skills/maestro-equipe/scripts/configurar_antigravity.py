@@ -10,13 +10,14 @@ O que garante em ~/.gemini/antigravity-cli/settings.json:
       command(regex:^maestri ask "[^"]+" "[^"$`;&|<>]*"$)
 - remove a regra antiga do nome fixo "Maestro" com (?s)...(\\s+.*)?$, que aceitava encadear comandos;
 - allowNonWorkspaceAccess: true (o produtor abre na pasta de papel e lê o projeto sem pedir).
-- enableTerminalSandbox: false por padrão (decisão do usuário 2026-12-09; sem isso o shell do agy não enxerga
-  arquivos ignorados/fora da pasta de papel; os limites de escopo continuam vindo do despacho). Use `--com-sandbox`
-  se quiser omitir essa chave.
+- enableTerminalSandbox: se estiver ausente, permanece ausente (false é o padrão do agy); se estiver `true`,
+  altera para `false` com backup (decisão do usuário 2026-12-09; sem isso o shell do agy não enxerga arquivos
+  ignorados/fora da pasta de papel; os limites de escopo continuam vindo do despacho). Use `--com-sandbox` para
+  manter um `true` existente intacto.
 - allowlist estreita de leitura/teste (PowerShell, que é o shell do agy no Windows; rg e wc não existem lá)
   e deny explícito de git que grava, instalação de pacote e remoção recursiva. Regex ancorada, sem ; & | < > $ crase.
 - --regras-globais (opt-in, só o usuário pede): grava também a allowlist e o deny abaixo. Sem a flag, só a regra
-  do maestri ask, allowNonWorkspaceAccess e enableTerminalSandbox=false. O deny vale para TODO uso do agy (inclusive o pessoal).
+  do maestri ask, allowNonWorkspaceAccess e a correção de enableTerminalSandbox=true para false. O deny vale para TODO uso do agy (inclusive o pessoal).
 Backup: settings.json.bak-<data-hora> na mesma pasta, só quando muda algo.
 Terminais do Antigravity abertos antes da mudança precisam de `maestri recruit --replace`.
 """
