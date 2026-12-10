@@ -187,7 +187,9 @@ class TestLideres(unittest.TestCase):
                 batch.main()
             self.assertNotIn("LÍDER DE FRENTE", saida.getvalue())
             caminho = raiz.resolve() / ".maestri" / "relatorios" / "LID-3.md"
-            rodape = batch.RODAPE.format(arquivo=caminho, id="LID-3", maestro="Maestro")
+            rodape = batch.RODAPE.replace(
+                "---\nRELATORIO", f"---\n{batch.LINHA_GRAPHIFY_AUSENTE}\nRELATORIO", 1
+            ).format(arquivo=caminho, id="LID-3", maestro="Maestro")
             self.assertIn(rodape, saida.getvalue())
             self.assertIn("Ação: executar.\n", saida.getvalue())
 

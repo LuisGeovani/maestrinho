@@ -260,11 +260,22 @@ RELATORIO (always required, including on failure):
 RE_STATUS = re.compile(r"STATUS\s*[:=]\s*\**\s*(pronto|parcial|bloqueado|aprovado|reprovado)", re.I)
 RE_VEREDITO = re.compile(r"^(?:\*\*)?VEREDITO(?:\*\*)?[ \t]*[:=][ \t]*([^\r\n]*)", re.I | re.M)
 RE_GRAPHIFY = re.compile(r"^(?:\*\*)?GRAPHIFY(?:\*\*)?[ \t]*[:=][ \t]*\S", re.I | re.M)
+RE_TIPO_WEB = re.compile(r"^\s*Tipo:\s*pesquisa\s+web\s*$", re.I)
 LINHA_GRAPHIFY = (
-    "GRAPHIFY (required): before reading code or docs, consult the graph from the project root "
-    "(`graphify query`, the Graphify skill or `graphify-out/GRAPH_REPORT.md`). "
-    "If `graphify` is missing from PATH, use `python -m graphify ...`. "
+    'GRAPHIFY (required): before reading code or docs, run `graphify query "<termo>" --graph "{grafo}"` '
+    '(or `python -m graphify query "<termo>" --graph "{grafo}"` if missing from PATH, or read `graphify-out/GRAPH_REPORT.md`). '
+    "Tasks with `Tipo: pesquisa web` may answer `GRAPHIFY: n/a (sem código do projeto)`. "
+    "After editing code, do NOT run `graphify update` (the Maestro refreshes after commit). "
     "Under `GRAPHIFY:` in the report, give the command you ran or explain why it failed."
+)
+LINHA_GRAPHIFY_AUSENTE = (
+    "GRAPHIFY: graph is missing; report `GRAPHIFY: grafo ausente` in the report "
+    "(or `GRAPHIFY: n/a (sem código do projeto)` for `Tipo: pesquisa web`). "
+    "After editing code, do NOT run `graphify update` (the Maestro refreshes after commit)."
+)
+LINHA_GRAPHIFY_WEB = (
+    "GRAPHIFY (web-only): you may answer `GRAPHIFY: n/a (sem código do projeto)`. "
+    "After editing code, do NOT run `graphify update` (the Maestro refreshes after commit)."
 )
 FIM_RODAPE = "O aviso e curto de proposito"
 RE_MOLDURA = re.compile(r"^[\s─━═╌┄\-_>❯›?⏵]*$|auto mode|shift\+tab|for shortcuts|bypass permissions|accept edits")
@@ -288,6 +299,11 @@ def aviso_graphify(conteudo, graphify_injetado):
     if not graphify_injetado or RE_GRAPHIFY.search(conteudo):
         return ""
     return " | aviso: report is missing GRAPHIFY:"
+
+
+def secao_eh_pesquisa_web(secao):
+    """Retorna True somente se a seção declara explicitamente Tipo: pesquisa web."""
+    return any(RE_TIPO_WEB.match(linha) for linha in secao.get("linhas", ()))
 
 
 def texto_nao_enviado(saida):
@@ -2414,7 +2430,10 @@ def despachar(args, raiz, alertas):
             return 2
 
     pasta = raiz / ".maestri" / "relatorios"
-    tem_graphify = (raiz / "graphify-out").is_dir()
+    grafo_arq = raiz / "graphify-out" / "graph.json"
+    tem_graphify = grafo_arq.is_file()
+    if not tem_graphify:
+        print(f'aviso: grafo ausente em {raiz}; rode graphify update "{raiz}"')
 
     try:
         estado_bastao = ler_bastao(raiz)
@@ -2530,7 +2549,7 @@ def despachar(args, raiz, alertas):
             return 2
 
     ferramentas = {**ferramentas_formacao(raiz, formacao), **ferramentas_list(listagem)}
-    prompts, canais, efforts = {}, {}, {}
+    prompts, canais, efforts, exigiu_graphify = {}, {}, {}, {}
     for s in secoes:
         corpo = "\n".join(s["linhas"]).strip()
         if comum:
@@ -2545,12 +2564,12 @@ def despachar(args, raiz, alertas):
         if args.sem_rodape or orcamento_sub is not None:
             avisar_criterios(exe, agente, s["id"], corpo, ferramentas.get(agente), agente in conectados)
         rodape = RODAPE
-        if tem_graphify:
-            rodape = rodape.replace(
-                "---\nRELATORIO",
-                f"---\n{LINHA_GRAPHIFY}\nRELATORIO",
-                1,
-            )
+        if secao_eh_pesquisa_web(s):
+            linha_graf = LINHA_GRAPHIFY_WEB
+        elif tem_graphify:
+            linha_graf = LINHA_GRAPHIFY.format(grafo=grafo_arq)
+        else:
+            linha_graf = LINHA_GRAPHIFY_AUSENTE
         if canal:
             canais[chave] = canal
             corpo += "\n" + rodape_canais(s["id"], agente, canal, raiz)
@@ -2564,7 +2583,16 @@ def despachar(args, raiz, alertas):
             corpo += "\n" + rodape_lider(s["id"], equipe, raiz)
         if not args.sem_rodape:
             arquivo = pasta / f"{s['id']}.md"
-            corpo += "\n" + rodape.format(arquivo=arquivo, id=s["id"], maestro=maestro)
+            rodape_pronto = rodape.format(arquivo=arquivo, id=s["id"], maestro=maestro)
+            rodape_pronto = rodape_pronto.replace(
+                "---\nRELATORIO",
+                f"---\n{linha_graf}\nRELATORIO",
+                1,
+            )
+            corpo += "\n" + rodape_pronto
+            exigiu_graphify[chave] = tem_graphify and not secao_eh_pesquisa_web(s)
+        else:
+            exigiu_graphify[chave] = False
         prompts[chave] = corpo
         _, _, efforts[chave], _, _ = custo_e_degrau(s, None)
 
@@ -2591,7 +2619,7 @@ def despachar(args, raiz, alertas):
             return {chave[0]: dados[chave] for chave in chaves if chave in dados}
 
         return executar_lote(
-            args, raiz, alertas, exe, maestro, ferramentas, destino_lider, tem_graphify,
+            args, raiz, alertas, exe, maestro, ferramentas, destino_lider, por_agente(exigiu_graphify),
             trava_conexoes, imprimir, *(por_agente(dados) for dados in (ids, prompts, efforts, canais, equipes, aceitas)),
         )
 
@@ -2818,7 +2846,8 @@ def executar_lote(args, raiz, alertas, exe, maestro, ferramentas, destino_lider,
             achado = RE_STATUS.search(conteudo[:3000])
             status = achado.group(1).lower() if achado else "sem STATUS no arquivo"
             alertas.contar(status)
-            extra = resumo_veredito(conteudo) + aviso_graphify(conteudo, tem_graphify)
+            injetado = tem_graphify.get(agente, False) if isinstance(tem_graphify, dict) else tem_graphify
+            extra = resumo_veredito(conteudo) + aviso_graphify(conteudo, injetado)
             nome = str(arq) if recebido == arq else f"{recebido.name} (retomada)"
             imprimir(f"== {agente} ({ident}): {status}{extra} | relatório: {nome}")
             if achado is not None and status != "bloqueado":

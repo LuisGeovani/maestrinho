@@ -47,13 +47,15 @@ class TestGraphifyRodape(unittest.TestCase):
             codigo_sem, saida_sem = self.rodar_batch(raiz, previa=True)
             self.assertEqual(codigo_sem, 0)
             self.assertNotIn("GRAPHIFY (required)", saida_sem)
+            self.assertIn("GRAPHIFY: grafo ausente", saida_sem)
             self.assertIn(batch.FIM_RODAPE, saida_sem)
 
             (raiz / "graphify-out").mkdir()
+            (raiz / "graphify-out" / "graph.json").write_text("{}", encoding="utf-8")
             codigo_com, saida_com = self.rodar_batch(raiz, previa=True)
             self.assertEqual(codigo_com, 0)
-            self.assertIn(batch.LINHA_GRAPHIFY, saida_com)
-            self.assertIn("from the project root", saida_com)
+            self.assertIn("GRAPHIFY (required)", saida_com)
+            self.assertIn("--graph", saida_com)
             self.assertIn("python -m graphify", saida_com)
             self.assertIn("GRAPHIFY:", saida_com)
             self.assertIn(batch.FIM_RODAPE, saida_com)
@@ -62,6 +64,7 @@ class TestGraphifyRodape(unittest.TestCase):
         with tempfile.TemporaryDirectory() as pasta:
             raiz = Path(pasta)
             (raiz / "graphify-out").mkdir()
+            (raiz / "graphify-out" / "graph.json").write_text("{}", encoding="utf-8")
             (raiz / "teste.md").write_text(
                 "## Plano\nPedido: teste\nTarefas: G-2 (autoria, Autor, GPT), G-2-R (revisão, Revisor, Gemini)\n"
                 "Única: teste\nConjunto: teste\n"
@@ -82,6 +85,7 @@ class TestGraphifyRodape(unittest.TestCase):
         with tempfile.TemporaryDirectory() as pasta:
             raiz = Path(pasta)
             (raiz / "graphify-out").mkdir()
+            (raiz / "graphify-out" / "graph.json").write_text("{}", encoding="utf-8")
             (raiz / "teste.md").write_text(
                 "## Plano\nPedido: teste\nTarefas: G-3 (autoria, Autor, GPT), G-3-R (revisão, Revisor, Gemini)\n"
                 "Única: teste\nConjunto: teste\n"
