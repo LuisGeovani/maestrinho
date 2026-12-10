@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import argparse
-import subprocess
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -15,6 +14,7 @@ from bastao import (
     formatar_bastao,
     ler_bastao,
     maestros_na_listagem,
+    resolver_raiz,
 )
 from maestri_batch import agentes_list, ler_list, maestri_exe
 
@@ -29,14 +29,7 @@ def _motivo_valido(motivo: str) -> str | None:
 
 
 def _resolver_raiz(raiz_arg: str | None) -> Path:
-    if raiz_arg:
-        return Path(raiz_arg).resolve()
-    p = subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True)
-    if p.returncode == 0:
-        topo = p.stdout.decode("utf-8", "replace").strip()
-        if topo:
-            return Path(topo).resolve()
-    return Path.cwd().resolve()
+    return resolver_raiz(raiz_arg)
 
 
 def _acrescentar_pendencias(pendencias_arq: Path, linha: str) -> None:

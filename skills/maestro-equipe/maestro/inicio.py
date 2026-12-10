@@ -5,8 +5,12 @@ import json
 import sys
 from pathlib import Path
 
-INVENTARIO = Path(__file__).resolve().parent.parent / "scripts" / "inventario.py"
-EXEMPLOS = Path(__file__).resolve().parent.parent / "references" / "exemplos.md"
+_SKILL = Path(__file__).resolve().parent.parent
+_SCRIPTS = _SKILL / "scripts"
+
+INVENTARIO = _SCRIPTS / "inventario.py"
+EXEMPLOS = _SKILL / "references" / "exemplos.md"
+BATCH = _SCRIPTS / "maestri_batch.py"
 COMANDO = f'python "{INVENTARIO.as_posix()}"'
 
 
@@ -27,12 +31,10 @@ def normalizar_sessao(chamada, cli):
 
 
 def raiz(cwd):
-    pasta = Path(cwd).resolve()
-    return next(
-        (p for p in (pasta, *pasta.parents)
-         if (p / ".maestri").is_dir() or (p / ".git").exists()),
-        pasta,
-    )
+    if _SCRIPTS.is_dir() and str(_SCRIPTS) not in sys.path:
+        sys.path.insert(0, str(_SCRIPTS))
+    from bastao import resolver_raiz
+    return resolver_raiz(cwd=cwd)
 
 
 def marcador(chamada, projeto):
@@ -74,8 +76,8 @@ def main():
         "Início de sessão (sempre, antes do primeiro pedido)\n"
         "1. Carregue a skill `maestro-equipe`.\n"
         f"2. Rode `{COMANDO}` (scripts/inventario.py).\n"
-        "3. Rode `maestri list` e leia a formação em `.maestri/equipe.md`.\n"
-        "Antes de cada despacho: escreva o `## Plano` no arquivo da rodada (tarefas, paralelo, revisão por outra família); o batch retém sem ele.\n"
+        f"3. Rode `maestri list` e leia a formação em `{(projeto / '.maestri' / 'equipe.md').as_posix()}`.\n"
+        f"Antes de cada despacho: escreva o `## Plano` no arquivo da rodada (tarefas, paralelo, revisão por outra família); o batch (`{BATCH.as_posix()}`) retém sem ele.\n"
         "Como planejar:\n"
         "- Decompor o pedido no `## Plano` antes de qualquer seção `### `.\n"
         "- Passos independentes em terminais diferentes na mesma rodada.\n"

@@ -25,7 +25,7 @@ A graph is mandatory in every Maestro workspace. Keep `.maestri/` out using `.gr
 
 ## 2. Presets and formation
 
-Presets are global: use one basic preset per tool, without a project path and without setting a model or reasoning level as default. With a role, `--add-dir ../../..` points to the project root; in Codex preserve the `MAESTRI_*` variables from section 6. Do not create model-and-level combinations as presets.
+Presets are global: use one basic preset per tool, without a project path and without setting a model or reasoning level as default. With a role, `--add-dir ../../..` points to the project root; in Codex preserve the `MAESTRI_*` variables from section 6. Do not create model-and-level combinations as presets. The three fixed-model Maestro presets in section 8 are global exceptions; they capture the workspace folder on launch via `MAESTRO_PROJETO`.
 
 Terminal = model + tool + account. Record model, tool, account, family, and profiles in `.maestri/equipe.md` (`documentos.md`). Maestro chooses each task's effort in `Roteamento:`; the batch adjusts it before sending and checks the footer (`roteamento.md` §3). For an in-progress task, changing the value requires a `-C1` fix with the new effort.
 
@@ -43,7 +43,7 @@ Use the routing rules in `roteamento.md` for heavy models on N3 de risco, Consel
 
 Trim idle duplication above the minimum and record exclusive features under Profiles. When changing model or account, update `equipe.md` and resend context after a terminal restart. Check model IDs with `inventario.py`. Antigravity producers run in Turbo mode (`--dangerously-skip-permissions`, user decision 2026-12-09) while dispatch scope limits still bind; do not use `--yolo` on a producer.
 
-The Conselho uses three permanent `maestro: true` terminals on distinct pools: Claude Code Opus 5.5 (`opus`), Codex `gpt-6.2-sol` (provisional; Maestro models pending the model research), and Antigravity `gemini-4-neon`, all `medium`. The selected initial holder bootstraps the baton; the installer only prepares terminals. Connect every pair once: `maestri connect "Maestro Claude" "Maestro GPT"`, `maestri connect "Maestro Claude" "Maestro Gemini"`, `maestri connect "Maestro GPT" "Maestro Gemini"`. Connect each Maestro to every producer with `maestri connect "<Maestro>" "<Produtor>"`; verify with `maestri list` on each. Names may differ; identify terminals by `maestro: true`.
+The Conselho uses three permanent `maestro: true` terminals on distinct pools: Claude Code Opus 5.5 (`opus`), Codex `gpt-6.2-sol` (provisional; Maestro models pending the model research), and Antigravity `gemini-4-neon`, all `medium`. The selected initial holder bootstraps the baton; the installer only prepares terminals. Within each workspace, connect every pair once: `maestri connect "Maestro" "Maestro GPT"`, `maestri connect "Maestro" "Maestro Gemini"`, `maestri connect "Maestro GPT" "Maestro Gemini"`. Connect each Maestro to every producer with `maestri connect "<Maestro>" "<Produtor>"`; verify with `maestri list` on each. Names may differ; identify terminals by `maestro: true`.
 
 ## 3. Roles
 
@@ -111,10 +111,10 @@ Do not create a band unless the user asks, and do not connect producers to each 
   ```
 
   Works for any Maestro name and only accepts the short notice: blocks chaining (`;`, `&&`, `|`), substitution (`$(...)`, backticks), and redirection. Do not use `(?s)...(\s+.*)?$`: it accepted `maestri ask "X" "y"; other-command`. There is no `unsandboxed(...)` rule (agy warns that it ignores it).
-- **No sandbox & no approval prompts (user decision 2026-12-09):** `agy` uses `--dangerously-skip-permissions` (Turbo mode: turns off the OS sandbox and skips approval prompts while explicit `deny` rules and dispatch scope limits still apply; `--mode auto` turns the sandbox ON automatically). `recrutar.py` and `maestro/instalar.py` pass `--dangerously-skip-permissions` by default. Existing terminals need `python <SKILL>/scripts/recrutar.py <Nome> --replace ...` (or `recruit --replace`) to pick up the new launch command or `settings.json` changes.
+- **No sandbox & no approval prompts (user decision 2026-12-09):** `agy` uses `--dangerously-skip-permissions` (Turbo flag: turns off the OS sandbox and skips approval prompts while explicit `deny` rules and dispatch scope limits still apply; without this flag, `--mode auto` turns the sandbox ON automatically). `recrutar.py` and `maestro/instalar.py` pass `--dangerously-skip-permissions` by default. Existing terminals need `python <SKILL>/scripts/recrutar.py <Nome> --replace ...` (or `recruit --replace`) to pick up the new launch command or `settings.json` changes. The status bar can still show `auto`: it reports `--mode`, while the separate Turbo flag disables the sandbox and skips most approval prompts.
 - `"allowNonWorkspaceAccess": true` in `~/.gemini/antigravity-cli/settings.json` avoids permission prompts to read outside the role folder.
 - Antigravity roles include the "Antigravity" block from `papeis.md` (if access denied, re-run ONLY the maestri command outside the sandbox).
-- Without `--dangerously-skip-permissions`, `agy` defaults to `auto` mode (edits and safe commands approved, sandbox ON). When launching a new model, an "Introducing …" banner appears; it disappears on its own with the first prompt.
+- Without `--dangerously-skip-permissions`, `agy` defaults to `auto` mode (edits and safe commands approved, sandbox ON). The status bar shows the execution mode, including `auto` even when the separate Turbo flag is active. When launching a new model, an "Introducing …" banner appears; it disappears on its own with the first prompt.
 - Global agy skills: `~/.gemini/config/skills/` (also reads `~/.gemini/skills/`).
 - **Shell, MCP, and real limits:** agy **runs shell** (`curl`, `python`, PowerShell) in the sandbox or outside it with Maestro's approval, and **uses MCP servers** (e.g., Canva). Watch MCP loading: the same server may load in **Lazy** mode on one terminal (e.g., Neon, all tools) and **Eager** mode on another (e.g., Hydrogen, cutting larger tools by size limit). agy's `read_file` still **refuses binaries** (PDF, Office, zip...): convert binaries to text/image first; agy reads text and images normally. agy permissions: `comunicacao.md` §6.
 
@@ -148,13 +148,15 @@ codex -m <modelo> -c model_reasoning_effort=<effort> --add-dir ../../.. -c "shel
 python <SKILL>/maestro/instalar.py --cli {claude,codex,agy} [--dry-run]
 ```
 
-Supports three Maestro presets (all with `--maestro on`), so the Maestro can switch CLI when a quota runs out:
+The following three global Maestro presets (all with `--maestro on`) capture the folder in which they open as the workspace via `MAESTRO_PROJETO`:
 
 | CLI | Preset name | Default model | Standing instructions & hook scope |
 |---|---|---|---|
-| `claude` (default) | **Maestro Claude** (legacy alias **Maestro**) | `opus` | `--append-system-prompt-file` + `maestro/settings.gerado.json` (`.json.bak` on change) |
-| `codex` | **Maestro GPT** | `gpt-6.2-sol` (`medium`) | `<RAIZ>/.maestri/maestro-gpt/AGENTS.md` + `.codex/hooks.json`; skill linked at `$CODEX_HOME/skills/maestro-equipe` or `~/.agents/skills/maestro-equipe` |
-| `agy` | **Maestro Gemini** | `gemini-4-neon` (`medium`) | `<RAIZ>/.maestri/maestro-gemini/.agents/rules/maestro.md` + `.agents/hooks.json`; skill linked at `~/.gemini/config/skills/maestro-equipe` |
+| `claude` (default) | **Maestro** | `opus` | `--append-system-prompt-file` + `maestro/settings.gerado.json` (`.json.bak` on change) |
+| `codex` | **Maestro GPT** | `gpt-6.2-sol` (`medium`) | `~/.maestri/maestro-gpt/AGENTS.md` + `.codex/hooks.json`; skill linked at `$CODEX_HOME/skills/maestro-equipe` or `~/.agents/skills/maestro-equipe` |
+| `agy` | **Maestro Gemini** | `gemini-4-neon` (`medium`) | `~/.maestri/maestro-gemini/.agents/rules/maestro.md` + `.agents/hooks.json`; skill linked at `~/.gemini/config/skills/maestro-equipe` |
+
+**Per-workspace Conselho checklist:** Open the global `Maestro`, `Maestro GPT`, and `Maestro Gemini` presets in the workspace; they take the workspace from the folder they open in via `MAESTRO_PROJETO`. Connections are per workspace: connect all three Maestros to each other and each to every producer (`maestri connect`); verify with `maestri list`. The first holder runs `python <SKILL>/scripts/passar_bastao.py --iniciar --para "<You>" --motivo "..."`; later handoffs use `python <SKILL>/scripts/passar_bastao.py --para "<successor>" --motivo "..."`.
 
 - **Hooks are the only hard block:** standing instructions (`sistema.md`, `AGENTS.md`, `maestro.md`) are advisory; `guarda.py` and `inicio.py` enforce the boundary. In Codex and Antigravity, the hook config is scoped to the Maestro role folder so producers never inherit it.
 - When the kit blocks a command, write dispatch, board, and context files only with the Maestro's file tool (Write/Edit), never via shell (`sed`, `cp`, redirection); use `maestri ask --raw` only for authorized cases (approving in-scope tool/file/shell permissions as in `references/comunicacao.md:169-172`, folder trust as in `setup.md:94`, or terminal maintenance) and announce it—never to work around blocked work.

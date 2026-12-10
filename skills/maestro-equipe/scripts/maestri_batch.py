@@ -43,7 +43,7 @@ from contextlib import suppress
 from datetime import datetime, timezone
 from pathlib import Path
 
-from bastao import ERRO_IDENTIDADE_MAESTRO, ler_bastao, maestros_na_listagem
+from bastao import ERRO_IDENTIDADE_MAESTRO, ler_bastao, maestros_na_listagem, resolver_raiz
 from cotas import LIMIAR_VETO, LOG_DISTRIBUICAO, formatar_distribuicao, ler_cotas, reset_veto
 from destravar import (
     RE_ASK, RE_ATIVIDADE_CAUDA, RE_PROMPT_VAZIO, assinatura_banner, banner_abertura, classificar_comando,
@@ -2381,11 +2381,7 @@ def main() -> int:
     ap.add_argument("--parado-min", type=int, default=10, help="minutos de tela idêntica para alertar")
     args = ap.parse_args()
 
-    raiz = Path(args.raiz) if args.raiz else None
-    if raiz is None:
-        p = subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True)
-        raiz = Path(p.stdout.decode("utf-8", "replace").strip()) if p.returncode == 0 else Path.cwd()
-    raiz = raiz.resolve()
+    raiz = resolver_raiz(args.raiz)
     if args.mostrar:
         return despachar(args, raiz, None)
     rodada = f"stdin-{datetime.now():%H%M%S}" if args.arquivo == "-" else Path(args.arquivo).stem

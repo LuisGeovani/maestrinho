@@ -423,5 +423,122 @@ class TestPassarBastao(unittest.TestCase):
             self.assertIn("ERRO: falha ao transferir bastão:", err_utf8)
 
 
+class TestResolverRaiz(unittest.TestCase):
+    def _rodar_batch_sem_raiz(self, cwd: Path, despacho: Path, listagem: str, env_extra: dict):
+        you_nome, _, _ = bastao.maestros_na_listagem(listagem)
+        conectados = batch.agentes_list(listagem)
+        argv = ["maestri_batch.py", str(despacho), "--espera", "0"]
+        stdout = io.StringIO()
+        stderr = io.StringIO()
+        old_cwd = Path.cwd()
+        os.chdir(cwd)
+        try:
+            with (
+                patch.dict(os.environ, env_extra, clear=False),
+                patch.object(sys, "argv", argv),
+                patch.object(batch, "maestri_exe", return_value="maestri"),
+                patch.object(batch, "ler_list", return_value=(you_nome, conectados, listagem)),
+                patch.object(batch, "ler_cotas", return_value=([], [])),
+                patch.object(batch, "destino_do_agente", return_value=("GPT", "Codex", "luna")),
+                patch.object(batch, "avisar_criterios"),
+                patch.object(batch, "esperar_pronto", return_value=None),
+                patch.object(batch, "garantir_effort", return_value=("", "low")),
+                patch.object(batch, "sondar_tela", return_value=""),
+                patch.object(batch, "enviar_tudo") as enviar_mock,
+                redirect_stdout(stdout),
+                redirect_stderr(stderr),
+            ):
+                with patch.object(sys.stdout, "reconfigure", create=True):
+                    codigo = batch.main()
+        finally:
+            os.chdir(old_cwd)
+        return codigo, stdout.getvalue(), stderr.getvalue(), enviar_mock
+
+    def test_env_var_vence(self):
+        with tempfile.TemporaryDirectory() as pasta:
+            base = Path(pasta).resolve()
+            proj_env = base / "proj-env"
+            proj_cwd = base / "proj-cwd"
+            proj_arg = base / "proj-arg"
+            arq_invalido = base / "arquivo.txt"
+            (proj_env / ".maestri").mkdir(parents=True)
+            (proj_cwd / ".maestri").mkdir(parents=True)
+            (proj_arg / ".maestri").mkdir(parents=True)
+            arq_invalido.write_text("x", encoding="utf-8")
+            with patch.dict(os.environ, {"MAESTRO_PROJETO": str(proj_env), "MAESTRI_WORKSPACE_PATH": ""}):
+                self.assertEqual(bastao.resolver_raiz(cwd=proj_cwd), proj_env)
+                self.assertEqual(bastao.resolver_raiz(str(proj_arg), cwd=proj_cwd), proj_arg)
+            with patch.dict(os.environ, {"MAESTRO_PROJETO": str(arq_invalido), "MAESTRI_WORKSPACE_PATH": ""}):
+                self.assertEqual(bastao.resolver_raiz(cwd=proj_cwd), proj_cwd)
+            with patch.dict(os.environ, {"MAESTRO_PROJETO": str(base / "inexistente"), "MAESTRI_WORKSPACE_PATH": str(proj_env)}):
+                self.assertEqual(bastao.resolver_raiz(cwd=proj_cwd), proj_cwd)
+
+    def test_home_com_maestri_nunca_e_raiz(self):
+        with tempfile.TemporaryDirectory() as pasta:
+            fake_home = Path(pasta).resolve() / "home"
+            pasta_gpt = fake_home / ".maestri" / "maestro-gpt"
+            pasta_gpt.mkdir(parents=True)
+            real_marker = Path.home().resolve() / ".maestri"
+            real_is_dir = Path.is_dir
+
+            def isolated_is_dir(path, *args, **kwargs):
+                return path != real_marker and real_is_dir(path, *args, **kwargs)
+
+            with (
+                patch.dict(os.environ, {"MAESTRO_PROJETO": "", "MAESTRI_WORKSPACE_PATH": ""}),
+                patch.object(Path, "home", return_value=fake_home),
+                patch.object(Path, "is_dir", isolated_is_dir),
+            ):
+                resolvida = bastao.resolver_raiz(cwd=pasta_gpt)
+                self.assertNotEqual(resolvida, fake_home)
+                self.assertEqual(resolvida, pasta_gpt)
+
+    def test_git_invalido_nao_e_raiz_usa_maestri(self):
+        with tempfile.TemporaryDirectory() as pasta:
+            proj = Path(pasta).resolve() / "workspace"
+            sub = proj / "sub" / "item"
+            (proj / ".maestri").mkdir(parents=True)
+            sub.mkdir(parents=True)
+            (sub.parent / ".git").write_text("gitdir: invalido\n", encoding="utf-8")
+            with patch.dict(os.environ, {"MAESTRO_PROJETO": ""}):
+                self.assertEqual(bastao.resolver_raiz(cwd=sub), proj)
+
+    def test_pasta_papel_em_workspace_sem_git_resolve_para_workspace_e_aplica_trava(self):
+        with tempfile.TemporaryDirectory() as pasta:
+            proj = Path(pasta).resolve() / "workspace-sem-git"
+            papel = proj / ".maestri" / "roles" / "abc"
+            papel.mkdir(parents=True)
+            _escrever_bastao(proj, ativo="Maestro Claude")
+            despacho = TestTravaBatch()._despacho_minimo(proj)
+            listagem = _listagem("Maestro GPT", you_maestro=True, conectados=[("Autor", False), ("Maestro Claude", True)])
+            with patch.dict(os.environ, {"MAESTRO_PROJETO": "", "MAESTRI_WORKSPACE_PATH": ""}):
+                self.assertEqual(bastao.resolver_raiz(cwd=papel), proj)
+            codigo, _, err, enviar_mock = self._rodar_batch_sem_raiz(
+                papel, despacho, listagem, {"MAESTRO_PROJETO": "", "MAESTRI_WORKSPACE_PATH": ""}
+            )
+            self.assertEqual(codigo, 2)
+            self.assertEqual(err.strip(), "ERRO: despacho recusado: Maestro GPT não é o Maestro ativo (Maestro Claude).")
+            enviar_mock.assert_not_called()
+
+    def test_pasta_global_com_maestro_projeto_recusa_nao_titular(self):
+        with tempfile.TemporaryDirectory() as pasta:
+            base = Path(pasta).resolve()
+            fake_home = base / "home"
+            pasta_gpt = fake_home / ".maestri" / "maestro-gpt"
+            pasta_gpt.mkdir(parents=True)
+            proj = base / "outro-projeto"
+            proj.mkdir()
+            _escrever_bastao(proj, ativo="Maestro Claude")
+            despacho = TestTravaBatch()._despacho_minimo(proj)
+            listagem = _listagem("Maestro GPT", you_maestro=True, conectados=[("Autor", False), ("Maestro Claude", True)])
+            with patch.object(Path, "home", return_value=fake_home):
+                codigo, _, err, enviar_mock = self._rodar_batch_sem_raiz(
+                    pasta_gpt, despacho, listagem, {"MAESTRO_PROJETO": str(proj), "MAESTRI_WORKSPACE_PATH": ""}
+                )
+            self.assertEqual(codigo, 2)
+            self.assertEqual(err.strip(), "ERRO: despacho recusado: Maestro GPT não é o Maestro ativo (Maestro Claude).")
+            enviar_mock.assert_not_called()
+
+
 if __name__ == "__main__":
     unittest.main()

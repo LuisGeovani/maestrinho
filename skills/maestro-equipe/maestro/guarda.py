@@ -25,10 +25,11 @@ from inicio import COMANDO, INVENTARIO, marcador, normalizar_sessao, parser_cli,
 
 SKILL = Path(__file__).resolve().parent.parent
 SCRIPTS = SKILL / "scripts"
+BATCH = (SCRIPTS / "maestri_batch.py").as_posix()
 
 MSG = (
     "BLOQUEADO pelo kit do Maestro: {motivo}. Pare. Não procure outra rota. "
-    "Despache a tarefa a um terminal pelo scripts/maestri_batch.py."
+    f"Despache a tarefa a um terminal pelo {BATCH}."
 )
 
 MSG_INICIO = f"Inicie a sessão no Bash ou PowerShell rodando primeiro: {COMANDO}"

@@ -6,6 +6,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import tomllib
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
@@ -53,11 +54,13 @@ class TestInstalar(unittest.TestCase):
             self.assertEqual([p["name"] for p in maestros], ["Maestro", "Maestro GPT", "Maestro Gemini"])
             self.assertEqual(len({p["id"] for p in maestros}), 3)
             self.assertTrue(all(p["isActive"] and p["maestroMode"] for p in maestros))
+            self.assertEqual(maestros[2]["agentType"], "antigravity_cli")
 
     def test_dry_run_imprime_sem_gravar_ou_chamar_subprocess(self):
         instalar = runpy.run_path(str(SCRIPT), run_name="instalar_test")
         saida = io.StringIO()
         with patch.object(sys, "argv", [str(SCRIPT), "--dry-run"]), \
+             patch.dict(os.environ, {"MAESTRO_PROJETO": str(SCRIPT.parents[1])}), \
              patch.object(Path, "write_text") as gravar, \
              patch.object(Path, "open") as abrir_path, \
              patch("builtins.open") as abrir_builtin, \
@@ -104,6 +107,7 @@ class TestInstalar(unittest.TestCase):
             instalador = pasta / SCRIPT.name
             shutil.copy2(SCRIPT, instalador)
             shutil.copy2(SCRIPT.parent / "inicio.py", pasta / "inicio.py")
+            shutil.copy2(SCRIPT.parent.parent / "scripts" / "bastao.py", pasta / "bastao.py")
             destino = pasta / "settings.gerado.json"
             anterior = '{"hooks": {"PreToolUse": []}}'
             destino.write_text(anterior, encoding="utf-8")
@@ -163,6 +167,10 @@ class TestInstalar(unittest.TestCase):
                     self.assertIn(modelo, texto)
                     if cli == "codex":
                         self.assertIn("model_reasoning_effort=medium", texto)
+                        self.assertIn("--dangerously-bypass-approvals-and-sandbox", texto)
+                        self.assertIn("--enable hooks", texto)
+                        self.assertNotIn("--sandbox workspace-write", texto)
+                        self.assertNotIn("--ask-for-approval on-request", texto)
                     self.assertIn(".maestri/quadro/maestro-ativo.md", texto)
                     self.assertIn('passar_bastao.py --forcar --para "<You>" --motivo "..."', texto)
                     self.assertIn('passar_bastao.py --iniciar --para "<You>" --motivo "..."', texto)
@@ -176,6 +184,81 @@ class TestInstalar(unittest.TestCase):
                     executar.assert_not_called()
                     self.assertFalse(raiz.exists())
                     self.assertFalse(casa.exists())
+
+    @unittest.skipUnless(os.name == "nt" and shutil.which("powershell.exe"), "requer Windows PowerShell")
+    def test_presets_globais_usam_workspace_de_abertura_e_preservam_variaveis(self):
+        instalar = runpy.run_path(str(SCRIPT), run_name="instalar_test")
+        with tempfile.TemporaryDirectory() as temp:
+            base = Path(temp).resolve()
+            pasta_papel = base / "Maestro global"
+            pasta_papel.mkdir()
+            var_pipe = r"\\.\pipe\maestri-probe"
+            env = {**os.environ, "MAESTRI_PIPE": var_pipe}
+            for cli, binario in (("codex", "codex"), ("agy", "agy")):
+                comando = instalar["_comando_preset"](cli, "modelo", "medium", base / "hooks.json", pasta_papel)
+                self.assertIn('--add-dir "$ws"', comando)
+                self.assertIn("$env:MAESTRO_PROJETO = $ws", comando)
+                fake = (
+                    f'function {binario} {{ '
+                    '@{cwd=(Get-Location).Path; workspace=$env:MAESTRO_PROJETO; '
+                    'argumentos=@($args)} | ConvertTo-Json -Compress }; '
+                )
+                for nome in ("Projeto A", "Projeto d'Agua"):
+                    raiz = base / nome
+                    raiz.mkdir(exist_ok=True)
+                    self.assertNotIn(str(raiz), comando)
+                    resultado = subprocess.run(
+                        ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", fake + comando],
+                        cwd=raiz, env=env, capture_output=True, timeout=15,
+                    )
+                    self.assertEqual(resultado.returncode, 0, resultado.stderr)
+                    dados = json.loads(resultado.stdout)
+                    self.assertEqual(Path(dados["workspace"]).resolve(), raiz.resolve())
+                    args = dados["argumentos"]
+                    self.assertEqual(Path(args[args.index("--add-dir") + 1]).resolve(), raiz.resolve())
+                    if cli == "codex":
+                        self.assertEqual(Path(args[args.index("--cd") + 1]).resolve(), pasta_papel.resolve())
+                        regras = [tomllib.loads(arg)["shell_environment_policy"]["set"]
+                                  for arg in args if arg.startswith("shell_environment_policy.set.")]
+                        valores = {chave: valor for regra in regras for chave, valor in regra.items()}
+                        self.assertEqual(valores["MAESTRI_PIPE"], var_pipe)
+                        self.assertEqual(valores["MAESTRO_PROJETO"], dados["workspace"])
+                        for variavel in ("MAESTRI_TERMINAL_ID", "MAESTRI_WORKSPACE_ID",
+                                         "MAESTRI_DATA_DIR", "MAESTRI_CLI"):
+                            self.assertTrue(any(a.startswith(f"shell_environment_policy.set.{variavel}=")
+                                                for a in args))
+                    else:
+                        self.assertEqual(Path(dados["cwd"]).resolve(), pasta_papel.resolve())
+                        self.assertIn("--dangerously-skip-permissions", args)
+
+    @unittest.skipUnless(os.name == "nt" and shutil.which("powershell.exe"), "requer Windows PowerShell")
+    def test_hooks_codex_executam_no_powershell_e_preservam_exit_code(self):
+        instalar = runpy.run_path(str(SCRIPT), run_name="instalar_test")
+        comandos = instalar["_hooks_para_cli"]("codex", Path(sys.executable).as_posix())["hooks"]
+        casos = (
+            ("SessionStart", {}, 0),
+            ("PreToolUse", {"tool_name": "Bash", "tool_input": {"command": "git status --short"}}, 0),
+            ("PreToolUse", {"tool_name": "unknown_probe_tool", "tool_input": {}}, 2),
+        )
+        with tempfile.TemporaryDirectory() as temp:
+            for evento, entrada, esperado in casos:
+                with self.subTest(evento=evento, esperado=esperado):
+                    payload = {"cwd": temp, "session_id": "installer-test",
+                               "hook_event_name": evento, **entrada}
+                    comando = comandos[evento][0]["hooks"][0]["command"]
+                    resultado = subprocess.run(
+                        ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", comando],
+                        cwd=temp, input=json.dumps(payload).encode("utf-8"), capture_output=True,
+                        timeout=15,
+                    )
+                    self.assertEqual(resultado.returncode, esperado, resultado.stderr)
+                    if evento == "SessionStart":
+                        saida = json.loads(resultado.stdout)
+                        self.assertEqual(saida["hookSpecificOutput"]["hookEventName"], evento)
+                    if esperado == 2:
+                        self.assertIn(b"unknown_probe_tool", resultado.stderr)
+                    else:
+                        self.assertEqual(resultado.stderr, b"")
 
     def test_instalacao_codex_e_agy_em_pasta_temporaria_e_nao_sobrescreve_skill(self):
         instalar = runpy.run_path(str(SCRIPT), run_name="instalar_test")
@@ -194,7 +277,7 @@ class TestInstalar(unittest.TestCase):
                  redirect_stdout(io.StringIO()):
                 self.assertEqual(instalar["main"](), 0)
 
-            papel_codex = raiz / ".maestri" / "maestro-gpt"
+            papel_codex = casa / ".maestri" / "maestro-gpt"
             self.assertEqual((papel_codex / "AGENTS.md").read_text(encoding="utf-8"), sistema_txt)
             hooks_codex = json.loads((papel_codex / ".codex" / "hooks.json").read_text(encoding="utf-8"))["hooks"]
             self.assertEqual(hooks_codex["SessionStart"][0]["matcher"], "startup|resume|clear|compact")
@@ -218,7 +301,7 @@ class TestInstalar(unittest.TestCase):
                  redirect_stdout(saida_agy):
                 self.assertEqual(instalar["main"](), 0)
 
-            papel_agy = raiz / ".maestri" / "maestro-gemini"
+            papel_agy = casa / ".maestri" / "maestro-gemini"
             self.assertEqual((papel_agy / ".agents" / "rules" / "maestro.md").read_text(encoding="utf-8"), sistema_txt)
             hooks_agy = json.loads((papel_agy / ".agents" / "hooks.json").read_text(encoding="utf-8"))["hooks"]
             self.assertEqual(len(hooks_agy["SessionStart"]), 1)
@@ -264,16 +347,20 @@ class TestInstalar(unittest.TestCase):
             self.assertIn("sem identificação", stderr_vazio.getvalue())
 
             # Fresh Maestro role folder installs and subsequent re-run updates cleanly
-            maestro_dir = raiz / ".maestri" / "maestro-gpt"
+            maestro_dir = casa / ".maestri" / "maestro-gpt"
             with patch.object(Path, "home", return_value=casa), \
                  patch.object(sys, "argv", [str(SCRIPT), "--cli", "codex", "--raiz", str(raiz)]), \
                  redirect_stdout(io.StringIO()):
                 self.assertEqual(instalar["main"](), 0)
+            hooks = maestro_dir / ".codex" / "hooks.json"
+            antes = hooks.stat().st_mtime_ns
+            outra_raiz = Path(temp) / "outro projeto"
             with patch.object(Path, "home", return_value=casa), \
-                 patch.object(sys, "argv", [str(SCRIPT), "--cli", "codex", "--raiz", str(raiz)]), \
+                 patch.object(sys, "argv", [str(SCRIPT), "--cli", "codex", "--raiz", str(outra_raiz)]), \
                  redirect_stdout(io.StringIO()):
                 self.assertEqual(instalar["main"](), 0)
-            self.assertTrue((maestro_dir / ".codex" / "hooks.json").is_file())
+            self.assertEqual(hooks.stat().st_mtime_ns, antes)
+            self.assertFalse(outra_raiz.exists())
 
     def _criar_link_dir(self, link: Path, alvo: Path) -> None:
         if os.name == "nt":
@@ -335,7 +422,7 @@ class TestInstalar(unittest.TestCase):
             alvo_fora = fora / "vazou.bak"
             alvo_fora.write_text("intacto", encoding="utf-8")
 
-            maestro_dir = raiz / ".maestri" / "maestro-gpt"
+            maestro_dir = casa / ".maestri" / "maestro-gpt"
             (maestro_dir / ".codex").mkdir(parents=True)
             (maestro_dir / "AGENTS.md").write_text("# You are this team's Maestro in Maestri\n", encoding="utf-8")
             (maestro_dir / ".codex" / "hooks.json").write_text('{"hooks": "guarda.py"}', encoding="utf-8")

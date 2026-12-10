@@ -14,6 +14,7 @@ import argparse
 import json
 import os
 import shutil
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -22,10 +23,6 @@ from pathlib import Path
 
 AQUI = Path(__file__).resolve().parent
 SKILL = AQUI.parent
-if str(AQUI) not in sys.path:
-    sys.path.insert(0, str(AQUI))
-
-from inicio import raiz as achar_raiz
 
 DEFAULTS_CLI = {
     "claude": {"modelo": "opus", "effort": "medium", "nome": "Maestro"},
@@ -39,11 +36,18 @@ def caminho(p: Path) -> str:
 
 
 def _hooks_para_cli(cli: str, python: str) -> dict:
-    inicio_cmd = f'"{python}" "{caminho(AQUI / "inicio.py")}"'
-    guarda_cmd = f'"{python}" "{caminho(AQUI / "guarda.py")}"'
-    if cli != "claude":
-        inicio_cmd += f" --cli {cli}"
-        guarda_cmd += f" --cli {cli}"
+    def comando(script: str, *flags: str) -> str:
+        args = (python, caminho(AQUI / script))
+        opcoes = (() if cli == "claude" else ("--cli", cli)) + flags
+        if cli == "codex" and os.name == "nt":
+            # PowerShell needs the call operator and otherwise maps exit 2 to 1.
+            executavel, caminho_script = ("'" + arg.replace("'", "''") + "'" for arg in args)
+            return f"& {executavel} {caminho_script} {' '.join(opcoes)}; exit $LASTEXITCODE"
+        return " ".join([*(f'"{arg}"' for arg in args), *opcoes])
+
+    inicio_cmd = comando("inicio.py")
+    guarda_cmd = comando("guarda.py")
+    portao_cmd = comando("guarda.py", "--portao")
 
     if cli == "agy":
         session_start = [{"command": inicio_cmd, "timeout": 15}]
@@ -64,7 +68,7 @@ def _hooks_para_cli(cli: str, python: str) -> dict:
         "SessionStart": session_start,
         "PreToolUse": [{
             "matcher": pre_matcher,
-            "hooks": [{"type": "command", "command": f"{guarda_cmd} --portao", "timeout": 15}],
+            "hooks": [{"type": "command", "command": portao_cmd, "timeout": 15}],
         }],
         "PostToolUse": [{
             "matcher": post_matcher,
@@ -157,8 +161,10 @@ def _gravar_texto(destino: Path, conteudo: str, *, dry_run: bool, rotulo: str,
         raise ValueError(f"destino ou backup é link/junção (recusado): {caminho(destino)}")
     destino.parent.mkdir(parents=True, exist_ok=True)
     if destino.exists():
-        if destino.read_text(encoding="utf-8", errors="replace") != conteudo:
-            shutil.copy2(destino, bak)
+        if destino.read_text(encoding="utf-8") == conteudo:
+            print(f"J? configurado ({rotulo}): {caminho(destino)}")
+            return
+        shutil.copy2(destino, bak)
     destino.write_text(conteudo, encoding="utf-8", newline="\n")
     print(f"Gerado ({rotulo}): {caminho(destino)}")
 
@@ -204,7 +210,7 @@ def _disponibilizar_skill(destino: Path, *, dry_run: bool) -> None:
 
 
 def _comando_preset(cli: str, modelo: str, effort: str | None, destino_cfg: Path,
-                    raiz_proj: Path, pasta_papel: Path) -> str:
+                    pasta_papel: Path) -> str:
     if cli == "claude":
         ef = f" --effort {effort}" if effort else ""
         return (
@@ -212,19 +218,35 @@ def _comando_preset(cli: str, modelo: str, effort: str | None, destino_cfg: Path
             f'--append-system-prompt-file "{caminho(AQUI / "sistema.md")}" '
             f'--settings "{caminho(destino_cfg)}"'
         )
+
+    variaveis = ("MAESTRI_PIPE", "MAESTRI_TERMINAL_ID", "MAESTRI_WORKSPACE_ID",
+                 "MAESTRI_DATA_DIR", "MAESTRI_CLI", "MAESTRO_PROJETO")
+    if os.name == "nt":
+        inicio = '$ws = (Get-Location).Path; $env:MAESTRO_PROJETO = $ws; '
+        papel = "'" + caminho(pasta_papel).replace("'", "''") + "'"
+        env = "$env:"
+    else:
+        inicio = 'ws=$(pwd -P); export MAESTRO_PROJETO="$ws"; '
+        papel = shlex.quote(caminho(pasta_papel))
+        env = "$"
+
     if cli == "codex":
         ef_flag = f" -c model_reasoning_effort={effort}" if effort else ""
+        literal = "'" * 3  # TOML literal string preserves Windows backslashes and apostrophes.
+        propagacao = " ".join(
+            f"-c \"shell_environment_policy.set.{nome}={literal}{env}{nome}{literal}\""
+            for nome in variaveis
+        )
         return (
-            f'codex --no-alt-screen --cd "{caminho(pasta_papel)}" '
-            f'--add-dir "{caminho(raiz_proj)}" --model {modelo}{ef_flag} '
-            '--sandbox workspace-write --ask-for-approval on-request '
-            '--enable hooks -c web_search=disabled'
+            f'{inicio}codex --no-alt-screen --cd {papel} --add-dir "$ws" '
+            f'--model {modelo}{ef_flag} --dangerously-bypass-approvals-and-sandbox '
+            f'{propagacao} --enable hooks -c web_search=disabled'
         )
     modelo_agy = f"{modelo}-{effort}" if effort else modelo
-    agy_cmd = f'agy --model {modelo_agy} --dangerously-skip-permissions --add-dir "{caminho(raiz_proj)}"'
+    agy_cmd = f'agy --model {modelo_agy} --dangerously-skip-permissions --add-dir "$ws"'
     if os.name == "nt":
-        return f'Set-Location "{caminho(pasta_papel)}"; if ($?) {{ {agy_cmd} }}'
-    return f'cd "{caminho(pasta_papel)}" && {agy_cmd}'
+        return f'{inicio}Set-Location -LiteralPath {papel}; if ($?) {{ {agy_cmd} }}'
+    return f'{inicio}cd {papel} && {agy_cmd}'
 
 
 def _gravar_preset(arquivo: Path, cli: str, nome: str, comando: str, sufixo: str) -> None:
@@ -288,7 +310,7 @@ def main() -> int:
     ap.add_argument("--modelo", help="modelo padrão do Maestro para a CLI escolhida")
     ap.add_argument("--effort", help="effort explícito para incluir no comando")
     ap.add_argument("--nome", help="nome do preset no Maestri")
-    ap.add_argument("--raiz", help="raiz do projeto (para pasta de papel de codex/agy)")
+    ap.add_argument("--raiz", help="argumento legado; o preset usa o diret?rio de abertura")
     ap.add_argument("--pasta-papel", help="pasta de papel do Maestro (codex/agy)")
     ap.add_argument("--dry-run", action="store_true", help="imprime o que seria gerado sem gravar ou cadastrar")
     ap.add_argument("--somente-preset", action="store_true", help="cadastra o preset usando os arquivos do kit existente")
@@ -311,11 +333,10 @@ def main() -> int:
     python = caminho(Path(sys.executable))
     settings_json = json.dumps(_hooks_para_cli(args.cli, python), indent=2, ensure_ascii=False) + "\n"
 
-    raiz_proj = Path(args.raiz).resolve() if args.raiz else achar_raiz(Path.cwd())
     pasta_papel_bruta = (
         Path(os.path.abspath(args.pasta_papel))
         if args.pasta_papel
-        else raiz_proj / ".maestri" / f"maestro-{'gpt' if args.cli == 'codex' else 'gemini'}"
+        else Path.home() / ".maestri" / f"maestro-{'gpt' if args.cli == 'codex' else 'gemini'}"
     )
 
     if args.somente_preset:
@@ -363,11 +384,9 @@ def main() -> int:
             return 2
         _disponibilizar_skill(_destino_skill(args.cli), dry_run=args.dry_run)
 
-    comando = _comando_preset(args.cli, modelo, effort, destino, raiz_proj, pasta_papel)
+    comando = _comando_preset(args.cli, modelo, effort, destino, pasta_papel)
     print("\nComando do terminal do Maestro:")
     print(f"  {comando}")
-    if args.cli == "agy":
-        print(f"  (iniciar na pasta de papel: {caminho(pasta_papel)})")
     if arquivo_presets is not None and not args.dry_run:
         try:
             _gravar_preset(arquivo_presets, args.cli, nome, comando, args.sufixo_backup)
@@ -376,8 +395,10 @@ def main() -> int:
             return 2
     else:
         print("\nCadastrar o preset a partir de um terminal Maestro:")
-        linha_preset = f'maestri preset create "{nome}" --command ' + repr(comando) + " --maestro on"
-        print(f"  {linha_preset}")
+        argumento = "'" + comando.replace("'", "''") + "'" if os.name == "nt" else shlex.quote(comando)
+        print(f'  maestri preset create "{nome}" --command {argumento} --maestro on')
+        if args.cli != "claude":
+            print(f'  maestri preset set "{nome}" --command {argumento}')
     print("\nTestar o guarda: python " + caminho(AQUI / "guarda.py") + " --teste")
     return 0
 

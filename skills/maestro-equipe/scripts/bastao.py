@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import os
 import re
+import subprocess
 import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
@@ -20,6 +21,39 @@ _RE_UTC = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
 def caminho_bastao(raiz: Path) -> Path:
     """Retorna o caminho completo do arquivo de bastão na raiz informada."""
     return Path(raiz) / ARQUIVO_BASTAO
+
+
+def resolver_raiz(
+    raiz_arg: str | Path | None = None, cwd: str | Path | None = None
+) -> Path:
+    """Resolve a raiz do projeto (--raiz, MAESTRO_PROJETO, git top-level ou busca por .maestri/)."""
+    if raiz_arg:
+        return Path(raiz_arg).resolve()
+    env_proj = os.environ.get("MAESTRO_PROJETO", "").strip()
+    if env_proj:
+        cand = Path(env_proj)
+        if cand.is_dir():
+            return cand.resolve()
+    base = Path(cwd).resolve() if cwd is not None else Path.cwd().resolve()
+    p = subprocess.run(
+        ["git", "rev-parse", "--show-toplevel"],
+        cwd=base,
+        capture_output=True,
+    )
+    if p.returncode == 0:
+        topo = p.stdout.decode("utf-8", "replace").strip()
+        if topo:
+            return Path(topo).resolve()
+    try:
+        home = Path.home().resolve()
+    except RuntimeError:
+        home = None
+    for pasta in (base, *base.parents):
+        if home is not None and pasta == home:
+            continue
+        if (pasta / ".maestri").is_dir():
+            return pasta
+    return base
 
 
 def maestros_na_listagem(texto: str) -> tuple[str | None, bool, set[str]]:

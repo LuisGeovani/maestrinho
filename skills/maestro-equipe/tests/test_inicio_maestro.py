@@ -225,3 +225,33 @@ class TestInicioMaestro(unittest.TestCase):
                 with self.subTest(ferramenta=ferramenta, entrada=entrada):
                     motivo = decidir({"tool_name": ferramenta, "tool_input": entrada, "cwd": self.cwd})
                     self.assertEqual(motivo is None, permitido, motivo)
+
+    def test_caminho_absoluto_batch_em_inicio_e_guarda(self):
+        batch_abs = (SKILL / "scripts" / "maestri_batch.py").as_posix()
+        equipe_abs = (self.raiz.resolve() / ".maestri" / "equipe.md").as_posix()
+        inicio = self.hook("inicio.py", evento="SessionStart")
+        inicio.check_returncode()
+        contexto = json.loads(inicio.stdout)["hookSpecificOutput"]["additionalContext"]
+        self.assertIn(batch_abs, contexto)
+        self.assertIn(equipe_abs, contexto)
+
+        bloqueio = self.bash("npm run build", portao=False)
+        self.assertEqual(bloqueio.returncode, 2)
+        self.assertIn(batch_abs, bloqueio.stderr)
+
+    def test_maestro_projeto_em_escrita_shell_guarda(self):
+        with tempfile.TemporaryDirectory() as pasta:
+            base = Path(pasta).resolve()
+            fake_home = base / "home"
+            pasta_gpt = fake_home / ".maestri" / "maestro-gpt"
+            pasta_gpt.mkdir(parents=True)
+            proj = base / "projeto"
+            (proj / ".maestri" / "despachos").mkdir(parents=True)
+            destino = (proj / ".maestri" / "despachos" / "T1.md").as_posix()
+            with patch.object(sys, "path", [str(KIT), *sys.path]):
+                escrita_shell_permitida = runpy.run_path(str(KIT / "guarda.py"))["escrita_shell_permitida"]
+            with (
+                patch.dict(os.environ, {"MAESTRO_PROJETO": str(proj), "MAESTRI_WORKSPACE_PATH": ""}),
+                patch.object(Path, "home", return_value=fake_home),
+            ):
+                self.assertTrue(escrita_shell_permitida(destino, str(pasta_gpt)))
