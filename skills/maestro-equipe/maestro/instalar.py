@@ -219,7 +219,7 @@ def _comando_preset(cli: str, modelo: str, effort: str | None, destino_cfg: Path
             '--enable hooks -c web_search=disabled'
         )
     modelo_agy = f"{modelo}-{effort}" if effort else modelo
-    agy_cmd = f'agy --model {modelo_agy} --mode auto --add-dir "{caminho(raiz_proj)}"'
+    agy_cmd = f'agy --model {modelo_agy} --dangerously-skip-permissions --add-dir "{caminho(raiz_proj)}"'
     if os.name == "nt":
         return f'Set-Location "{caminho(pasta_papel)}"; if ($?) {{ {agy_cmd} }}'
     return f'cd "{caminho(pasta_papel)}" && {agy_cmd}'

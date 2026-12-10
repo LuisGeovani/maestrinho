@@ -135,7 +135,7 @@ def _comando_ferramenta(ferramenta, modelo, effort):
             disponiveis = ", ".join(sorted(niveis)) or "nenhum informado"
             raise ErroRecrutar(f'effort "{effort}" não disponível para {modelo}; níveis: {disponiveis}')
         modelo_agy = f"{modelo}-{effort}" if tem_variante else modelo
-        return f"agy --model {modelo_agy} --add-dir ../../.."
+        return f"agy --model {modelo_agy} --dangerously-skip-permissions --add-dir ../../.."
 
     if ferramenta == "opencode":
         if effort is not None:

@@ -10,12 +10,13 @@ O que garante em ~/.gemini/antigravity-cli/settings.json:
       command(regex:^maestri ask "[^"]+" "[^"$`;&|<>]*"$)
 - remove a regra antiga do nome fixo "Maestro" com (?s)...(\\s+.*)?$, que aceitava encadear comandos;
 - allowNonWorkspaceAccess: true (o produtor abre na pasta de papel e lê o projeto sem pedir).
+- enableTerminalSandbox: false por padrão (decisão do usuário 2026-12-09; sem isso o shell do agy não enxerga
+  arquivos ignorados/fora da pasta de papel; os limites de escopo continuam vindo do despacho). Use `--com-sandbox`
+  se quiser omitir essa chave.
 - allowlist estreita de leitura/teste (PowerShell, que é o shell do agy no Windows; rg e wc não existem lá)
   e deny explícito de git que grava, instalação de pacote e remoção recursiva. Regex ancorada, sem ; & | < > $ crase.
 - --regras-globais (opt-in, só o usuário pede): grava também a allowlist e o deny abaixo. Sem a flag, só a regra
-  do maestri ask e o allowNonWorkspaceAccess. O deny vale para TODO uso do agy (inclusive o pessoal).
-- --sem-sandbox (opcional): enableTerminalSandbox=false. Sem isso o shell do agy NÃO enxerga a raiz do
-  projeto ("Acesso negado"), mesmo com --add-dir. ATENÇÃO: efeito ainda não testado (AUD-F5); só o Maestro aplica.
+  do maestri ask, allowNonWorkspaceAccess e enableTerminalSandbox=false. O deny vale para TODO uso do agy (inclusive o pessoal).
 Backup: settings.json.bak-<data-hora> na mesma pasta, só quando muda algo.
 Terminais do Antigravity abertos antes da mudança precisam de `maestri recruit --replace`.
 """
@@ -50,7 +51,7 @@ def antiga(regra):
     return regra == REGRA_V1 or regra.startswith("command(regex:(?s)^maestri ask") or regra.startswith("unsandboxed(")
 
 
-def estado(sem_sandbox=False, globais=False):
+def estado(sem_sandbox=True, globais=False):
     """Devolve (ok, faltando[], dados)."""
     if not ARQUIVO.parent.exists():
         return None, ["Antigravity CLI não configurado nesta máquina (sem ~/.gemini/antigravity-cli)"], None
@@ -66,7 +67,7 @@ def estado(sem_sandbox=False, globais=False):
         faltando.append("allowlist de leitura/teste")
     if globais and any(r not in dados.get("permissions", {}).get("deny", []) for r in REGRAS_DENY):
         faltando.append("deny de git que grava/instalação/remoção")
-    if sem_sandbox and dados.get("enableTerminalSandbox") is not False:
+    if sem_sandbox and dados.get("enableTerminalSandbox") is True:
         faltando.append("enableTerminalSandbox=false")
     if any(antiga(r) for r in allow):
         faltando.append("remover regra antiga (nome fixo ou unsandboxed)")
@@ -75,7 +76,7 @@ def estado(sem_sandbox=False, globais=False):
     return not faltando, faltando, dados
 
 
-def resumo(sem_sandbox=False, globais=False):
+def resumo(sem_sandbox=True, globais=False):
     ok, faltando, _ = estado(sem_sandbox, globais)
     if ok is None:
         return "Antigravity: " + faltando[0]
@@ -84,7 +85,7 @@ def resumo(sem_sandbox=False, globais=False):
 
 def main() -> int:
     sys.stdout.reconfigure(encoding="utf-8")
-    sem_sandbox = "--sem-sandbox" in sys.argv
+    sem_sandbox = "--com-sandbox" not in sys.argv
     globais = "--regras-globais" in sys.argv
     ok, faltando, dados = estado(sem_sandbox, globais)
     if "--checar" in sys.argv or ok is None:
@@ -106,7 +107,7 @@ def main() -> int:
     if globais:
         deny = perms.get("deny", [])
         perms["deny"] = deny + [r for r in REGRAS_DENY if r not in deny]
-    if sem_sandbox:
+    if sem_sandbox and dados.get("enableTerminalSandbox") is True:
         dados["enableTerminalSandbox"] = False
     dados["allowNonWorkspaceAccess"] = True
     ARQUIVO.parent.mkdir(parents=True, exist_ok=True)

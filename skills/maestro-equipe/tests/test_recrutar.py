@@ -64,7 +64,7 @@ class TestRecrutar(unittest.TestCase):
         self.assertEqual(codigo, 0)
         self.assertEqual(
             saida,
-            'maestri recruit "Faisca" --command "agy --model gemini-4-neon-high --add-dir ../../.."',
+            'maestri recruit "Faisca" --command "agy --model gemini-4-neon-high --dangerously-skip-permissions --add-dir ../../.."',
         )
 
     def test_dry_run_opencode_usa_preset_sem_effort(self):
@@ -86,7 +86,7 @@ class TestRecrutar(unittest.TestCase):
                 "--effort", "medium", "--dry-run",
             ])
         self.assertEqual(codigo, 0)
-        self.assertIn("agy --model gemini-pro-orchestrator-neon --add-dir ../../..", saida)
+        self.assertIn("agy --model gemini-pro-orchestrator-neon --dangerously-skip-permissions --add-dir ../../..", saida)
 
     def test_falha_de_preset_show_da_mensagem_clara_sem_executar_recruit(self):
         with patch.dict(os.environ, {}, clear=True), \

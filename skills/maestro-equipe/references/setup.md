@@ -21,7 +21,7 @@ Back up existing configs and instructions before installing or registering integ
 
 **PATH on Windows:** find the Scripts folder with `python -c "import sysconfig;print(sysconfig.get_path('scripts','nt_user'))"` and back up `[Environment]::GetEnvironmentVariable('Path','User')` in `.maestri/backup-path/path-usuario-<AAAAMMDD-HHMM>.txt`. If the folder is not in the user Path, append it with `[Environment]::SetEnvironmentVariable('Path', $atual + ';' + $scripts, 'User')`; never use `setx`, which truncates at 1024 characters. Reopen Maestri so terminals inherit the PATH; meanwhile, use `python -m graphify`.
 
-At root, to build or update local code only, run `graphify extract . --code-only` (local AST, no API key; no semantic extraction) and then `graphify cluster-only . --no-label` to generate `graphify-out/graph.json` and `graphify-out/GRAPH_REPORT.md`. Do not use semantic extraction: it may send content to the model. Add `graphify-out/` to `.gitignore`. After each round with integrated code, dispatch the update via these commands to the Batedor; if the graph is missing or stale, log the limitation and update before relying on it.
+A graph is mandatory in every Maestro workspace. Keep `.maestri/` out using `.graphifyignore`; producers never run `graphify update`. The dispatch footer supplies the absolute `--graph` path; web-only tasks declare `Tipo: pesquisa web`. The Maestro runs `python <SKILL>/scripts/grafo.py atualizar <RAIZ> --fundo` when inventory reports `FALTA` or `desatualizado` and after each commit. This repository already ignores `graphify-out/`; in other projects' git repos, add `graphify-out/` to `.git/info/exclude` (never edit their `.gitignore`); non-git roots need nothing.
 
 ## 2. Presets and formation
 
@@ -103,7 +103,7 @@ Do not create a band unless the user asks, and do not connect producers to each 
 
 ## 5. Antigravity (`agy`)
 
-- **Configure with the script without asking:** `python <SKILL>/scripts/configurar_antigravity.py` (idempotent, backs up, changes only what is missing; `--checar` only checks; `inventario.py` already shows status). It ensures the rule below and `allowNonWorkspaceAccess`, and removes the old fixed-name rule. It is a narrow rule (only the short notice), so it is part of standard setup; inform the user in one line.
+- **Configure with the script without asking:** `python <SKILL>/scripts/configurar_antigravity.py` (idempotent, backs up, changes only what is missing; `--checar` only checks; `inventario.py` already shows status). It ensures the rule below and `allowNonWorkspaceAccess: true`, and flags `enableTerminalSandbox` only if explicitly `true` (`false` is already the `agy` default; `auto` mode ignores it and turns sandbox on). It removes the old fixed-name rule. It is a narrow rule (only the short notice), so it is part of standard setup; inform the user in one line.
 - **Report notice rule** in `~/.gemini/antigravity-cli/settings.json`, `permissions.allow`, exactly:
 
   ```
@@ -111,10 +111,10 @@ Do not create a band unless the user asks, and do not connect producers to each 
   ```
 
   Works for any Maestro name and only accepts the short notice: blocks chaining (`;`, `&&`, `|`), substitution (`$(...)`, backticks), and redirection. Do not use `(?s)...(\s+.*)?$`: it accepted `maestri ask "X" "y"; other-command`. There is no `unsandboxed(...)` rule (agy warns that it ignores it).
-- The rule only applies to terminals opened **after** the change: `recruit --replace`.
-- `"allowNonWorkspaceAccess": true` in the same file avoids permission prompts to read outside the role folder.
+- **No sandbox & no approval prompts (user decision 2026-12-09):** `agy` uses `--dangerously-skip-permissions` (Turbo mode: turns off the OS sandbox and skips approval prompts while explicit `deny` rules and dispatch scope limits still apply; `--mode auto` turns the sandbox ON automatically). `recrutar.py` and `maestro/instalar.py` pass `--dangerously-skip-permissions` by default. Existing terminals need `python <SKILL>/scripts/recrutar.py <Nome> --replace ...` (or `recruit --replace`) to pick up the new launch command or `settings.json` changes.
+- `"allowNonWorkspaceAccess": true` in `~/.gemini/antigravity-cli/settings.json` avoids permission prompts to read outside the role folder.
 - Antigravity roles include the "Antigravity" block from `papeis.md` (if access denied, re-run ONLY the maestri command outside the sandbox).
-- agy opens in `auto` mode (edits and safe commands approved). When launching a new model, an "Introducing …" banner appears; it disappears on its own with the first prompt.
+- Without `--dangerously-skip-permissions`, `agy` defaults to `auto` mode (edits and safe commands approved, sandbox ON). When launching a new model, an "Introducing …" banner appears; it disappears on its own with the first prompt.
 - Global agy skills: `~/.gemini/config/skills/` (also reads `~/.gemini/skills/`).
 - **Shell, MCP, and real limits:** agy **runs shell** (`curl`, `python`, PowerShell) in the sandbox or outside it with Maestro's approval, and **uses MCP servers** (e.g., Canva). Watch MCP loading: the same server may load in **Lazy** mode on one terminal (e.g., Neon, all tools) and **Eager** mode on another (e.g., Hydrogen, cutting larger tools by size limit). agy's `read_file` still **refuses binaries** (PDF, Office, zip...): convert binaries to text/image first; agy reads text and images normally. agy permissions: `comunicacao.md` §6.
 

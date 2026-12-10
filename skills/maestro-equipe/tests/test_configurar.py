@@ -85,6 +85,7 @@ class AgyAplicacao(unittest.TestCase):
         self.assertNotIn("deny", d["permissions"])
         self.assertEqual(len(d["permissions"]["allow"]), 2)
         self.assertTrue(d["allowNonWorkspaceAccess"])
+        self.assertNotIn("enableTerminalSandbox", d)
         self.assertEqual(d["trustedWorkspaces"], ["a"])
         self.assertEqual(len(self.baks()), 1)
         self.assertEqual(roda(agy, "--checar")[0], 0)
@@ -114,6 +115,73 @@ class AgyAplicacao(unittest.TestCase):
         rc, _ = roda(agy)
         self.assertEqual(rc, 1)
         self.assertEqual(self.arq.read_text(encoding="utf-8"), "{x")
+
+    def test_com_sandbox_nao_forca_enable_terminal_sandbox(self):
+        self.arq.write_text(
+            json.dumps({
+                "permissions": {"allow": [agy.REGRA]},
+                "allowNonWorkspaceAccess": True,
+                "enableTerminalSandbox": True,
+            }),
+            encoding="utf-8",
+        )
+        self.assertEqual(roda(agy, "--com-sandbox", "--checar")[0], 0)
+        rc, _ = roda(agy, "--com-sandbox")
+        self.assertEqual(rc, 0)
+        d = json.loads(self.arq.read_text(encoding="utf-8"))
+        self.assertIs(d["enableTerminalSandbox"], True)
+        self.assertEqual(roda(agy, "--checar")[0], 1)
+
+    def test_enable_terminal_sandbox_true_vira_false_com_backup(self):
+        self.arq.write_text(
+            json.dumps({
+                "permissions": {"allow": [agy.REGRA]},
+                "allowNonWorkspaceAccess": True,
+                "enableTerminalSandbox": True,
+            }),
+            encoding="utf-8",
+        )
+        self.assertEqual(roda(agy, "--checar")[0], 1)
+        rc, _ = roda(agy)
+        self.assertEqual(rc, 0)
+        d = json.loads(self.arq.read_text(encoding="utf-8"))
+        self.assertIs(d["enableTerminalSandbox"], False)
+        self.assertEqual(len(self.baks()), 1)
+        self.assertTrue(json.loads(self.baks()[0].read_text(encoding="utf-8"))["enableTerminalSandbox"])
+
+    def test_enable_terminal_sandbox_ja_false_nao_altera(self):
+        conteudo = json.dumps({
+            "permissions": {"allow": [agy.REGRA]},
+            "allowNonWorkspaceAccess": True,
+            "enableTerminalSandbox": False,
+        })
+        self.arq.write_text(conteudo, encoding="utf-8")
+        self.assertEqual(roda(agy, "--checar")[0], 0)
+        rc, out = roda(agy)
+        self.assertEqual(rc, 0)
+        self.assertIn("nada a mudar", out)
+        self.assertEqual(self.arq.read_text(encoding="utf-8"), conteudo)
+        self.assertEqual(len(self.baks()), 0)
+
+    def test_arquivo_com_bom_utf8_preserva_dados_e_backup(self):
+        bruto = (
+            "\ufeff"
+            + json.dumps({
+                "permissions": {"allow": [agy.REGRA]},
+                "allowNonWorkspaceAccess": True,
+                "enableTerminalSandbox": True,
+                "trustedWorkspaces": ["proj"],
+            })
+        ).encode("utf-8")
+        self.arq.write_bytes(bruto)
+        rc, _ = roda(agy)
+        self.assertEqual(rc, 0)
+        self.assertFalse(self.arq.read_bytes().startswith(b"\xef\xbb\xbf"))
+        d = json.loads(self.arq.read_text(encoding="utf-8"))
+        self.assertIs(d["enableTerminalSandbox"], False)
+        self.assertEqual(d["trustedWorkspaces"], ["proj"])
+        self.assertEqual(len(self.baks()), 1)
+        self.assertEqual(self.baks()[0].read_bytes(), bruto)
 
 
 class CodexRegras(unittest.TestCase):
