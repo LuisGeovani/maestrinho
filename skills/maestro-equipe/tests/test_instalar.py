@@ -16,6 +16,44 @@ SCRIPT = Path(__file__).resolve().parents[1] / "maestro" / "instalar.py"
 
 
 class TestInstalar(unittest.TestCase):
+    def setUp(self):
+        patch_env = patch.dict(os.environ)
+        patch_env.start()
+        self.addCleanup(patch_env.stop)
+        os.environ.pop("MAESTRI_DATA_DIR", None)
+
+    def test_tres_presets_coexistem_e_repeticao_preserva_backup_e_ids(self):
+        with tempfile.TemporaryDirectory() as temp:
+            raiz = Path(temp)
+            arquivo = raiz / "preferences.json"
+            original = b'{"payload":{"agentPresets":[{"name":"Shell","id":"shell"}],"other":true},"schemaVersion":1}'
+            arquivo.write_bytes(original)
+            for hooks in ("claude/settings.gerado.json", "codex/.codex/hooks.json", "agy/.agents/hooks.json"):
+                destino = raiz / hooks
+                destino.parent.mkdir(parents=True, exist_ok=True)
+                destino.write_text("{}", encoding="utf-8")
+            instalar = runpy.run_path(str(SCRIPT), run_name="instalar_test")
+            instalar["main"].__globals__["AQUI"] = raiz / "claude"
+            backup = arquivo.with_name(arquivo.name + ".bak-MST-T6")
+            for cli in ("claude", "codex", "agy", "codex"):
+                args = [str(SCRIPT), "--cli", cli, "--raiz", str(raiz),
+                        "--pasta-papel", str(raiz / cli), "--somente-preset",
+                        "--sufixo-backup", ".bak-MST-T6"]
+                with patch.dict(os.environ, {"MAESTRI_DATA_DIR": str(raiz)}), \
+                     patch.object(sys, "argv", args), redirect_stdout(io.StringIO()):
+                    self.assertEqual(instalar["main"](), 0)
+                if cli == "agy":
+                    primeira_versao = arquivo.read_bytes()
+            self.assertEqual(arquivo.read_bytes(), primeira_versao)
+            self.assertEqual(backup.read_bytes(), original)
+            dados = json.loads(primeira_versao)["payload"]
+            self.assertTrue(dados["other"])
+            shell, *maestros = dados["agentPresets"]
+            self.assertEqual(shell, {"name": "Shell", "id": "shell"})
+            self.assertEqual([p["name"] for p in maestros], ["Maestro", "Maestro GPT", "Maestro Gemini"])
+            self.assertEqual(len({p["id"] for p in maestros}), 3)
+            self.assertTrue(all(p["isActive"] and p["maestroMode"] for p in maestros))
+
     def test_dry_run_imprime_sem_gravar_ou_chamar_subprocess(self):
         instalar = runpy.run_path(str(SCRIPT), run_name="instalar_test")
         saida = io.StringIO()
@@ -34,7 +72,7 @@ class TestInstalar(unittest.TestCase):
             f'--settings "{caminho}/settings.gerado.json"',
             texto,
         )
-        self.assertIn('maestri preset create "Maestro Claude"', texto)
+        self.assertIn('maestri preset create "Maestro"', texto)
         self.assertIn("--effort medium", texto)
         gravar.assert_not_called()
         abrir_path.assert_not_called()

@@ -16,6 +16,8 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
+import uuid
 from pathlib import Path
 
 AQUI = Path(__file__).resolve().parent
@@ -26,7 +28,7 @@ if str(AQUI) not in sys.path:
 from inicio import raiz as achar_raiz
 
 DEFAULTS_CLI = {
-    "claude": {"modelo": "opus", "effort": "medium", "nome": "Maestro Claude"},
+    "claude": {"modelo": "opus", "effort": "medium", "nome": "Maestro"},
     "codex": {"modelo": "gpt-6.2-sol", "effort": "medium", "nome": "Maestro GPT"},
     "agy": {"modelo": "gemini-4-neon", "effort": "medium", "nome": "Maestro Gemini"},
 }
@@ -225,6 +227,59 @@ def _comando_preset(cli: str, modelo: str, effort: str | None, destino_cfg: Path
     return f'cd "{caminho(pasta_papel)}" && {agy_cmd}'
 
 
+def _gravar_preset(arquivo: Path, cli: str, nome: str, comando: str, sufixo: str) -> None:
+    backup = arquivo.with_name(arquivo.name + sufixo)
+    if _eh_link_ou_juncao(arquivo) or _eh_link_ou_juncao(backup):
+        raise ValueError("prefer?ncias ou backup do preset s?o link/jun??o")
+    anterior = arquivo.read_bytes()
+    documento = json.loads(anterior.decode("utf-8-sig"))
+    try:
+        presets = documento["payload"]["agentPresets"]
+    except (KeyError, TypeError) as exc:
+        raise ValueError("prefer?ncias do Maestri sem payload.agentPresets") from exc
+    if not isinstance(presets, list) or any(not isinstance(preset, dict) for preset in presets):
+        raise ValueError("payload.agentPresets inv?lido")
+    matches = [preset for preset in presets if preset.get("name") == nome]
+    if len(matches) > 1:
+        raise ValueError(f"mais de um preset com o nome {nome!r}")
+    tipo, icone = {
+        "claude": ("claude_code", "seal"),
+        "codex": ("codex", "brain"),
+        "agy": ("antigravity_cli", "sparkle"),
+    }[cli]
+    campos = {"agentType": tipo, "command": comando, "maestroMode": True, "isActive": True}
+    if matches:
+        preset = matches[0]
+        if all(preset.get(chave) == valor for chave, valor in campos.items()):
+            print(f"Preset j? cadastrado: {nome}")
+            return
+        preset.update(campos)
+    else:
+        presets.append({
+            "id": str(uuid.uuid4()).upper(), "name": nome, "icon": icone,
+            "startInChatMode": False, "codexDaemonMigration": "untouched", **campos,
+        })
+
+    if not backup.exists():
+        with backup.open("xb") as copia:
+            copia.write(anterior)
+    tmp = None
+    try:
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", newline="\n",
+                                         dir=arquivo.parent, delete=False) as gravacao:
+            tmp = Path(gravacao.name)
+            json.dump(documento, gravacao, ensure_ascii=False, indent=2)
+            gravacao.write("\n")
+        if arquivo.read_bytes() != anterior:
+            raise ValueError("prefer?ncias mudaram durante a instala??o; tente novamente")
+        os.replace(tmp, arquivo)
+    finally:
+        if tmp is not None:
+            tmp.unlink(missing_ok=True)
+    print(f"Preset cadastrado: {nome} ({caminho(arquivo)})")
+    print(f"Backup: {caminho(backup)}")
+
+
 def main() -> int:
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")
@@ -236,7 +291,17 @@ def main() -> int:
     ap.add_argument("--raiz", help="raiz do projeto (para pasta de papel de codex/agy)")
     ap.add_argument("--pasta-papel", help="pasta de papel do Maestro (codex/agy)")
     ap.add_argument("--dry-run", action="store_true", help="imprime o que seria gerado sem gravar ou cadastrar")
+    ap.add_argument("--somente-preset", action="store_true", help="cadastra o preset usando os arquivos do kit existente")
+    ap.add_argument("--arquivo-presets", type=Path, help="preferences.json (padr?o: MAESTRI_DATA_DIR/preferences.json)")
+    ap.add_argument("--sufixo-backup", default=".bak-instalar", help="sufixo do backup das prefer?ncias")
     args = ap.parse_args()
+    if not args.sufixo_backup.startswith(".bak") or any(c in args.sufixo_backup for c in "/\\:"):
+        ap.error("--sufixo-backup deve come?ar com .bak e ser um sufixo de arquivo")
+    arquivo_presets = args.arquivo_presets
+    if arquivo_presets is None and (dados_maestri := os.environ.get("MAESTRI_DATA_DIR")):
+        arquivo_presets = Path(dados_maestri) / "preferences.json"
+    if args.somente_preset and arquivo_presets is None and not args.dry_run:
+        ap.error("--somente-preset requer --arquivo-presets ou MAESTRI_DATA_DIR")
 
     padrao = DEFAULTS_CLI[args.cli]
     modelo = args.modelo or padrao["modelo"]
@@ -253,7 +318,17 @@ def main() -> int:
         else raiz_proj / ".maestri" / f"maestro-{'gpt' if args.cli == 'codex' else 'gemini'}"
     )
 
-    if args.cli == "claude":
+    if args.somente_preset:
+        pasta_papel = pasta_papel_bruta.resolve()
+        destino = {
+            "claude": AQUI / "settings.gerado.json",
+            "codex": pasta_papel / ".codex" / "hooks.json",
+            "agy": pasta_papel / ".agents" / "hooks.json",
+        }[args.cli]
+        if not args.dry_run and not destino.is_file():
+            print(f"erro: kit do Maestro ausente: {caminho(destino)}", file=sys.stderr)
+            return 2
+    elif args.cli == "claude":
         pasta_papel = pasta_papel_bruta.resolve()
         destino = AQUI / "settings.gerado.json"
         if not args.dry_run:
@@ -293,11 +368,16 @@ def main() -> int:
     print(f"  {comando}")
     if args.cli == "agy":
         print(f"  (iniciar na pasta de papel: {caminho(pasta_papel)})")
-    print("\nCadastrar o preset (rode num terminal com o modo Maestro ligado, ou peça ao usuário):")
-    linha_preset = f'maestri preset create "{nome}" --command ' + repr(comando) + " --maestro on"
-    print(f"  {linha_preset}")
-    if args.cli == "claude":
-        print('  (alias legado: "Maestro"; se já existir, use esse nome ou recrie como "Maestro Claude")')
+    if arquivo_presets is not None and not args.dry_run:
+        try:
+            _gravar_preset(arquivo_presets, args.cli, nome, comando, args.sufixo_backup)
+        except (ValueError, OSError) as exc:
+            print(f"erro ao cadastrar preset: {exc}", file=sys.stderr)
+            return 2
+    else:
+        print("\nCadastrar o preset a partir de um terminal Maestro:")
+        linha_preset = f'maestri preset create "{nome}" --command ' + repr(comando) + " --maestro on"
+        print(f"  {linha_preset}")
     print("\nTestar o guarda: python " + caminho(AQUI / "guarda.py") + " --teste")
     return 0
 
