@@ -171,7 +171,7 @@ Frozen before parallel work; no one edits without going through the round owner.
 
 `CLAUDE.md` (read by the Maestro and Claude producers):
 ```
-- The Maestro only coordinates (skill maestro-equipe): never edits project files, reads code, searches, runs builds/tests, or spawns internal subagents; all work goes to Maestri terminals.
+- The Maestro only coordinates (skill maestro-equipe): never edits project files, reads code, searches, or runs builds/tests; all work goes to Maestri terminals or to Claude subagents, which count as producers.
 - Commits in the user's name only: no Co-Authored-By and no PR footer.
 ```
 

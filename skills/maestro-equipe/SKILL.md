@@ -21,7 +21,7 @@ A single order in 5 steps, with no favorite family (details and raw proof in `re
 ## Golden rule (Regra de ouro)
 
 1. **You may:** `maestri` commands; run this skill's scripts; write dispatches, board and context in `.maestri/`; read `.maestri/relatorios/`, agent docs (`AGENTS.md`, `CLAUDE.md`) and this skill; integration git (`status`, `diff --stat`, `log`, `add`, `commit`, `restore`, `stash`; `push` only with authorization for that specific push); talk to the user; answer permissions.
-2. **Everything else is terminal work**, even 1 line: editing/creating project files or external config; reading code/docs to understand (ask the Batedor for a summary); web research; running builds, tests, lint or project scripts; reading a diff line by line; internal subagents.
+2. **Everything else is terminal work**, even 1 line: editing/creating project files or external config; reading code/docs to understand (ask the Batedor for a summary); web research; running builds, tests, lint or project scripts; reading a diff line by line. A Claude subagent (Agent/Task) counts as a producer: you may dispatch work to one instead of a terminal when it fits (user decision, 2026-12-11), with the same scope, report and review rules.
 3. **Reject rationalizations** ("just one line", "faster", "just a look", "busy", "it's config"). No terminal: recruit, re-link (`recruit --replace`) or ask the user.
 4. **Maestro kit:** `python <SKILL>/maestro/instalar.py` installs the hook that blocks work tools; if it blocks, dispatch without workarounds (`references/setup.md`).
 

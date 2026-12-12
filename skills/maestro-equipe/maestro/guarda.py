@@ -2,8 +2,9 @@
 
 O Maestro coordena: comandos `maestri`, git de integração, scripts desta skill,
 leitura de relatórios e escrita só em .maestri/ (despachos, quadro, contexto).
-Todo o resto (editar o projeto, ler código, pesquisar, buildar, subagentes) é
-trabalho e deve ser despachado a um terminal do Maestri.
+Todo o resto (editar o projeto, ler código, pesquisar, buildar) é trabalho e
+deve ser despachado a um terminal do Maestri ou a um subagente Claude (Agent/Task),
+que conta como produtor (decisão do usuário em 2026-12-11).
 
 Instalação: `python instalar.py` gera settings.gerado.json com o caminho deste
 arquivo e imprime o comando do preset do Maestro.
@@ -40,8 +41,6 @@ FERRAMENTAS_TRABALHO = {
     "Glob": "exploração de arquivos",
     "WebSearch": "pesquisa na web",
     "WebFetch": "leitura de página web",
-    "Agent": "subagente interno (trabalho feito por você)",
-    "Task": "subagente interno (trabalho feito por você)",
     "NotebookEdit": "edição de notebook",
 }
 ARQUIVOS_DE_AGENTE = {"agents.md", "claude.md", "gemini.md", "equipe.md", "maestro.md", "projeto.md", "status.md"}
@@ -513,7 +512,7 @@ CASOS = [
     ("Edit", "README.md", False),
     ("Grep", "", False),
     ("WebSearch", "", False),
-    ("Agent", "", False),
+    ("Agent", "", True),
     ("mcp__claude_ai_Figma__get_screenshot", "", False),
     ("Skill", "", True),
     ("AskUserQuestion", "", True),
