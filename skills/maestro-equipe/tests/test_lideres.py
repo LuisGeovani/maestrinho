@@ -303,8 +303,8 @@ class TestSubRodada(unittest.TestCase):
             mostrar=False,
         )
         self.assertEqual(codigo, 1)
-        self.assertIn("RETIDO (pesado): Autor | T1", saida)
-        self.assertIn("RETIDO (pesado): Pesado | T2", saida)
+        self.assertIn("RETIDO (modelo divergente): Autor roda hydrogen, não Neon.", saida)
+        self.assertIn("RETIDO (modelo divergente): Pesado roda astra, não Sol.", saida)
         enviar.assert_not_called()
 
     def test_sub_retem_do_estouro_em_diante_e_registra_rodada_dos_alertas(self):

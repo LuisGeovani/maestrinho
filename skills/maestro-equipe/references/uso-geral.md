@@ -16,6 +16,8 @@ Raw evidence remains mandatory: check command and output, or URL + HTTP code + l
 
 ## 2. Flow by work type
 
+For any task, split separable parts when coordination and review save time or cost; a shared acceptance allows `Canais:` and an integrated result (`Integra: <IDs>`) or partial results to the Maestro. Use one terminal when parts cannot be separated or coordination costs more than it saves.
+
 | Type | Brief and flow | Acceptance |
 |---|---|---|
 | **Document for third parties** | Brief with audience, tone, length, format, and required facts. User style guide: extract from their complaints and edits (forbidden words, pacing, what sounded artificial) and paste into the brief. Author → cross-family source and style review. Never invent facts: mark each gap `[confirmar]` and ask the user only for facts nobody else has. Deliver the paste-ready text in the chat plus the file path | Facts match sources; style free of banned phrasing; format and length checked; no `[confirmar]` left unresolved without a note |

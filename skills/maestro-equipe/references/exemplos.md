@@ -174,9 +174,9 @@ Pronto quando: report with a verdict and the adjustments applied.
 
 ## Errors the batch or the user caught (avoid)
 
-- **"I put the three steps in a single terminal for convenience"** (`REG-T1`): independent steps must go to free terminals in the same round; the batch checks the `## Plano` structure (fields, IDs, `Paralelo:` on distinct terminals, `Única:`, `-R` for `M`/`G` authorship), but good decomposition is still the Maestro's job.
-- **Independent tasks queued in the same terminal while others were free:** in another project, that queue delayed the work; the batch now holds a queue without `Sequência:` and a strong reason.
-- **"I dispatched before reading"** (`REG-T1`): reading `roteamento.md`, `prompts.md` and `exemplos.md` avoids `RETIDO (custo)`, `RETIDO (equilíbrio)` and `RETIDO (quebra)`.
+- **Keeping separable parts on one terminal for convenience:** for any task, split when coordination and review still save time or cost; a shared final acceptance permits coordination via `Canais:` and one integrated result (`Integra: <IDs>`) or partial results to the Maestro. Use one terminal when parts cannot be separated or coordination costs more than it saves.
+- **Separable parts queued while eligible terminals were free:** use the gain test and authorized `Canais:`; the batch holds an unjustified queue without `Sequência:`.
+- **"I dispatched before reading"** (`REG-T1`): reading `roteamento.md`, `prompts.md` and `exemplos.md` avoids `RETIDO (custo)` and `RETIDO (equilíbrio)`.
 - **Using a heavy/expensive model for a simple task**: using `Sol`/`Hydrogen medium` for mechanical collection when `OpenCode grátis`, `Luna` or `low` are enough.
 - **A `G` implementation task without slicing**: a large feature in a single agent causes rework; break it into `P`/`M` slices or use a Líder de frente.
 - **Omitting the graph and the cross-family review**: when `graphify-out/` exists, the footer asks for `GRAPHIFY:` and warns if it is missing; in N2+ or `M`/`G` authorship, providing an `-R` from another family is the Maestro's job.

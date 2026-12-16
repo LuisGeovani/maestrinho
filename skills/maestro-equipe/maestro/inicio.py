@@ -80,10 +80,9 @@ def main():
         f"Antes de cada despacho: escreva o `## Plano` no arquivo da rodada (tarefas, paralelo, revisão por outra família); o batch (`{BATCH.as_posix()}`) retém sem ele.\n"
         "Como planejar:\n"
         "- Decompor o pedido no `## Plano` antes de qualquer seção `### `.\n"
-        "- Passos independentes em terminais diferentes na mesma rodada.\n"
+        "- Em qualquer tarefa, divida partes separáveis quando poupar tempo ou custo após coordenação e revisão; use terminais livres aptos.\n"
         "- Autor e revisor sempre de famílias diferentes em N2+.\n"
-        "- Escolher o menor par modelo×effort apto (`P` e degrau básico quando cabe).\n"
-        "- Tarefa `G` de implementação sempre fatiada em `P`/`M`.\n"
+        "- Aceite final compartilhado permite partes em paralelo com `Canais:`: entrega integrada com `Integra: <IDs>` ou entregas parciais ao Maestro. Um terminal só se inseparáveis ou sem ganho; registre o motivo em `Indivisível:` ou `Única:`. Escolha o par modelo×effort mais barato apto; trabalho básico vai ao degrau básico.\n"
         "- Fatias paralelas dependentes: contrato primeiro num arquivo; correção pequena com `Ciclo direto:`.\n"
         f"- Ler `{EXEMPLOS.as_posix()}` antes do primeiro despacho."
     )

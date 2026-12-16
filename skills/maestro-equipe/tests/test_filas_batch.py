@@ -57,7 +57,7 @@ class TestFilasBatch(unittest.TestCase):
                 "Tarefas: A1 (autoria, Neblina, Gemini), B1 (autoria, Cinza, Gemini), A2 (autoria, Neblina, Gemini), A2-R (revisão, B, GPT)\n"
                 "Sequência: A2 depois de A1 porque usa o relatório da primeira etapa\n"
                 "Conjunto: fila de teste\n"
-                "### Neblina | A1\nPronto quando: teste concluido.\nTamanho: P\nRoteamento: Hydrogen medium\nPrimeira tarefa.\n"
+                "### Neblina | A1\nPronto quando: teste concluido.\nTamanho: P\nRoteamento: Sol medium\nPrimeira tarefa.\n"
                 "### Cinza | B1\nPronto quando: teste concluido.\nTamanho: P\nRoteamento: Sol low\nTarefa independente.\n"
                 f"### Neblina | A2\nPronto quando: teste concluido.\n{segunda}\nSegunda tarefa.\n", encoding="utf-8",
             )

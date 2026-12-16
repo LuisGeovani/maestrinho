@@ -32,31 +32,38 @@ Pedido: teste de equilíbrio do lote
 Tarefas: T1 (autoria, Tocha, Claude), T1-R (revisão, Prumo, GPT), T2 (autoria, Vela, Claude), T2-R (revisão, Prumo, GPT), T3 (autoria, Prumo, GPT), T3-R (revisão, Malho, Gemini), T4 (autoria, Malho, Gemini), T4-R (revisão, Prumo, GPT), T5 (autoria, Ferro, Gemini), T5-R (revisão, Prumo, GPT), T6 (autoria, Pavio, aberto), T6-R (revisão, Prumo, GPT), T7 (autoria, Ausente, Claude), T7-R (revisão, Prumo, GPT)
 Conjunto: cada seção M tem revisão cruzada prevista
 ### Tocha | T1
+Tamanho: M
 Pronto quando: teste concluido.
 Faça o teste.
 Roteamento: Sonnet medium | descartado: Luna high porque integra o fluxo de teste.
 ### Vela | T2
+Tamanho: M
 Pronto quando: teste concluido.
 Faça o teste.
 mOTIVO Pool: Precisa deste pool.
 Roteamento: Sonnet medium | descartado: Luna high porque integra o fluxo de teste.
 ### Prumo | T3
+Tamanho: M
 Pronto quando: teste concluido.
 Valide com: python -m unittest
 Roteamento: Sol medium | descartado: Luna high porque integra o fluxo de teste.
 ### Malho | T4
+Tamanho: M
 Pronto quando: teste concluido.
 Faça o teste.
 Roteamento: Hydrogen high | descartado: Luna high porque integra o fluxo de teste.
 ### Ferro | T5
+Tamanho: M
 Pronto quando: teste concluido.
 Faça o teste.
 Roteamento: Argon high | descartado: Luna high porque integra o fluxo de teste.
 ### Pavio | T6
+Tamanho: M
 Pronto quando: teste concluido.
 Faça o teste.
-Roteamento: deepseek-v4.1-flash-free low | descartado: Luna high porque integra o fluxo de teste.
+Roteamento: deepseek-v4.1-flash-free low
 ### Ausente | T7
+Tamanho: M
 Pronto quando: teste concluido.
 Faça o teste.
 Roteamento: Sonnet medium | descartado: Luna high porque integra o fluxo de teste.
@@ -386,13 +393,13 @@ class TestEquilibrio(unittest.TestCase):
         pools = self.cotas_do_caso()
         secao = "### Prumo | GRANDE\nTamanho: G\n"
         rota = "Roteamento: Sol medium | descartado: Luna high porque a lógica da análise exige contexto.\n"
-        for motivo in ("", "Indivisível: \t\n"):
+        for motivo in ("", "Indivisível: \t\n", "Indivisível: mesmo terminal com cache\n"):
             with self.subTest(motivo=motivo):
                 aceitas, retidas, _ = self.avaliar(secao + motivo + rota, pools)
                 self.assertEqual(aceitas, {})
                 self.assertEqual(len(retidas), 1)
                 self.assertIn("RETIDO (tamanho): Prumo | GRANDE", retidas[0])
-        consulta = secao + "Indivisível: uma decisão depende de todo o histórico.\n"
+        consulta = secao + "Ação: implemente a regra com seu teste integrado.\nIndivisível: a regra e o teste compartilham o mesmo aceite.\n"
         aceitas, retidas, _ = self.avaliar(consulta + "Roteamento: Sol medium\n", pools)
         self.assertEqual(aceitas, {})
         self.assertEqual(len(retidas), 1)
@@ -404,7 +411,7 @@ class TestEquilibrio(unittest.TestCase):
     def test_rota_minimo_apto_basta_abaixo_do_limiar(self):
         texto = (
             "### Prumo | BARATO\nTamanho: P\n"
-            "Roteamento: Hydrogen medium | custo 90 | mínimo apto\n"
+            "Roteamento: Sol medium | custo 90 | mínimo apto\n"
         )
         aceitas, retidas, _ = self.avaliar(texto, self.cotas_do_caso())
         self.assertEqual(retidas, [])
@@ -463,9 +470,9 @@ class TestEquilibrio(unittest.TestCase):
         agy.update(uso_max=18, veto_despacho=None)
         self.preset.side_effect = [("Command: agy --model claude-sonnet", ""),
                                    ("Command: agy --model gpt-5", "")]
-        texto = ("### Agy Claude | TC\nMotivo pool: teste.\n"
+        texto = ("### Agy Claude | TC\nTamanho: M\nMotivo pool: teste.\n"
                  "Roteamento: Sonnet high | descartado: Luna high porque integra a revisão.\n"
-                 "### Agy GPT | TG\nRoteamento: Sol medium\nMotivo pool: teste.")
+                 "### Agy GPT | TG\nTamanho: M\nRoteamento: Sol medium\nMotivo pool: teste.")
         aceitas, retidas, _ = self.avaliar(texto, pools, agentes_maestri={"Agy Claude", "Agy GPT"})
         self.assertEqual(retidas, [])
         self.assertEqual(aceitas["Agy Claude"][1:3], ("Claude", "Claude and GPT models"))
@@ -659,12 +666,12 @@ class TestEquilibrio(unittest.TestCase):
         )
         pools = self.cotas_do_caso()
         texto = (
-            "### Hydrogen | H1\nOk.\nRoteamento: Hydrogen high | descartado: Luna high porque integra o teste.\n"
+            "### Hydrogen | H1\nTamanho: M\nOk.\nRoteamento: Hydrogen high | descartado: Luna high porque integra o teste.\n"
             "### Neon | N1\nTamanho: P\nOk.\nRoteamento: Neon high | descartado: Luna high porque integra o teste.\n"
             "Pesado: escalada — fixture de teste da trava de formação.\n"
-            "### Argon | A1\nOk.\nRoteamento: Argon high | descartado: Luna high porque integra o teste.\n"
-            "### Sol | S1\nValide com: pytest\nRoteamento: Sol medium | descartado: Luna high porque integra o teste.\n"
-            "### OpenCode | O1\nRoteamento: deepseek-v4.1-flash-free low\nOk.\n"
+            "### Argon | A1\nTamanho: M\nOk.\nRoteamento: Argon high | descartado: Luna high porque integra o teste.\n"
+            "### Sol | S1\nTamanho: M\nValide com: pytest\nRoteamento: Sol medium | descartado: Luna high porque integra o teste.\n"
+            "### OpenCode | O1\nTamanho: M\nRoteamento: deepseek-v4.1-flash-free low\nOk.\n"
         )
         aceitas, retidas, avisos = self.avaliar(texto, pools)
         self.assertEqual(retidas, [])
@@ -684,8 +691,8 @@ class TestEquilibrio(unittest.TestCase):
             ("  Gemini 4 Hydrogen (High)  auto  shift+tab\n", ""),
             ("  Gemini 4 Argon (High)  auto  shift+tab\n", ""),
         ]
-        texto = ("### Hydrogen | H1\nOk.\nRoteamento: Hydrogen high | descartado: Luna high porque integra o teste.\n"
-                 "### Argon | A1\nOk.\nRoteamento: Argon high | descartado: Luna high porque integra o teste.\n")
+        texto = ("### Hydrogen | H1\nTamanho: M\nOk.\nRoteamento: Hydrogen high | descartado: Luna high porque integra o teste.\n"
+                 "### Argon | A1\nTamanho: M\nOk.\nRoteamento: Argon high | descartado: Luna high porque integra o teste.\n")
         aceitas, retidas, avisos = self.avaliar(texto, pools)
         self.assertEqual(retidas, [])
         self.assertNotIn("unknown pool", avisos)
@@ -743,7 +750,7 @@ class TestEquilibrio(unittest.TestCase):
         rota_malho = "Roteamento: Hydrogen high | descartado: Luna high porque integra o teste.\n"
         rota_ferro = "Roteamento: Argon high | descartado: Luna high porque integra o teste.\n"
         aceitas, retidas, _ = self.avaliar(
-            "### Malho | G1\nOk.\n" + rota_malho + "### Ferro | G2\nOk.\n" + rota_ferro, pools
+            "### Malho | G1\nTamanho: M\nOk.\n" + rota_malho + "### Ferro | G2\nTamanho: M\nOk.\n" + rota_ferro, pools
         )
         self.assertEqual(aceitas, {})
         self.assertEqual(len(retidas), 2)
@@ -753,7 +760,7 @@ class TestEquilibrio(unittest.TestCase):
         # A justificativa libera o Argon mesmo acima do limiar relativo.
         pools = pools_custom(gem_sem=85, gem_5h=20, codex_sem=40, claude_sem=40)
         aceitas, retidas, _ = self.avaliar(
-            "### Malho | G3\nOk.\n" + rota_malho + "### Ferro | G4\nMotivo pool: necessário.\n" + rota_ferro,
+            "### Malho | G3\nTamanho: M\nOk.\n" + rota_malho + "### Ferro | G4\nTamanho: M\nMotivo pool: necessário.\n" + rota_ferro,
             pools,
         )
         self.assertEqual(len(retidas), 1)
@@ -762,14 +769,14 @@ class TestEquilibrio(unittest.TestCase):
 
         # A janela de 5 h determina o uso quando é a mais apertada.
         pools = pools_custom(gem_sem=50, gem_5h=90, codex_sem=40, claude_sem=40)
-        aceitas, retidas, _ = self.avaliar("### Malho | G5\nOk.\n" + rota_malho, pools)
+        aceitas, retidas, _ = self.avaliar("### Malho | G5\nTamanho: M\nOk.\n" + rota_malho, pools)
         self.assertEqual(len(retidas), 1)
         self.assertIn("RETIDO (equilíbrio): Malho | G5", retidas[0])
 
         # 4) Claude 70% vs Gemini 40% -> Claude RETIDO como antes
         pools = pools_custom(gem_sem=40, gem_5h=10, codex_sem=50, claude_sem=70)
         aceitas, retidas, _ = self.avaliar(
-            "### Tocha | C1\nOk.\nRoteamento: Sonnet medium | descartado: Luna high porque integra o teste.\n",
+            "### Tocha | C1\nTamanho: M\nOk.\nRoteamento: Sonnet medium | descartado: Luna high porque integra o teste.\n",
             pools,
         )
         self.assertEqual(len(retidas), 1)
@@ -777,7 +784,7 @@ class TestEquilibrio(unittest.TestCase):
 
         pools = pools_custom(gem_sem=85, gem_5h=90, codex_sem=80, claude_sem=80)
         aceitas, retidas, _ = self.avaliar(
-            "### Malho | G6\nOk.\n" + rota_malho + "### Ferro | G7\nOk.\n" + rota_ferro, pools
+            "### Malho | G6\nTamanho: M\nOk.\n" + rota_malho + "### Ferro | G7\nTamanho: M\nOk.\n" + rota_ferro, pools
         )
         self.assertEqual(retidas, [])
         self.assertEqual(set(aceitas), {"Malho", "Ferro"})
@@ -897,22 +904,21 @@ class TestEquilibrio(unittest.TestCase):
         self.assertEqual(retidas, [])
         self.assertEqual(aceitas["Hydrogen"][4:7], (60, "P", 18))
 
-        # 5) Sem linha Tamanho -> assume M com aviso; OpenCode grátis -> custo 0; modelo desconhecido -> só aviso
+        # 5) Tamanho ausente retém; OpenCode grátis tem custo zero; modelo desconhecido só avisa
         aceitas, retidas, avisos = self.avaliar(
             "### Hydrogen | H2\nOk.\n"
             "Roteamento: Hydrogen high | descartado: Luna high porque integra o teste.\n"
             "### OpenCode | O1\nTamanho: G\nIndivisível: auditoria conjunta.\n"
             "Roteamento: deepseek-v4.1-flash-free low\n"
             "### Orch | OR1\nTamanho: M\nOk.\n"
-            "Roteamento: Neon medium | descartado: Luna high porque integra o teste.\n"
+            "Roteamento: Orchestrator Neon medium | descartado: Luna high porque integra o teste.\n"
             "Pesado: escalada — fixture de teste da trava de custo.\n"
             "### Desconhecido | D1\nTamanho: G\nIndivisível: auditoria conjunta.\nRoteamento: Argon low\n",
             pools,
         )
-        self.assertEqual(retidas, [])
-        self.assertIn("Hydrogen | H2: missing 'Tamanho: P|M|G' (using M)", avisos)
+        self.assertEqual(retidas, ["RETIDO (tamanho): falta 'Tamanho: P|M|G'"])
         self.assertIn("Desconhecido | D1: model not identified", avisos)
-        self.assertEqual(aceitas["Hydrogen"][4:6], (180, "M"))
+        self.assertNotIn("Hydrogen", aceitas)
         self.assertEqual(aceitas["OpenCode"][4:6], (0, "G"))
         self.assertEqual(aceitas["Orch"][4:6], (180, "M"))
         self.assertIsNone(aceitas["Desconhecido"][4])
@@ -1039,28 +1045,29 @@ class TestEquilibrio(unittest.TestCase):
     def test_rodapes_capturados_e_variacoes_de_status(self):
         pools = self.cotas_do_caso()
         casos = (
-            ("? for shortcuts                                                                   auto · Gemini 4 Neon · high", 120),
-            ("esc to cancel                                                                 auto · Gemini 4 Hydrogen · high", 60),
+            ("? for shortcuts                                                                   auto · Gemini 4 Neon · high", "Neon high", 120),
+            ("esc to cancel                                                                 auto · Gemini 4 Hydrogen · high", "Hydrogen high", 60),
             (
                 r"  GPT-6-Luna high · ~\Documents\Desenvolvimento Web\maestrinho\.maestri\roles\3d646786-047a-49c4-b2b6-"
                 "\n  32a4d1450c0f",
-                4,
+                "Luna high", 4,
             ),
             (
                 r"  GPT-6.2-Sol medium · ~\Documents\Desenvolvimento Web\maestrinho\.maestri\roles\8b1120c0-f14f-4479-a645-"
                 "\n  e8edfc99891c · Revise a implementação ECO-T3",
-                80,
+                "Sol high", 80,
             ),
-            ("  ┃  Build · DeepSeek V4.1 Flash Free OpenCode", 0),
-            (r"gpt-6.2-sol medium · C:\proj · 98% left", 80),
-            (r"gpt-6.2-sol medium · 98% context left · C:\proj", 80),
-            ("Gemini 4 Neon (High)  auto mode  shift+tab", 120),
+            ("  ┃  Build · DeepSeek V4.1 Flash Free OpenCode", "deepseek-v4.1-flash-free low", 0),
+            (r"gpt-6.2-sol medium · C:\proj · 98% left", "Sol high", 80),
+            (r"gpt-6.2-sol medium · 98% context left · C:\proj", "Sol high", 80),
+            ("Gemini 4 Neon (High)  auto mode  shift+tab", "Neon high", 120),
         )
-        for rodape, custo in casos:
+        for rodape, rota, custo in casos:
             with self.subTest(rodape=rodape):
                 self.preset.return_value = (rodape, "")
+                descarte = " | descartado: Luna high porque integra o teste." if custo >= 100 else ""
                 aceitas, retidas, _ = self.avaliar(
-                    "### A | C1\nTamanho: P\nRoteamento: Neon high | descartado: Luna high porque integra o teste.\n"
+                    f"### A | C1\nTamanho: P\nRoteamento: {rota}{descarte}\n"
                     "Pesado: escalada — fixture de teste da trava de rodapé.\n",
                     pools,
                 )
@@ -1131,22 +1138,19 @@ class TestEquilibrio(unittest.TestCase):
         self.despacho.write_text(
             "### Tocha | T1\nTamanho: M\nFaça o teste.\n"
             "Roteamento: Sonnet medium | descartado: Luna high porque integra o teste.\n"
-            "### Malho | T4\nTamanho: P\nRoteamento: Hydrogen high\n"
-            "Ação: Veja https://exemplo.com/a/b/c.html e P/M/G.\n"
-            "Altere skills/maestro-equipe/scripts/maestri_batch.py, "
-            "skills/maestro-equipe/scripts/cotas.py, "
-            "references/comunicacao.md, .maestri/equipe.md e tests/test_equilibrio.py.\n"
+            "### Malho | T4\nTamanho: P\nRoteamento: Hydrogen high | descartado: Luna high porque integra a suíte.\n"
+            "Ação: Veja https://exemplo.com/a/b/c.html e .maestri/equipe.md.\n"
+            "Alteração: scripts/maestri_batch.py, scripts/cotas.py, references/comunicacao.md e tests/test_equilibrio.py.\n"
             "### Ferro | T5\nTamanho: G\n"
             "Indivisível: auditoria conjunta.\n"
-            "Roteamento: Argon high | descartado: Hydrogen high porque integra a auditoria.\n"
-            "Roteamento: Argon high | descartado: Hydrogen high porque precisa de cuidado.\n"
+            "Roteamento: Argon high | descartado: Hydrogen medium porque integra a auditoria.\n"
             "Faça o teste.\n",
             encoding="utf-8",
         )
         codigo, saida, _, _ = self.rodar_lote("--sem-rodape", falhas={"Ferro": "rejeitado"})
         self.assertEqual(codigo, 1)
         self.assertIn("Malho | T4: Tamanho: P has 4 distinct paths in the section", saida)
-        self.assertIn("Custo por seção: Tocha (T1) custo 120 (M) · Malho (T4) custo 60 (P) · Ferro (T5) custo 540 (G)", saida)
+        self.assertIn("Custo por seção: Tocha (T1) custo 120 (M) · Malho (T4) custo 180 (M) · Ferro (T5) custo 540 (G)", saida)
 
     def test_tamanho_p_despachos_reais_nao_avisam(self):
         pasta = Path(__file__).resolve().parents[3] / ".maestri" / "despachos"
@@ -1159,46 +1163,27 @@ class TestEquilibrio(unittest.TestCase):
                 _, _, avisos = self.avaliar((pasta / arquivo).read_text(encoding="utf-8-sig"), pools)
                 self.assertNotIn("Tamanho: P com", avisos)
 
-    def test_tamanho_p_conta_so_caminhos_de_tamanho_e_acao(self):
+    def test_tamanho_p_conta_so_tamanho_e_alteracao_sem_duplicatas(self):
         linhas = [
-            "Tamanho: P (scripts/a.py)",
-            "Propósito: motivo.py",
+            "Tamanho: P (scripts/a.py, b.py)",
+            r"Alteração: skills\maestro-equipe\scripts\a.py, c.py, d.py",
+            "Ação: Leia leitura.py, exemplo.md e referencia.md.",
             "Contexto: contexto.py",
-            "Ação em skills/maestro-equipe/scripts/a.py:",
-            "- Leia leitura.py, veja exemplo.md e consulte referencia.md.",
-            "- Consulte apoio.py. Altere scripts/b.py e .maestri/despachos/fora.md.",
-            "Relatório .maestri/relatorios/resultado.md: inclua resultado.log",
-            "Anexo fora da ação: anexo.py",
+            "Pronto quando: relatório.md passa.",
         ]
-        self.assertEqual(batch._caminhos_distintos(linhas), {"scripts/a.py", "scripts/b.py"})
-        for rotulo in ("só leitura", "revisão de texto", "verificação curta"):
+        self.assertEqual(batch._caminhos_distintos(linhas), {"scripts/a.py", "b.py", "c.py", "d.py"})
+        self.assertEqual(
+            batch.custo_e_degrau({"linhas": linhas + ["Roteamento: Sol medium"]}, "sol")[::4],
+            ("M", 120),
+        )
+        self.assertEqual(
+            batch._caminhos_distintos(["Tamanho: P (.gitignore, poetry.lock)",
+                                      "Alteração: `work space/lockfile` e src/Makefile"]),
+            {".gitignore", "poetry.lock", "work space/lockfile", "src/makefile"},
+        )
+        for rotulo in ("Tamanho: P (só leitura: a.py, b.py, c.py, d.py)", "Tamanho: P"):
             with self.subTest(rotulo=rotulo):
-                self.assertEqual(batch._caminhos_distintos([
-                    f"Tamanho: P ({rotulo})", "Ação: a.py b.py c.py d.py",
-                ]), set())
-
-    def test_tamanho_p_reconhece_cabecalhos_acao_com_qualificador(self):
-        for cabecalho, acao in (
-            ("Ação, 2 passagens:", "a.py b.py c.py d.py"),
-            ("Ação (passagem 1):", "a.py b.py c.py d.py"),
-            ("Ação em `a.py`:", "b.py c.py d.py"),
-        ):
-            with self.subTest(cabecalho=cabecalho):
-                self.assertEqual(
-                    batch._caminhos_distintos(["Tamanho: P", cabecalho, acao]),
-                    {"a.py", "b.py", "c.py", "d.py"},
-                )
-
-    def test_tamanho_p_preserva_alteracoes_apos_leitura_na_mesma_frase(self):
-        for leitura in ("Leia", "Veja", "Consulte"):
-            for alteracao in ("corrija", "ajuste", "edite", "crie", "altere", "remova", "adicione", "implemente"):
-                with self.subTest(leitura=leitura, alteracao=alteracao):
-                    self.assertEqual(
-                        batch._caminhos_distintos([
-                            "Tamanho: P", f"Ação: {leitura} ref.md e {alteracao} a.py, b.py, c.py e d.py.",
-                        ]),
-                        {"a.py", "b.py", "c.py", "d.py"},
-                    )
+                self.assertEqual(batch._caminhos_distintos([rotulo, "Ação: a.py b.py c.py d.py"]), set())
 
     def test_cotas_lote_compartilhado_indeterminado_e_rotulos_contas(self):
         agora = datetime.now(timezone.utc)

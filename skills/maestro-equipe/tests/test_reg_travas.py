@@ -44,11 +44,8 @@ class TestTravasReg(unittest.TestCase):
                 self.assertIn("Luna", aceitas)
                 self.assertEqual(retidas, [])
 
-    def test_batedor_avisa_somente_acima_do_basico_sem_justificativa(self):
+    def test_pesquisa_mantem_aviso_acima_do_basico_sem_justificativa(self):
         for tipo, rota, adicional, esperado in (
-            ("leitura", "Sol low", "", True),
-            ("coleta", "Sol low", "", True),
-            ("script", "Sol low", "", True),
             ("pesquisa", "Sol low", "", True),
             ("pesquisa", "Luna low", "", False),
             ("pesquisa", "Sol low", "Motivo pool: acesso exclusivo\n", False),
@@ -60,7 +57,7 @@ class TestTravasReg(unittest.TestCase):
             with self.subTest(tipo=tipo, rota=rota, adicional=adicional):
                 aceitas, retidas, saida = self.avaliar(
                     f"### Sol | T1\nTamanho: P\nRoteamento: {rota}\n{adicional}",
-                    tipos_tarefa={"t1": tipo}, modelo="sol",
+                    tipos_tarefa={"t1": tipo}, modelo=rota.split()[0].lower(),
                 )
                 self.assertIn("Sol", aceitas)
                 self.assertEqual(retidas, [])
@@ -105,43 +102,92 @@ class TestTravasReg(unittest.TestCase):
         self.assertIn("Sol", aceitas)
         self.assertEqual(retidas, [])
 
-    def test_quebra_conta_lista_somente_no_trecho_da_acao_para_m_e_g(self):
-        texto = (
-            "### Luna | QUEBRA\nTamanho: M\nRoteamento: Luna high\nAção: faça o trabalho\n"
-            "1. primeiro passo\n2) segundo passo\nAceite e prova:\n3. não contar\n"
-        )
-        aceitas, retidas, _ = self.avaliar(texto)
-        self.assertNotIn("Luna", aceitas)
-        self.assertEqual(retidas, [
-            "RETIDO (quebra): 2 numbered items in a section with Tamanho: M. Split into P sections at the lowest suitable tier "
-            "or declare 'Indivisível: <motivo>'"
-        ])
-        indivisivel = texto.replace("Ação:", "Indivisível: x\nAção:")
-        aceitas, retidas, _ = self.avaliar(indivisivel)
-        self.assertIn("Luna", aceitas)
-        self.assertEqual(retidas, [])
-
-    def test_quebra_nao_retem_p_nem_lista_depois_do_aceite(self):
+    def test_m_coeso_aceita_acao_com_passos_numerados(self):
         aceitas, retidas, _ = self.avaliar(
-            "### Luna | P\nTamanho: P\nRoteamento: Luna high\nAção: passos\n1. a\n2. b\n3. c\n4. d\n5. e\n"
+            "### Luna | M\nTamanho: M\nRoteamento: Luna high\nAção: faça o trabalho\n"
+            "1. atualize a regra\n2) atualize o teste da regra\nPronto quando: teste passa"
         )
         self.assertIn("Luna", aceitas)
         self.assertEqual(retidas, [])
 
-    def test_quebra_encerra_ao_comecar_contexto_intencao_formato_ou_separador(self):
-        for marcador in ("Contexto:", "Intenção:", "Formato:", "---"):
-            with self.subTest(marcador=marcador):
+    def test_trabalho_basico_p_retem_rota_cara_sem_descarte_valido(self):
+        mensagem = (
+            "RETIDO (rota): tarefa básica em sol high. Use o degrau básico ou declare "
+            "'descartado: <par mais barato> porque <critério de aceite que ele não cumpre>'"
+        )
+        for tipo in ("leitura", "coleta", "script", "verificacao"):
+            for motivo in (
+                "", "Motivo: tem shell\n", "Motivo pool: acesso exclusivo\n",
+                "Roteamento: Sol high | descartado: Luna porque o teste precisa de shell\n",
+                "Roteamento: Sol high | descartado: Luna low porque mesmo terminal\n",
+            ):
+                with self.subTest(tipo=tipo, motivo=motivo):
+                    rota = motivo if motivo.startswith("Roteamento:") else "Roteamento: Sol high\n" + motivo
+                    aceitas, retidas, _ = self.avaliar(
+                        "### Sol | T1\nTamanho: P\n" + rota,
+                        tipos_tarefa={"t1": tipo}, modelo="sol",
+                    )
+                    self.assertEqual(aceitas, {})
+                    self.assertEqual(retidas, [mensagem])
+        aceitas, retidas, _ = self.avaliar(
+            "### Sol | T1\nTamanho: P\nRoteamento: Sol high | descartado: Luna low porque o teste precisa de shell",
+            tipos_tarefa={"t1": "verificacao"}, modelo="sol",
+        )
+        self.assertIn("Sol", aceitas)
+        self.assertEqual(retidas, [])
+        for rota, modelo, adicional in (
+            ("Sol medium", "sol", ""),
+            ("Neon medium", "neon", "Pesado: N3 de risco — concorrência na escrita\n"),
+        ):
+            with self.subTest(rota=rota):
                 aceitas, retidas, _ = self.avaliar(
-                    "### Luna | MARCADOR\nTamanho: M\nRoteamento: Luna high\nAção: uma tarefa simples\n"
-                    f"{marcador}\n1. contexto\n2. contexto adicional\n"
+                    f"### Destino | T1\nTamanho: P\nRoteamento: {rota}\n{adicional}",
+                    tipos_tarefa={"t1": "script"}, modelo=modelo,
                 )
-                self.assertIn("Luna", aceitas)
-                self.assertFalse(any("RETIDO (quebra)" in linha for linha in retidas))
+                self.assertFalse(aceitas)
+                self.assertTrue(retidas[0].startswith(f"RETIDO (rota): tarefa básica em {rota.lower()}."))
+
+    def test_luna_high_p_aceita_script_de_um_passo(self):
         aceitas, retidas, _ = self.avaliar(
-            "### Luna | ACEITE\nTamanho: M\nRoteamento: Luna high\nAção: uma tarefa\nAceite e prova:\n1. a\n2. b\n"
+            "### Luna | T1\nTamanho: P\nRoteamento: Luna high\nAção: rode o script.\nPronto quando: código de saída 0",
+            tipos_tarefa={"t1": "script"}, exigir_pronto=True,
         )
         self.assertIn("Luna", aceitas)
         self.assertEqual(retidas, [])
+
+    def test_revisao_p_so_leitura_aceita_hydrogen_e_sol_medium(self):
+        for modelo in ("hydrogen", "sol"):
+            with self.subTest(modelo=modelo):
+                aceitas, retidas, _ = self.avaliar(
+                    f"### Revisor | T1-R\nTamanho: P (só leitura: a.py, b.py, c.py, d.py)\n"
+                    f"Roteamento: {modelo} medium\nPronto quando: relatório com veredito",
+                    tipos_tarefa={"t1-r": "revisao"}, modelo=modelo, exigir_pronto=True,
+                )
+                self.assertEqual(retidas, [])
+                self.assertEqual(aceitas["Revisor"][5], "P")
+
+    def test_descarte_exige_par_estritamente_mais_barato_mesmo_abaixo_do_limiar(self):
+        modelo_rota = "### Sol | T1\nTamanho: P\nRoteamento: Sol medium | descartado: {} porque precisa de shell\n"
+        for par in ("Sol medium", "Sonnet medium", "Hydrogen high"):
+            with self.subTest(par=par):
+                aceitas, retidas, _ = self.avaliar(modelo_rota.format(par), modelo="sol")
+                self.assertEqual(aceitas, {})
+                self.assertEqual(retidas, ["RETIDO (custo): o par descartado não é mais barato que o escolhido"])
+        aceitas, retidas, _ = self.avaliar(modelo_rota.format("GPT-6.2-Sol low"), modelo="sol")
+        self.assertEqual(retidas, [])
+        self.assertEqual(aceitas["Sol"][4], 40)
+
+    def test_divergencia_de_modelo_e_custo_degrau_do_destino(self):
+        texto = "### Neon | T1\nTamanho: P\nRoteamento: Sol medium\n"
+        resumo = {}
+        aceitas, retidas, _ = self.avaliar(texto, modelo="neon", resumo_custos=resumo)
+        self.assertEqual(aceitas, {})
+        self.assertEqual(retidas, ["RETIDO (modelo divergente): Neon roda neon, não Sol."])
+        self.assertEqual(resumo["Neon"], ("T1", 60, "P", "pesado"))
+        aceitas, retidas, _ = self.avaliar(texto.replace("Sol medium", "Gemini-4-Neon medium") +
+                                          "Pesado: escalada — teste de rota\n", modelo="neon")
+        self.assertEqual(retidas, [])
+        self.assertIn("Neon", aceitas)
 
     def test_autor_fora_de_revisao_avisa_e_nao_altera_equilibrio(self):
         pools = [
@@ -166,7 +212,7 @@ class TestTravasReg(unittest.TestCase):
         self.assertNotIn("Target", aceitas)
         self.assertTrue(any("RETIDO (equilíbrio): Target | T1" in linha for linha in retidas))
         self.assertIn("aviso: Autor: ignored for T1 (review sections only)", saida.getvalue())
-        _, secoes = batch.ler_despacho("### Target | T1\nRoteamento: Sonnet low\nAutor:\n")
+        _, secoes = batch.ler_despacho("### Target | T1\nTamanho: P\nRoteamento: Sonnet low\nAutor:\n")
         saida_vazio = io.StringIO()
         with patch.object(batch, "destino_do_agente", side_effect=destino), redirect_stdout(saida_vazio):
             batch.avaliar_equilibrio(None, {}, secoes, pools, agentes_maestri={"Target"})
@@ -234,7 +280,7 @@ class TestTravasReg(unittest.TestCase):
         for modelo in ("Neon medium", "Orchestrator Neon medium", "Opus 5.5 high", "Astra medium"):
             with self.subTest(modelo=modelo):
                 _, retidas, _ = self.avaliar(
-                    f"### Rota | PESADO\nTamanho: P\nRoteamento: {modelo}\n"
+                    f"### Rota | PESADO\nTamanho: P\nRoteamento: {modelo}\n", modelo=modelo.split()[0].lower(),
                 )
                 self.assertEqual(len(retidas), 1)
                 self.assertIn(f"RETIDO (pesado): {modelo.rsplit(' ', 1)[0]} needs a reason", retidas[0])
@@ -242,12 +288,12 @@ class TestTravasReg(unittest.TestCase):
     def test_pesado_aceita_motivo_de_categoria_valida_e_rejeita_categoria_invalida(self):
         aceitas, retidas, _ = self.avaliar(
             "### Rota | PESADO\nTamanho: P\nRoteamento: Neon medium\n"
-            "Pesado: N3 de risco — concorrência no pagamento\n"
+            "Pesado: N3 de risco — concorrência no pagamento\n", modelo="neon",
         )
         self.assertIn("Rota", aceitas)
         self.assertEqual(retidas, [])
         aceitas, retidas, _ = self.avaliar(
-            "### Rota | PESADO\nTamanho: P\nRoteamento: Neon medium\nPesado: porque sim\n"
+            "### Rota | PESADO\nTamanho: P\nRoteamento: Neon medium\nPesado: porque sim\n", modelo="neon",
         )
         self.assertNotIn("Rota", aceitas)
         self.assertIn("RETIDO (pesado): Neon needs a reason", retidas[0])
@@ -270,7 +316,7 @@ class TestTravasReg(unittest.TestCase):
         for modelo in ("Sonnet medium", "Sol medium", "Hydrogen medium"):
             with self.subTest(modelo=modelo):
                 aceitas, retidas, _ = self.avaliar(
-                    f"### Rota | MODELO\nTamanho: P\nRoteamento: {modelo}\n"
+                    f"### Rota | MODELO\nTamanho: P\nRoteamento: {modelo}\n", modelo=modelo.split()[0].lower(),
                 )
                 self.assertIn("Rota", aceitas)
                 self.assertEqual(retidas, [])
@@ -283,7 +329,7 @@ class TestTravasReg(unittest.TestCase):
             "and the maestri_batch.py list"
         ])
         aceitas, retidas, _ = self.avaliar(
-            "### Rota | FREE\nTamanho: P\nRoteamento: deepseek-v4.1-flash-free low\n"
+            "### Rota | FREE\nTamanho: P\nRoteamento: deepseek-v4.1-flash-free low\n", modelo="opencode grátis",
         )
         self.assertIn("Rota", aceitas)
         self.assertEqual(retidas, [])

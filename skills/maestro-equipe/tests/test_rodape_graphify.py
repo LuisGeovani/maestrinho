@@ -38,7 +38,7 @@ class TestRodapeGraphify(unittest.TestCase):
             codigo, saida = self._rodar_mostrar(
                 raiz,
                 "## Plano\nPedido: t\nTarefas: G-1 (autoria, Autor, GPT)\nÚnica: x\nConjunto: y\n"
-                "### Autor | G-1\nPronto quando: feito.\nRoteamento: Sol low\nAção: editar src/app.py.\n",
+                "### Autor | G-1\nTamanho: P\nPronto quando: feito.\nRoteamento: Sol low\nAção: editar src/app.py.\n",
             )
             self.assertEqual(codigo, 0, saida)
             esperado = str(raiz / "graphify-out" / "graph.json")
@@ -53,7 +53,7 @@ class TestRodapeGraphify(unittest.TestCase):
             codigo, saida = self._rodar_mostrar(
                 raiz,
                 "## Plano\nPedido: t\nTarefas: G-2 (autoria, Autor, GPT)\nÚnica: x\nConjunto: y\n"
-                "### Autor | G-2\nPronto quando: feito.\nRoteamento: Sol low\nAção: editar src/app.py.\n",
+                "### Autor | G-2\nTamanho: P\nPronto quando: feito.\nRoteamento: Sol low\nAção: editar src/app.py.\n",
             )
             self.assertEqual(codigo, 0, saida)
             self.assertIn(f'aviso: grafo ausente em {raiz}; rode graphify update "{raiz}"', saida)
@@ -68,7 +68,7 @@ class TestRodapeGraphify(unittest.TestCase):
             codigo, saida = self._rodar_mostrar(
                 raiz,
                 "## Plano\nPedido: t\nTarefas: G-3 (pesquisa, Autor, GPT)\nÚnica: x\nConjunto: y\n"
-                "### Autor | G-3\nTipo: pesquisa web\nPronto quando: feito.\nRoteamento: Sol low\nAção: pesquisar benchmarks.\n",
+                "### Autor | G-3\nTamanho: P\nTipo: pesquisa web\nPronto quando: feito.\nRoteamento: Sol low\nAção: pesquisar benchmarks.\n",
             )
             self.assertEqual(codigo, 0, saida)
             self.assertIn("GRAPHIFY: n/a (sem código do projeto)", saida)
@@ -87,7 +87,7 @@ class TestRodapeGraphify(unittest.TestCase):
                     codigo, saida = self._rodar_mostrar(
                         raiz,
                         f"## Plano\nPedido: t\nTarefas: {ident} (pesquisa, Autor, GPT)\nÚnica: x\nConjunto: y\n"
-                        f"### Autor | {ident}\nPronto quando: feito.\nRoteamento: Sol low\nAção: {acao}\n",
+                        f"### Autor | {ident}\nTamanho: P\nPronto quando: feito.\nRoteamento: Sol low\nAção: {acao}\n",
                     )
                     self.assertEqual(codigo, 0, saida)
                     self.assertIn("GRAPHIFY (required)", saida)
@@ -97,7 +97,7 @@ class TestRodapeGraphify(unittest.TestCase):
             codigo_misto, saida_misto = self._rodar_mostrar(
                 raiz,
                 "## Plano\nPedido: t\nTarefas: G-5b (pesquisa, Autor, GPT)\nÚnica: x\nConjunto: y\n"
-                "### Autor | G-5b\nTipo: pesquisa web + código\nPronto quando: feito.\nRoteamento: Sol low\nAção: pesquisar e editar.\n",
+                "### Autor | G-5b\nTamanho: P\nTipo: pesquisa web + código\nPronto quando: feito.\nRoteamento: Sol low\nAção: pesquisar e editar.\n",
             )
             self.assertEqual(codigo_misto, 0, saida_misto)
             self.assertIn("GRAPHIFY (required)", saida_misto)
@@ -111,7 +111,7 @@ class TestRodapeGraphify(unittest.TestCase):
             codigo, saida = self._rodar_mostrar(
                 raiz,
                 "## Plano\nPedido: t\nTarefas: G-6 (autoria, Autor, GPT)\nÚnica: x\nConjunto: y\n"
-                "### Autor | G-6\nPronto quando: feito.\nRoteamento: Sol low\nAção: editar src/app.py.\n",
+                "### Autor | G-6\nTamanho: P\nPronto quando: feito.\nRoteamento: Sol low\nAção: editar src/app.py.\n",
             )
             self.assertEqual(codigo, 0, saida)
             esperado = str(raiz / "graphify-out" / "graph.json")
@@ -125,7 +125,7 @@ class TestRodapeGraphify(unittest.TestCase):
             despacho = raiz / "despacho.md"
             despacho.write_text(
                 "## Plano\nPedido: t\nTarefas: G-7 (pesquisa, Autor, GPT)\nÚnica: x\nConjunto: y\n"
-                "### Autor | G-7\nTipo: pesquisa web\nPronto quando: feito.\nRoteamento: Sol low\nAção: pesquisar.\n",
+                "### Autor | G-7\nTamanho: P\nTipo: pesquisa web\nPronto quando: feito.\nRoteamento: Sol low\nAção: pesquisar.\n",
                 encoding="utf-8",
             )
             listagem = 'You:\n  - name: "Maestro", maestro: true\nConnected agents:\n  - name: "Autor"\n'

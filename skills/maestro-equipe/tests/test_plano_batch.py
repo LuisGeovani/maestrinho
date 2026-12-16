@@ -78,6 +78,77 @@ class TestPlanoBatch(unittest.TestCase):
         self.assertNotIn("## Plano", corpo)
         self.assertNotIn("Conjunto: GPT escreve", corpo)
 
+    def rodada_paralela(self, *, canais_a="", canais_b="", texto_a=None, texto_b=None):
+        plano = (
+            "## Plano\nPedido: testar duas partes\nConjunto: dois terminais\n"
+            "Tarefas: DIV-A (autoria, Autor, GPT), DIV-B (autoria, Outro, Gemini)\nParalelo: DIV-A, DIV-B\n"
+        )
+        a = "### Autor | DIV-A\nTamanho: P\nRoteamento: Sol low\n"
+        b = "### Outro | DIV-B\nTamanho: P\nRoteamento: Sol low\n"
+        if texto_a is None:
+            texto_a = "Ação: use div-b.\nPronto quando: o teste passar.\n"
+        if texto_b is None:
+            texto_b = "Ação: atualize o outro módulo.\nPronto quando: o teste integrado passar.\n- use o resultado de (DIV-A).\n"
+        return self.rodar(plano + a + canais_a + texto_a + b + canais_b + texto_b)
+
+    def test_paralelo_dependente_aceita_canais_reciprocos(self):
+        _, saida = self.rodada_paralela(
+            canais_a="Canais: Outro (acertar interface) | max 3\n",
+            canais_b="Canais: Autor (confirmar integração)\n",
+        )
+        self.assertNotIn("RETIDO", saida)
+        self.assertIn("===== Autor", saida)
+        self.assertIn("===== Outro", saida)
+        self.assertIn("CANAIS AUTORIZADOS: Outro (acertar interface)", saida)
+        self.assertIn("CANAIS AUTORIZADOS: Autor (confirmar integração)", saida)
+
+    def test_paralelo_dependente_retem_canais_em_um_lado_so(self):
+        for canal_a, canal_b in (
+            ("Canais: Outro (acertar interface)\n", ""),
+            ("", "Canais: Autor (confirmar integração)\n"),
+            ("Canais: Outro (acertar interface)\n", "Canais: Terceiro (fonte)\n"),
+        ):
+            with self.subTest(canal_a=canal_a, canal_b=canal_b):
+                _, saida = self.rodada_paralela(canais_a=canal_a, canais_b=canal_b)
+                self.assertIn("RETIDO (paralelo dependente): DIV-A depende de DIV-B.", saida)
+                self.assertNotIn("===== Autor", saida)
+                self.assertNotIn("===== Outro", saida)
+
+    def test_paralelo_dependente_sem_canais_retem_com_nova_mensagem(self):
+        for corpo in (
+            "Ação: use div-b.\nPronto quando: o teste passar.\n",
+            "Ação: atualize a regra.\nPronto quando: o teste integrado passar.\n- use o resultado de (DIV-B).\n",
+        ):
+            with self.subTest(corpo=corpo):
+                _, saida = self.rodada_paralela(texto_a=corpo)
+                self.assertIn(
+                    "RETIDO (paralelo dependente): DIV-A depende de DIV-B. "
+                    "Autorize Canais: entre eles (entrega integrada ou parcial), use Sequência: "
+                    "ou junte numa seção com Indivisível:.", saida,
+                )
+                self.assertNotIn("===== Autor", saida)
+                self.assertNotIn("===== Outro", saida)
+
+    def test_paralelo_independente_sem_canais_continua_aceito(self):
+        _, saida = self.rodada_paralela(
+            texto_a="Contexto: leia DIV-B.\nAção: use DIV-B.2.\nPronto quando: o teste da regra passar.\n",
+            texto_b="Ação: atualize o outro módulo.\nPronto quando: o teste do outro módulo passar.\n",
+        )
+        self.assertNotIn("RETIDO", saida)
+        self.assertIn("===== Autor", saida)
+        self.assertIn("===== Outro", saida)
+
+    def test_escopo_de_quatro_arquivos_exige_revisao_no_plano(self):
+        texto = (
+            "## Plano\nPedido: revisar escopo\nConjunto: execução conjunta\n"
+            "Tarefas: T1 (autoria, Autor, GPT)\nÚnica: um único critério de aceite\n"
+            "### Autor | T1\nTamanho: P (a.py, b.py)\nAlteração: c.py, d.py\n"
+            "Roteamento: Sol low\nPronto quando: teste passa.\n"
+        )
+        _, saida = self.rodar(texto)
+        self.assertIn("T1 (Tamanho: M) requires 'T1-R'", saida)
+        self.assertIn("custo 60 (M)", saida)
+
     def test_rodada_so_revisao_ou_correcao_passa_sem_plano(self):
         texto = (
             "### Autor | T1-R\nPronto quando: teste concluido.\nTamanho: P\nRoteamento: Sol low\nRevisar T1.\n"

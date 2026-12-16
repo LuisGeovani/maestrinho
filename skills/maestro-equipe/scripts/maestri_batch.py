@@ -93,19 +93,15 @@ RE_CONTA_LIST = re.compile(r'\baccount\s*:\s*(?:"([^"]+)"|([^,|\s]+))', re.I)
 RE_MOTIVO_POOL = re.compile(r"^Motivo pool:\s*(\S.*)", re.I)
 RE_MOTIVO_TAREFA = re.compile(r"^\s*(Motivo):\s*(\S.*)", re.I)
 RE_PRONTO_LITERAL = re.compile(r"^\s*(Pronto quando|Aceite|Valide com):\s*(\S.*)", re.I)
-RE_TAMANHO = re.compile(r"^Tamanho:\s*([PMG])(?:\s|$)", re.I)
-RE_INDIVISIVEL = re.compile(r"^Indivisível:\s*\S", re.I)
+RE_TAMANHO = re.compile(r"^[ \t]*Tamanho:\s*([PMG])(?:\s|$)", re.I)
+RE_INDIVISIVEL = re.compile(r"^[ \t]*(Indivisível):[ \t]*(\S.*)$", re.I)
 RE_ROTEAMENTO = re.compile(r"^Roteamento:\s*(\S.*)", re.I)
 RE_PESADO = re.compile(
     r"^Pesado:\s*(?P<categoria>N3 de risco|Conselho|escalada|MCP Lazy)\s+—\s*(?P<motivo>\S.*)$",
     re.I,
 )
 RE_MOTIVO_DESCARTADO = re.compile(
-    r"\bdescartado:\s*(?!porque\b)[^\s|][^|]*?\bporque(?:\s*:\s*|\s+)(?P<motivo>[^\s|][^|]*)",
-    re.I,
-)
-RE_JUSTIFICATIVA_CUSTO = re.compile(
-    r"\bdescartado:\s*(?!porque\b)[^\s|][^|]*?\bporque(?:\s*:\s*|\s+)[^\s|]",
+    r"\bdescartado:\s*(?!porque\b)(?P<par>[^\s|][^|]*?)\bporque(?:\s*:\s*|\s+)(?P<motivo>[^\s|][^|]*)",
     re.I,
 )
 RE_MODELO_PESO = re.compile(
@@ -173,12 +169,14 @@ RE_MODELO_MENU_AGY = re.compile(rf"\b(?:{MODELO_AGY}|{MODELO_CLAUDE})\b", re.I)
 RE_MODELO_ATUAL_AGY = re.compile(rf"{RE_MODELO_MENU_AGY.pattern}(.*?)\(current\)", re.I)
 RE_URL = re.compile(r"\b(?:https?|file)://\S+", re.I)
 RE_CAMINHO_BARRA = re.compile(r"(?<![:\w])(?:[A-Za-z]:[\\/]|\.{1,2}[\\/]|[\w.-]+[\\/])[\w.@-]+(?:[\\/][\w.@-]+)*[\\/]?")
-RE_ARQUIVO_EXT = re.compile(
-    r"\b[\w.-]+\.(?:py|js|jsx|ts|tsx|mjs|cjs|json|md|txt|yaml|yml|toml|ini|cfg|html|css|scss|"
-    r"sql|sh|ps1|bat|cmd|go|rs|java|kt|swift|c|cpp|h|hpp|rb|php|dart|xml|csv|log|env)\b",
+RE_NOME_ARQUIVO = re.compile(
+    r"(?<![\w.])(?:[\w.-]+\.[\w-]+|\.(?:gitignore|gitattributes|env|editorconfig|dockerignore)"
+    r"|(?:Dockerfile|Makefile|README|LICENSE))\b",
     re.I,
 )
+RE_CAMINHO_CITADO = re.compile(r"\x60([^\x60]+)\x60")
 RE_SECAO = re.compile(r"^###\s+(.+?)\s*(?:\|\s*([A-Za-z0-9][\w.\-]*))?\s*$")
+RE_ALTERACAO = re.compile(r"^[ \t]*(Alteração):[ \t]*(.*)$", re.I)
 RE_CAMPO_DESPACHO = re.compile(r"^[ \t]*(Canais|Ciclo direto|Autor|Equipe):[ \t]*(.*)$", re.I)
 RE_PAR_CANAL = re.compile(r"\s*([^(),|]+?)\s*\(([^()]+)\)\s*(,|$)")
 RE_PERGUNTA_CANAL = re.compile(r"^## PERGUNTA [1-9][0-9]* \| .+ -> .+ \| .+$", re.M)
@@ -836,8 +834,10 @@ def tarefas_do_plano(tarefas_bruto):
     return tarefas_ids, tarefas_tipos, tarefas_familias
 
 
-def avaliar_plano(plano, secoes):
-    """Valida o plano das autorias e das filas por terminal."""
+def avaliar_plano(plano, secoes, *, agentes=None, maestro=None):
+    """Valida o plano das autorias, dos grupos paralelos e das filas por terminal."""
+    if agentes is None:
+        agentes = {s["agente"] for s in secoes}
     autorias = [s for s in secoes if secao_eh_autoria(s.get("id", ""))]
     terminais = {s["agente"].casefold() for s in secoes}
     tem_fila = len(terminais) < len(secoes)
@@ -875,6 +875,22 @@ def avaliar_plano(plano, secoes):
             if term in terminais_par and terminais_par[term] != key:
                 return [f"RETIDO (plano): {terminais_par[term].upper()} and {pid} in Paralelo: share the same terminal ({por_id[key]['agente']})"]
             terminais_par[term] = key
+
+        for pid in ids_par:
+            key = pid.casefold()
+            texto = "\n".join(trechos_da_secao(por_id[key]["linhas"], {"acao", "pronto quando"}))
+            mencoes = {termo.rstrip(".").casefold() for termo in re.findall(r"[\w][\w.-]*", texto)}
+            for outro in ids_par:
+                outro_key = outro.casefold()
+                if outro_key != key and outro_key in mencoes:
+                    secao, par = por_id[key], por_id[outro_key]
+                    if canais_reciprocos(secao, par, agentes, maestro):
+                        continue
+                    return [
+                        f"RETIDO (paralelo dependente): {secao['id']} depende de {par['id']}. "
+                        "Autorize Canais: entre eles (entrega integrada ou parcial), use Sequência: "
+                        "ou junte numa seção com Indivisível:."
+                    ]
 
     dependencias = {}
     for declaracao in campos.get("sequencia", []):
@@ -1018,6 +1034,15 @@ def ler_canais(secao, agentes, maestro, *, sem_rodape=False):
             )
         canal["ciclo_direto"] = par_ciclo
     return canal
+
+
+def canais_reciprocos(secao, par, agentes, maestro):
+    try:
+        ida = ler_canais(secao, agentes, maestro)
+        volta = ler_canais(par, agentes, maestro)
+    except ValueError:
+        return False
+    return bool(ida and volta and par["agente"] in ida["pares"] and secao["agente"] in volta["pares"])
 
 
 def ler_equipe(secao, agentes, maestro, *, sem_rodape=False):
@@ -1624,31 +1649,43 @@ def _extrair_modelo_peso(texto, *, opencode=False, pool=""):
         return "opencode grátis" if pool == "grátis" else None
     if pool == "grátis" or (opencode and re.search(r"(?:-free\b|\bgr[aá]tis\b|\bbig-pickle\b)", texto, re.I)):
         return "opencode grátis"
-    if re.search(r"(?:-free\b|\bbig-pickle\b|\bopencode\s+gr[aá]tis\b)", texto, re.I):
+    if re.search(r"\b(?:free|gr[aá]tis|big-pickle)\b", texto, re.I):
         return "opencode grátis"
     m = RE_MODELO_PESO.search(texto)
     return m.group(1).lower() if m else None
 
 
+def trechos_da_secao(linhas, campos):
+    """Lê campos e suas continuações até o próximo cabeçalho ou separador."""
+    incluir = False
+    cerca = None
+    for linha in linhas:
+        marca = re.match(r"^\s*(`{3,}|~{3,})", linha)
+        if marca and (not cerca or marca[1].startswith(cerca)):
+            cerca = None if cerca else marca[1]
+            continue
+        if cerca:
+            if incluir:
+                yield linha
+            continue
+        if re.fullmatch(r"\s*---\s*", linha):
+            incluir = False
+        campo = re.match(r"^[ \t]*([A-Za-zÀ-ÿ][A-Za-zÀ-ÿ ]*):[ \t]*(.*)$", linha)
+        if campo:
+            incluir = normalizar_texto(campo[1].strip()) in campos
+            if incluir:
+                yield campo[2]
+        elif incluir:
+            yield linha
+
+
 def _caminhos_distintos(linhas):
-    """Devolve os caminhos de alteração declarados no Tamanho e na Ação."""
+    """Devolve arquivos indicados no Tamanho e em Alteração."""
     tamanho = next((linha for linha in linhas if RE_TAMANHO.match(linha)), "")
-    if re.search(r"\b(?:so\s+leitura|revisao|verificacao)\b", normalizar_texto(tamanho)):
+    if re.search(r"\bso\s+leitura\b", normalizar_texto(tamanho)):
         return set()
     trechos = re.findall(r"\(([^()]*)\)", tamanho)
-    em_acao = False
-    for linha in linhas:
-        texto = linha.strip()
-        if re.match(r"^Ação(?:\s+em\b|\s*[,+\(][^:]*:|\s*:|\s*$)", texto, re.I):
-            em_acao = True
-        elif re.match(
-            r"^(?:(?:Contexto|Propósito|Intenção|Formato|Papel e limites|Pronto quando|Valide com|"
-            r"Aceite e prova|Testes?|Roteamento|Motivo pool|Tamanho):|Relatório\b|---$)",
-            texto, re.I,
-        ):
-            em_acao = False
-        if em_acao:
-            trechos.append(texto)
+    trechos.extend(valor for _, valor in campos_do_despacho({"linhas": linhas}, RE_ALTERACAO))
 
     caminhos = set()
     for trecho in trechos:
@@ -1658,19 +1695,29 @@ def _caminhos_distintos(linhas):
             r"\b(?:corrija|ajuste|edite|crie|altere|remova|atualize|modifique|adicione|implemente)\b|$)",
             " ", sem_urls, flags=re.I,
         )
+        citados = [m[1] for m in RE_CAMINHO_CITADO.finditer(sem_leituras)]
+        restante = RE_CAMINHO_CITADO.sub(" ", sem_leituras)
+        com_barras = []
         spans = []
-        for m in RE_CAMINHO_BARRA.finditer(sem_leituras):
-            caminho = m.group(0).rstrip(".")
-            if ("\\" in caminho or re.match(r"^(?:[A-Za-z]:|\.{1,2}[\\/])", caminho)
-                    or RE_ARQUIVO_EXT.search(caminho) or caminho.endswith("/")):
-                spans.append((m.start(), m.end()))
-                caminho = re.sub(r"^(?:\./)+", "", caminho.replace("\\", "/")).casefold()
-                if ".maestri" not in caminho.split("/"):
-                    caminhos.add(caminho.removeprefix("skills/maestro-equipe/"))
-        for m in RE_ARQUIVO_EXT.finditer(sem_leituras):
-            if any(ini <= m.start() and m.end() <= fim for ini, fim in spans):
+        for m in RE_CAMINHO_BARRA.finditer(restante):
+            caminho = m[0].rstrip(".")
+            spans.append((m.start(), m.end()))
+            if RE_NOME_ARQUIVO.fullmatch(re.split(r"[\\/]", caminho)[-1]) or re.match(
+                r"^(?:[A-Za-z]:|\.{1,2}[\\/])", caminho
+            ):
+                com_barras.append(caminho)
+        avulsos = [
+            m[0] for m in RE_NOME_ARQUIVO.finditer(restante)
+            if not any(ini <= m.start() and m.end() <= fim for ini, fim in spans)
+        ]
+        for caminho in [*citados, *com_barras, *avulsos]:
+            caminho = caminho.strip().replace("\\", "/")
+            if not caminho or caminho.endswith("/"):
                 continue
-            caminhos.add(m.group(0).strip("`\"'.,;:()[]").casefold())
+            if "/" not in caminho and not RE_NOME_ARQUIVO.fullmatch(caminho):
+                continue
+            caminho = re.sub(r"^(?:\./)+", "", caminho).casefold()
+            caminhos.add(caminho.removeprefix("skills/maestro-equipe/"))
     return caminhos
 
 
@@ -1685,23 +1732,6 @@ def secao_e_revisao(secao):
                   if re.match(r"^\s*Papel e limites:", linha, re.I)), "")
     return bool(re.search(r"\brevisor(?:a)?\b", papel, re.I)
                 or re.search(r"-R(?:[0-9]+)?$", secao.get("id") or "", re.I))
-
-
-def contar_itens_acao(linhas):
-    inicio = next((i for i, linha in enumerate(linhas)
-                   if re.match(r"^\s*Ação:", linha, re.I)), None)
-    if inicio is None:
-        return 0
-    trecho = []
-    for linha in linhas[inicio:]:
-        if re.match(
-            r"^\s*(?:Aceite:|Aceite e prova:|Pronto quando:|Valide com:|Contexto:|Intenção:|Formato:|---\s*$)",
-            linha,
-            re.I,
-        ):
-            break
-        trecho.append(linha)
-    return sum(bool(re.match(r"^\s*\d+[.)]\s", linha)) for linha in trecho)
 
 
 def classificar_degrau(roteamento, modelo_nome=None):
@@ -1719,18 +1749,31 @@ def classificar_degrau(roteamento, modelo_nome=None):
     return "intermediário"
 
 
-def custo_e_degrau(secao, modelo):
+def custo_do_par(modelo, effort, tamanho):
+    if modelo is None or effort is None or tamanho is None:
+        return None
+    return PESOS_MODELO[modelo] * PESOS_EFFORT[effort] * PESOS_TAMANHO[tamanho]
+
+
+def custo_e_degrau(secao, modelo, *, avisar_escopo=False):
     linhas = secao["linhas"]
     tamanho = next((m[1].upper() for linha in linhas if (m := RE_TAMANHO.match(linha))), None)
+    if tamanho == "P":
+        caminhos = _caminhos_distintos(linhas)
+        if len(caminhos) >= 4:
+            if avisar_escopo:
+                print(
+                    f"aviso: {secao['agente']} | {secao['id'] or '-'}: Tamanho: P has {len(caminhos)} distinct paths "
+                    "in the section (consider M or splitting the task)"
+                )
+            tamanho = "M"
     roteamento = next((m[1].strip() for linha in linhas if (m := RE_ROTEAMENTO.match(linha))), None)
     par = (roteamento or "").split("|", 1)[0].strip()
     achado = RE_EFFORT_ROTEAMENTO.search(par)
     effort = achado[1].lower() if achado else None
-    degrau = classificar_degrau(roteamento, modelo)
-    custo = None
-    if modelo is not None and effort is not None:
-        custo = PESOS_MODELO[modelo] * PESOS_EFFORT[effort] * PESOS_TAMANHO[tamanho or "M"]
-    return tamanho, roteamento, effort, degrau, custo
+    par_resolvido = f"{modelo} {effort or ''}" if modelo else roteamento
+    degrau = classificar_degrau(par_resolvido)
+    return tamanho, roteamento, effort, degrau, custo_do_par(modelo, effort, tamanho)
 
 
 def contem_equipe(secao):
@@ -1748,8 +1791,8 @@ def validar_conteudo_sub(texto, registro, destino):
         if agente not in registro["equipe"] or contem_equipe(secao):
             return False
         _, _, modelo = destino(agente)
-        _, _, _, degrau, custo = custo_e_degrau(secao, modelo)
-        if custo is None or degrau == "pesado" or classificar_degrau(None, modelo) == "pesado":
+        _, rota, _, degrau, custo = custo_e_degrau(secao, modelo)
+        if custo is None or degrau == "pesado" or _extrair_modelo_peso(modelo_roteamento(rota)) != modelo:
             return False
         soma += custo
         if soma > registro["orcamento"]:
@@ -1969,23 +2012,10 @@ def avaliar_equilibrio(exe, formacao, secoes, pools, resumo_custos=None, contas=
         chave = secao.get("chave", agente)
         familia, pool, modelo_nome = destino(agente)
         motivo = next((m.group(1).strip() for linha in secao["linhas"] if (m := RE_MOTIVO_POOL.match(linha))), None)
-        tamanho, roteamento, effort_nome, degrau, custo = custo_e_degrau(secao, modelo_nome)
-        justificativa_valida = bool(roteamento and RE_JUSTIFICATIVA_CUSTO.search(roteamento))
-        tipo = (tipos_tarefa or {}).get(ident.casefold())
-        if tipo in ("leitura", "coleta", "script", "pesquisa") and degrau != "básico" and not (
-            motivo or justificativa_valida or any(campos_do_despacho(secao, RE_MOTIVO_TAREFA))
-        ):
-            print(f"aviso: {agente} | {ident}: {tipo} in the {degrau} tier has no justification. Consider using a Batedor")
+        tamanho, roteamento, effort_nome, degrau, custo = custo_e_degrau(secao, modelo_nome, avisar_escopo=True)
         if tamanho is None:
-            tamanho = "M"
-            print(f"aviso: {agente} | {ident}: missing 'Tamanho: P|M|G' (using M)")
-        elif tamanho == "P":
-            caminhos = _caminhos_distintos(secao["linhas"])
-            if len(caminhos) > 3:
-                print(
-                    f"aviso: {agente} | {ident}: Tamanho: P has {len(caminhos)} distinct paths in the section "
-                    "(consider M or splitting the task)"
-                )
+            retencoes.append("RETIDO (tamanho): falta 'Tamanho: P|M|G'")
+            continue
         if modelo_nome is None:
             print(f"aviso: {agente} | {ident}: model not identified (cost check skipped)")
 
@@ -1996,19 +2026,6 @@ def avaliar_equilibrio(exe, formacao, secoes, pools, resumo_custos=None, contas=
             print(f"aviso: {agente} | {ident}: section has no effort in Roteamento: and will not be sent", flush=True)
             retencoes.append(f"RETIDO (effort): {agente} | {ident}: declare the effort in Roteamento:")
             continue
-
-        if orcamento_sub is not None:
-            soma += custo if custo is not None else 0
-            pesado = degrau == "pesado" or classificar_degrau(None, modelo_nome) == "pesado"
-            excedeu = soma > orcamento_sub
-            if pesado:
-                retencoes.append(f"RETIDO (pesado): {agente} | {ident}: sub-rounds are limited to the intermediate tier or below")
-            if excedeu:
-                retencoes.append(f"RETIDO (orçamento): {soma}/{orcamento_sub} | {agente} | {ident}")
-            elif custo is None and not pesado:
-                retencoes.append(f"RETIDO (orçamento): unknown cost | {agente} | {ident}")
-            if excedeu or custo is None or pesado:
-                continue
 
         campos = {nome.casefold(): valor for nome, valor in campos_do_despacho(secao)}
         autor = campos.get("ciclo direto") if secao_e_revisao(secao) else None
@@ -2055,42 +2072,84 @@ def avaliar_equilibrio(exe, formacao, secoes, pools, resumo_custos=None, contas=
                 "add the weight and tier to references/modelos.md and the maestri_batch.py list"
             )
             continue
-        modelo_pesado = modelo_roteamento(roteamento)
-        if modelo_pesado and degrau == "pesado" and not tem_justificativa_pesado(secao["linhas"]):
+        modelo_declarado = modelo_roteamento(roteamento)
+        modelo_declarado_peso = _extrair_modelo_peso(modelo_declarado)
+        if modelo_nome and modelo_declarado_peso != modelo_nome:
             retencoes.append(
-                f"RETIDO (pesado): {modelo_pesado} needs a reason. Use the intermediate tier "
+                f"RETIDO (modelo divergente): {agente} roda {modelo_nome}, não {modelo_declarado}."
+            )
+            continue
+        if orcamento_sub is not None:
+            soma += custo if custo is not None else 0
+            pesado = degrau == "pesado"
+            excedeu = soma > orcamento_sub
+            if pesado:
+                retencoes.append(f"RETIDO (pesado): {agente} | {ident}: sub-rounds are limited to the intermediate tier or below")
+            if excedeu:
+                retencoes.append(f"RETIDO (orçamento): {soma}/{orcamento_sub} | {agente} | {ident}")
+            elif custo is None and not pesado:
+                retencoes.append(f"RETIDO (orçamento): unknown cost | {agente} | {ident}")
+            if excedeu or custo is None or pesado:
+                continue
+
+        if degrau == "pesado" and not tem_justificativa_pesado(secao["linhas"]):
+            retencoes.append(
+                f"RETIDO (pesado): {modelo_declarado} needs a reason. Use the intermediate tier "
                 "or declare 'Pesado: <N3 de risco|Conselho|escalada|MCP Lazy> — <motivo>'"
             )
             continue
-        motivo_descartado = RE_MOTIVO_DESCARTADO.search(roteamento or "")
-        if custo is not None and custo >= LIMIAR_CUSTO and justificativa_valida and motivo_descartado:
-            if motivo_eh_fraco(motivo_descartado.group("motivo")):
+        descartado = RE_MOTIVO_DESCARTADO.search(roteamento or "")
+        custo_descartado = None
+        motivo_fraco = False
+        if descartado:
+            par_descartado = descartado["par"].strip()
+            effort_descartado = RE_EFFORT_ROTEAMENTO.search(par_descartado)
+            modelo_descartado = _extrair_modelo_peso(modelo_roteamento(par_descartado))
+            custo_descartado = custo_do_par(
+                modelo_descartado, effort_descartado[1].lower() if effort_descartado else None, tamanho
+            )
+            motivo_fraco = motivo_eh_fraco(descartado["motivo"])
+        custo_escolhido = custo
+        if custo_escolhido is None:
+            custo_escolhido = custo_do_par(modelo_declarado_peso, effort_nome, tamanho)
+        if custo_descartado is not None and custo_escolhido is not None and custo_descartado >= custo_escolhido:
+            retencoes.append("RETIDO (custo): o par descartado não é mais barato que o escolhido")
+            continue
+
+        justificativa_valida = custo_descartado is not None and custo_escolhido is not None and not motivo_fraco
+        tipo = (tipos_tarefa or {}).get(ident.casefold())
+        if tipo in ("leitura", "coleta", "script", "verificacao") and tamanho == "P" and degrau != "básico":
+            if not justificativa_valida:
                 retencoes.append(
-                    'RETIDO (custo): "contexto carregado" does not justify a higher tier. '
-                    "Split the task or use the cheaper pair"
+                    f"RETIDO (rota): tarefa básica em {modelo_nome or modelo_declarado} {effort_nome}. "
+                    "Use o degrau básico ou declare 'descartado: <par mais barato> "
+                    "porque <critério de aceite que ele não cumpre>'"
                 )
-                retida = True
-        if custo is not None and custo >= LIMIAR_CUSTO and (
-            not justificativa_valida
+                continue
+        elif tipo in ("leitura", "coleta", "script", "pesquisa") and degrau != "básico" and not (
+            motivo or descartado or any(campos_do_despacho(secao, RE_MOTIVO_TAREFA))
         ):
+            print(f"aviso: {agente} | {ident}: {tipo} in the {degrau} tier has no justification. Consider using a Batedor")
+
+        if custo is not None and custo >= LIMIAR_CUSTO and motivo_fraco:
+            retencoes.append(
+                'RETIDO (custo): "contexto carregado" does not justify a higher tier. '
+                "Split the task or use the cheaper pair"
+            )
+            retida = True
+        if custo is not None and custo >= LIMIAR_CUSTO and not justificativa_valida and not motivo_fraco:
             par = f"{modelo_nome} {effort_nome}".strip()
             retencoes.append(
                 f"RETIDO (custo): {agente} | {ident}: {par} {tamanho} (custo {custo} ≥ {LIMIAR_CUSTO}); "
                 "Split the task, pick a lower tier, or justify it with 'Roteamento: ... descartado: <par> porque <motivo>'"
             )
             retida = True
-        indivisivel = any(RE_INDIVISIVEL.match(linha) for linha in secao["linhas"])
-        quantidade = contar_itens_acao(secao["linhas"])
-        if tamanho in ("M", "G") and quantidade >= 2 and not indivisivel:
+        if tamanho == "G" and not any(
+            not motivo_eh_fraco(valor) for _, valor in campos_do_despacho(secao, RE_INDIVISIVEL)
+        ):
             retencoes.append(
-                f"RETIDO (quebra): {quantidade} numbered items in a section with Tamanho: {tamanho}. "
-                "Split into P sections at the lowest suitable tier or declare 'Indivisível: <motivo>'"
-            )
-            continue
-        if tamanho == "G" and not indivisivel:
-            retencoes.append(
-                f"RETIDO (tamanho): {agente} | {ident}: Tamanho: G. Split the task or, for indivisible research "
-                "or auditing, declare 'Indivisível: <motivo>'."
+                f"RETIDO (tamanho): {agente} | {ident}: Tamanho: G. Split the task "
+                "or declare 'Indivisível: <motivo>'."
             )
             continue
         if retida:
@@ -2532,7 +2591,7 @@ def despachar(args, raiz, alertas):
         exigir_pronto=not args.sem_rodape, tipos_tarefa=tipos_tarefa,
     )
     if not args.sem_rodape and orcamento_sub is None:
-        retencoes_plano = avaliar_plano(plano, secoes)
+        retencoes_plano = avaliar_plano(plano, secoes, agentes=agentes, maestro=maestro)
         if retencoes_plano:
             retencoes.extend(retencoes_plano)
             aceitas.clear()
