@@ -5,12 +5,14 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 
 SKILL = Path(__file__).resolve().parents[1]
 KIT = SKILL / "maestro"
 CLIS = ("claude", "codex", "agy")
 INVENTARIO = f'python "{(SKILL / "scripts" / "inventario.py").as_posix()}"'
+BATCH = (SKILL / "scripts" / "maestri_batch.py").as_posix()
 
 
 def payload(cli, cwd, evento, nome=None, entrada=None, **extras):
@@ -238,3 +240,245 @@ class TestHooksCli(unittest.TestCase):
                 resultado = self.hook(cli, cwd, "PostToolUse", *shell(cli, INVENTARIO), **extras)
                 resultado.check_returncode()
                 self.assertFalse((cwd / ".maestri" / "sessoes-maestro").exists())
+
+    def test_codex_batch_com_opcao_utf8_respeita_portao_e_limites(self):
+        with tempfile.TemporaryDirectory() as pasta:
+            cwd = Path(pasta)
+            (cwd / ".maestri").mkdir()
+            comando = f'python -X utf8 "{BATCH}" ".maestri/despachos/R1.md" --mostrar'
+
+            def pre(comando):
+                return self.hook("codex", cwd, "PreToolUse", *shell("codex", comando), portao=True)
+
+            bloqueio = pre(comando)
+            self.assertEqual(bloqueio.returncode, 2, bloqueio.stderr)
+            self.assertIn("Inicie a sessão", bloqueio.stderr)
+            inventario = INVENTARIO.replace("python ", "python -X utf8 ", 1)
+            self.assert_decisao(pre(inventario), "codex", True)
+            self.hook(
+                "codex", cwd, "PostToolUse", *shell("codex", inventario),
+                tool_response="== CLIs\n== Cotas\n",
+            ).check_returncode()
+            self.assert_decisao(pre(comando), "codex", True)
+            for proibido in (
+                'python -X utf8 "src/run.py"',
+                'python -X utf8 -c "print(1)"',
+                comando.replace("-X utf8", "-X dev", 1),
+                "npm run build",
+                comando + " > src/app.py",
+            ):
+                with self.subTest(comando=proibido):
+                    self.assert_decisao(pre(proibido), "codex", False)
+
+    def test_powershell_opcoes_com_valor_e_listas_de_arquivos(self):
+        quadro = ".maestri/quadro/maestro-ativo.md"
+        casos = (
+            (f"Get-Content -Encoding UTF8 {quadro}, .maestri/equipe.md", True),
+            (f"Get-Content {quadro} -Encoding utf8", True),
+            (f"Get-Content -Encoding UTF8 -LiteralPath '{quadro}' -TotalCount 45", True),
+            (f"Get-Content -Raw -LiteralPath '{quadro}'", True),
+            (f"Get-Content -LiteralPath '{quadro}' | Select-String 'EFFORT|desconhecid' -Context 0,2", True),
+            (f"Get-Content -Encoding UTF8 {quadro}, src/app.py", False),
+            (f"Get-Content -LiteralPath '{quadro}','src/app.py' -Encoding UTF8", False),
+            ("Select-String -Pattern 'EFFORT' -Context 0,2 -LiteralPath 'src/app.py'", False),
+            ("Select-String -Context 0,2 -Pattern 'EFFORT' src/app.py", False),
+            ("Get-Content -Encoding -LiteralPath src/app.py", False),
+            ("Get-Content -Raw -LiteralPath src/app.py", False),
+        )
+        for comando, permitir in casos:
+            with self.subTest(comando=comando):
+                resultado = self.hook("codex", SKILL.parents[1], "PreToolUse", "PowerShell", {"command": comando})
+                self.assert_decisao(resultado, "codex", permitir)
+
+    def test_leituras_de_coordenacao_e_skill_real_sem_liberar_codigo(self):
+        caminhos = [
+            ".maestri/equipe.md", "AGENTS.md", "CLAUDE.md",
+            (SKILL / "references" / "roteamento.md").as_posix(),
+        ]
+        # Use os caminhos do incidente quando os respectivos links estiverem instalados.
+        atalhos = (
+            ".codex/skills/maestro-equipe/SKILL.md",
+            ".agents/skills/maestro-equipe/SKILL.md",
+            ".agents/skills/maestri-manager/SKILL.md",
+        )
+        caminhos.extend(f"$HOME/{a}" for a in atalhos if (Path.home() / a).is_file())
+        for caminho in caminhos:
+            comando = f'Get-Content -Encoding UTF8 "{caminho}" -TotalCount 45'
+            with self.subTest(caminho=caminho):
+                resultado = self.hook("codex", SKILL.parents[1], "PreToolUse", "PowerShell", {"command": comando})
+                self.assert_decisao(resultado, "codex", True)
+        for cli in CLIS:
+            for comando in (
+                'Get-Content -Encoding UTF8 "src/app.py"',
+                'Set-Content -LiteralPath "src/app.py" -Value texto',
+            ):
+                with self.subTest(cli=cli, comando=comando):
+                    resultado = self.hook(cli, SKILL.parents[1], "PreToolUse", *shell(cli, comando))
+                    self.assert_decisao(resultado, cli, False)
+
+    def test_powershell_setup_literal_e_filtros_de_leitura(self):
+        quadro = ".maestri/quadro/maestro-ativo.md"
+        exemplos = (SKILL / "references" / "setup.md").as_posix()
+        casos = (
+            (f"[Console]::OutputEncoding=[Text.Encoding]::UTF8; $s='{SKILL.as_posix()}'; "
+             f"$c='{SKILL.parents[1].as_posix()}'; Get-Content -Encoding UTF8 -Raw {quadro}", True),
+            (f"$s = '{SKILL.as_posix()}'; " + 'Get-Content -Encoding UTF8 -Raw "$s/SKILL.md"', True),
+            (f"Get-Item -LiteralPath '{quadro}' | Select-Object FullName; "
+             f"Get-Content -Encoding UTF8 -LiteralPath '{quadro}'", True),
+            (f'Get-Content "{exemplos}" | Select-String "Within each workspace" -Context 0,5', True),
+            ('maestri help | Select-String "connect |wire |team tree|reaches|rope|unwire" -Context 0,1', True),
+            ("Get-Item -LiteralPath 'src/app.py' | Select-Object FullName", False),
+            (f"$c='{SKILL.parents[1].as_posix()}'; " + 'Get-Content "$c/src/app.py"', False),
+            (f"$s='{SKILL.as_posix()}'; " + 'python "$s/scripts/inventario.py"', False),
+            (f"Get-Content '{quadro}' | Set-Content src/app.py", False),
+            ("[Console]::OutputEncoding=[Text.Encoding]::UTF8; npm run build", False),
+        )
+        for comando, permitir in casos:
+            with self.subTest(comando=comando):
+                resultado = self.hook("codex", SKILL.parents[1], "PreToolUse", "PowerShell", {"command": comando})
+                self.assert_decisao(resultado, "codex", permitir)
+
+    def test_posttooluse_inventario_explicito_e_diagnostico_do_portao(self):
+        casos = (
+            ("codex", ("PowerShell", {"command": INVENTARIO}),
+             {"tool_response": {"exit_code": 0, "output": "== CLIs\n== Modelos\n"}}),
+            ("codex", ("PowerShell", {"command": INVENTARIO}),
+             {"tool_response": json.dumps({"exit_code": 0, "output": "== CLIs\n"})}),
+            ("agy", shell("agy", INVENTARIO), {"error": ""}),
+        )
+        for cli, inventario, resposta in casos:
+            with self.subTest(cli=cli, resposta=resposta), tempfile.TemporaryDirectory() as pasta:
+                cwd = Path(pasta)
+                (cwd / ".maestri").mkdir()
+                batch = shell(cli, f'python "{BATCH}" --help')
+                antes = self.hook(cli, cwd, "PreToolUse", *batch, portao=True)
+                printado = json.loads(antes.stdout)["reason"] if cli == "agy" else antes.stderr
+                self.assertIn("ainda não registrou o PostToolUse", printado)
+                falha = self.hook(
+                    cli, cwd, "PostToolUse", *inventario, error="exit status 1",
+                    tool_response={"exit_code": 1, "output": "== CLIs\n== Cotas\n"},
+                )
+                self.assertIn("sem confirmação de término bem-sucedido", falha.stderr)
+                if cli == "codex":
+                    falha_estruturada = self.hook(
+                        cli, cwd, "PostToolUse", *inventario,
+                        tool_response={"exit_code": 1, "output": "== CLIs\n== Cotas\n"},
+                    )
+                    self.assertIn("sem confirmação de término bem-sucedido", falha_estruturada.stderr)
+                self.assertFalse((cwd / ".maestri" / "sessoes-maestro").exists())
+                self.hook(cli, cwd, "PostToolUse", *inventario, **resposta).check_returncode()
+                self.assert_decisao(self.hook(cli, cwd, "PreToolUse", *batch, portao=True), cli, True)
+
+    def test_leitores_qualificados_e_entre_aspas_validam_todos_os_caminhos(self):
+        casos = (
+            (r"Microsoft.PowerShell.Management\Get-Content .maestri/equipe.md,src/app.py", False),  # V7
+            ('& "Get-Content" .maestri/equipe.md,src/app.py', False),  # E1
+            (r"Microsoft.PowerShell.Utility\Select-String -Pattern x src/app.py", False),  # V12
+            ('& "Select-String" -Pattern x src/app.py', False),  # E2
+            (r"Microsoft.PowerShell.Management\Get-Content -Encoding UTF8 .maestri/equipe.md", True),
+            ('& "Get-Content" -Encoding UTF8 .maestri/equipe.md,AGENTS.md', True),
+            (r"Microsoft.PowerShell.Utility\Select-String -Pattern x -Context 0,2 .maestri/equipe.md", True),
+            ('& "Select-String" -Pattern x .maestri/equipe.md', True),
+        )
+        for comando, permitir in casos:
+            with self.subTest(comando=comando):
+                r = self.hook("codex", SKILL.parents[1], "PreToolUse", "PowerShell", {"command": comando})
+                self.assert_decisao(r, "codex", permitir)
+
+    def test_leitura_fallback_nao_descarta_caminhos_apos_padrao_nomeado(self):
+        casos = (
+            ("select-string -Pattern x src/app.py", False),
+            ("grep -e x src/app.py", False),
+            ("grep 123 -e x src/app.py", False),
+            ("grep -e x .maestri/equipe.md", True),
+            ("cat .maestri/equipe.md,src/app.py", False),
+        )
+        for comando, permitir in casos:
+            with self.subTest(comando=comando):
+                r = self.hook("claude", SKILL.parents[1], "PreToolUse", "Bash", {"command": comando})
+                self.assert_decisao(r, "claude", permitir)
+
+    def test_python_valida_prefixos_nos_dois_shells(self):
+        script = (SKILL / "scripts" / "cotas.py").as_posix()
+        prefixos = (
+            ('-c"print(1)"', ("PowerShell", "Bash")),  # V18, E4
+            ("-mhttp.server", ("PowerShell", "Bash")),  # V19, E5
+            ('-Xutf8 -c"print(1)"', ("PowerShell",)),  # V20
+            ("-uc", ("PowerShell", "Bash")),
+            ('-u -c"print(1)"', ("PowerShell", "Bash")),
+            ("-Xutf8", ("PowerShell", "Bash")),
+            ("-X dev", ("PowerShell", "Bash")),
+            ("-m", ("PowerShell", "Bash")),
+            ("-", ("PowerShell", "Bash")),
+            ("-u -u", ("PowerShell", "Bash")),
+            ("-u -X utf8 -u", ("PowerShell", "Bash")),
+        )
+        for prefixo, shells in prefixos:
+            comando = f'python {prefixo} "{script}"'
+            for nome in shells:
+                with self.subTest(shell=nome, comando=comando):
+                    r = self.hook("claude", SKILL.parents[1], "PreToolUse", nome, {"command": comando})
+                    self.assert_decisao(r, "claude", False)
+        for nome in ("PowerShell", "Bash"):
+            for prefixo in ("", "-u ", "-X utf8 ", "-u -X utf8 ", "-X utf8 -u "):
+                comando = f'python {prefixo}"{script}"'
+                with self.subTest(shell=nome, comando=comando):
+                    r = self.hook("claude", SKILL.parents[1], "PreToolUse", nome, {"command": comando})
+                    self.assert_decisao(r, "claude", True)
+            r = self.hook("claude", SKILL.parents[1], "PreToolUse", nome, {"command": 'python -u "src/app.py"'})
+            self.assert_decisao(r, "claude", False)
+
+    def test_portao_so_registra_inventario_com_prefixos_permitidos(self):
+        casos = (
+            ("-u", True), ("-X utf8", True), ("-u -X utf8", True), ("-X utf8 -u", True),
+            ("-uc", False), ('-u -c"print(1)"', False), ("-Xutf8", False),
+            ("-X dev", False), ("-m", False), ("-", False),
+        )
+        with patch.dict(os.environ, {"MAESTRO_PROJETO": ""}), tempfile.TemporaryDirectory() as pasta:
+            cwd = Path(pasta)
+            (cwd / ".maestri").mkdir()
+            for indice, (prefixo, permitir) in enumerate(casos):
+                with self.subTest(prefixo=prefixo):
+                    sessao = f"prefixo-{indice}"
+                    comando = INVENTARIO.replace("python ", f"python {prefixo} ", 1)
+                    self.hook(
+                        "codex", cwd, "PostToolUse", "PowerShell", {"command": comando},
+                        session_id=sessao, tool_response={"exit_code": 0, "output": "== CLIs\n"},
+                    ).check_returncode()
+                    r = self.hook(
+                        "codex", cwd, "PreToolUse", "PowerShell", {"command": f'python "{BATCH}" --help'},
+                        session_id=sessao, portao=True,
+                    )
+                    self.assertEqual(r.returncode, 0 if permitir else 2, r.stderr)
+                    if not permitir:
+                        self.assertIn("Inicie a sessão", r.stderr)
+
+    def test_powershell_encoding_aceita_apenas_nomes_conhecidos(self):
+        casos = (
+            ("Get-Content -Encoding src/app.py .maestri/equipe.md", False),  # V3
+            ("Get-Content -Encoding UTF8 .maestri/equipe.md", True),
+            ("Get-Content .maestri/equipe.md -Encoding 'Latin1'", True),
+        )
+        for comando, permitir in casos:
+            with self.subTest(comando=comando):
+                r = self.hook("codex", SKILL.parents[1], "PreToolUse", "PowerShell", {"command": comando})
+                self.assert_decisao(r, "codex", permitir)
+
+    def test_codex_portao_usa_workdir_da_ferramenta(self):
+        with patch.dict(os.environ, {"MAESTRO_PROJETO": ""}), tempfile.TemporaryDirectory() as pasta:
+            cwd = Path(pasta)
+            projeto = cwd / "projeto"
+            (cwd / ".maestri").mkdir()
+            (projeto / ".maestri").mkdir(parents=True)
+            inventario = {"command": INVENTARIO, "workdir": "projeto"}
+            batch = {"command": f'python "{BATCH}" --help'}
+            self.hook(
+                "codex", cwd, "PostToolUse", "PowerShell", inventario,
+                tool_response={"exit_code": 0, "output": "== CLIs\n"},
+            ).check_returncode()
+            self.assertTrue((projeto / ".maestri" / "sessoes-maestro").is_dir())
+            self.assertFalse((cwd / ".maestri" / "sessoes-maestro").exists())
+            r = self.hook("codex", cwd, "PreToolUse", "PowerShell", batch, portao=True)
+            self.assertIn("Inicie a sessão", r.stderr)
+            r = self.hook("codex", cwd, "PreToolUse", "PowerShell", {**batch, "workdir": "projeto"}, portao=True)
+            self.assert_decisao(r, "codex", True)

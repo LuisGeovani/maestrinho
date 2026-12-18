@@ -34,6 +34,10 @@ MSG = (
 )
 
 MSG_INICIO = f"Inicie a sessão no Bash ou PowerShell rodando primeiro: {COMANDO}"
+DIAGNOSTICO_INICIO = (
+    " O portão ainda não registrou o PostToolUse do inventário nesta sessão e neste projeto. "
+    "Se o inventário terminou com sucesso, confira o matcher, o formato da resposta e o ID da sessão."
+)
 DICA_GRAFO = 'Para localizar um arquivo ou conceito, use graphify query "<termo>".'
 
 FERRAMENTAS_TRABALHO = {
@@ -73,7 +77,29 @@ TOKEN_SHELL = re.compile(r"""
     | (?P<separador>&&|\|\||[;&|()\n])
     | (?P<palavra>(?:'[^']*'|"(?:\\.|[^"\\])*"|\\.|[^\s;&|<>()'"\\])+)
 """, re.X)
-Segmento = namedtuple("Segmento", "args redirecionamentos cwd")
+Segmento = namedtuple("Segmento", "args redirecionamentos cwd originais separador")
+LEITORES_PS = {
+    "get-content": "get-content", "gc": "get-content", "cat": "get-content", "type": "get-content",
+    "get-item": "get-item", "gi": "get-item", "select-string": "select-string", "sls": "select-string",
+}
+OPCOES_PS = {
+    "get-content": ({"-encoding", "-totalcount", "-tail", "-head", "-first", "-last", "-readcount"},
+                    {"-raw", "-force", "-asbytestream"}),
+    "get-item": (set(), {"-force"}),
+    "select-string": ({"-context", "-encoding", "-pattern", "-culture"},
+                      {"-simplematch", "-casesensitive", "-allmatches", "-notmatch", "-list", "-quiet", "-raw"}),
+}
+CODIFICACOES_PS = {
+    "utf8", "utf8nobom", "utf8bom", "ascii", "unicode", "default", "oem",
+    "bigendianunicode", "utf32", "utf7", "latin1",
+}
+ATOMO_PS = r"""(?:'[^']*'|"[^"]*"|[^,\s'"]+)"""
+LISTA_PS = re.compile(rf"{ATOMO_PS}(?:,{ATOMO_PS})*,?")
+ATRIBUICAO_PS = re.compile(r"""\$([A-Za-z_]\w*)\s*=\s*'([^']+)'""")
+CAMINHO_PS = re.compile(r"""(?:[A-Za-z]:)?[^:$%`*?\[\]{}<>|\x00]+""")
+ENCODING_PS = re.compile(
+    r"\[Console\]::OutputEncoding\s*=\s*\[Text\.Encoding\]::UTF8", re.I,
+)
 
 
 def _norm(caminho, cwd):
@@ -109,6 +135,16 @@ def _area_do_claude(p, partes):
     return _dentro(p, casa / "plans") or ("memory" in partes and _dentro(p, casa / "projects"))
 
 
+def entrada_de_skill_instalada(p):
+    if p.name.lower() != "skill.md":
+        return False
+    for cliente in (".agents", ".codex", ".claude"):
+        pasta = Path.home() / cliente / "skills"
+        if pasta.is_dir() and any(_norm(skill, None) == p.parent for skill in pasta.iterdir() if skill.is_dir()):
+            return True
+    return False
+
+
 def leitura_permitida(caminho, cwd):
     p = _norm(caminho, cwd)
     if p is None:
@@ -119,6 +155,8 @@ def leitura_permitida(caminho, cwd):
     if ".maestri" in partes or p.name.lower() in ARQUIVOS_DE_AGENTE:
         return True
     if _dentro(p, SKILL) or any(_dentro(p, t) for t in _temporarios()) or _area_do_claude(p, partes):
+        return True
+    if entrada_de_skill_instalada(p):
         return True
     return "docs" in partes and bool({"agentes", "rodadas", "adr"} & set(partes))
 
@@ -197,7 +235,7 @@ def segmentos(cmd, cwd, shell):
     # Preserva a distinção entre operadores e palavras entre aspas.
     if shell == "PowerShell":
         cmd = re.sub(r"\\(?=[\w .:\-])", "/", cmd)
-    saida, args, redirecionamentos, pastas = [], [], [], []
+    saida, args, originais, redirecionamentos, pastas = [], [], [], [], []
     operador, pos = None, 0
     for token in TOKEN_SHELL.finditer(cmd + "\n"):
         if token.start() != pos:
@@ -208,6 +246,7 @@ def segmentos(cmd, cwd, shell):
             palavra = shlex.split(texto)[0]
             if operador is None:
                 args.append(palavra)
+                originais.append(texto)
             else:
                 redirecionamentos.append((operador, palavra, texto))
                 operador = None
@@ -219,14 +258,14 @@ def segmentos(cmd, cwd, shell):
             if operador is not None:
                 return None
             args = sem_prefixos(args)
-            saida.append(Segmento(args, redirecionamentos, cwd))
+            saida.append(Segmento(args, redirecionamentos, cwd, originais, texto))
             if texto in {";", "\n", "&&"} and len(args) == 2 and programa(args[0]) in ("cd", "set-location"):
                 cwd = _norm(args[1], cwd)
             if texto == "(":
                 pastas.append(cwd)
             elif texto == ")" and pastas:
                 cwd = pastas.pop()
-            args, redirecionamentos = [], []
+            args, originais, redirecionamentos = [], [], []
     return saida if pos == len(cmd) + 1 else None
 
 
@@ -245,21 +284,98 @@ def programa(tok):
 
 def _arquivos_lidos(prog, args):
     arquivos, pular = [], False
-    falta_padrao = prog in ("grep", "select-string", "findstr")
+    tem_padrao = False
     for a in args:
         if pular:
             pular = False
             continue
+        if prog in {"grep", "select-string", "findstr"} and (a == "-e" or a.lower() == "-pattern"):
+            pular, tem_padrao = True, True
+            continue
+        if prog == "grep" and a.startswith(("-e", "--regexp=")):
+            tem_padrao = True
+            continue
         if a in OPCOES_COM_VALOR:
             pular = True
             continue
-        if a.startswith("-") or re.fullmatch(r"\d+", a):
-            continue
-        if falta_padrao:
-            falta_padrao = False
+        if a.startswith("-"):
             continue
         arquivos.append(a)
-    return arquivos
+    if prog in {"grep", "select-string", "findstr"} and not tem_padrao:
+        arquivos = arquivos[1:]
+    return None if any("," in a for a in arquivos) else arquivos
+
+
+def _valores_ps(tokens):
+    """Mantém vírgulas entre aspas e une listas separadas por espaços."""
+    grupo = []
+    for token in tokens:
+        if not LISTA_PS.fullmatch(token):
+            raise ValueError
+        valores = re.findall(ATOMO_PS, token)
+        if any(v.startswith("@") or ("`" in v and not v.startswith("'")) for v in valores):
+            raise ValueError
+        grupo.extend(valores)
+        if not token.endswith(","):
+            yield grupo
+            grupo = []
+    if grupo:
+        raise ValueError
+
+
+def _caminho_ps(token, variaveis):
+    if token.startswith("'"):
+        caminho = token[1:-1]
+    else:
+        caminho = token[1:-1] if token.startswith('"') else token
+        prefixo = re.match(r"^\$(?:\{([A-Za-z_]\w*)\}|([A-Za-z_]\w*))(?=/|$)", caminho)
+        if prefixo:
+            valor = variaveis.get((prefixo[1] or prefixo[2]).lower())
+            if valor is None:
+                raise ValueError
+            caminho = valor + caminho[prefixo.end():]
+    if not CAMINHO_PS.fullmatch(caminho) or caminho.startswith("//") or re.match(r"^[A-Za-z]:(?!/)", caminho):
+        raise ValueError
+    return caminho
+
+
+def _arquivos_lidos_ps(prog, tokens, variaveis):
+    opcoes, chaves = OPCOES_PS[prog]
+    alvos, posicionais = [], []
+    tem_padrao = False
+    grupos = iter(_valores_ps(tokens))
+    for grupo in grupos:
+        opcao = grupo[0].lower()
+        if not opcao.startswith("-"):
+            posicionais.append(grupo)
+            continue
+        if len(grupo) != 1:
+            raise ValueError
+        if opcao in chaves:
+            continue
+        if opcao not in opcoes | {"-path", "-literalpath"}:
+            raise ValueError
+        valores = next(grupos, [])
+        if not valores or valores[0].startswith("-"):
+            raise ValueError
+        if opcao in {"-path", "-literalpath"}:
+            alvos.extend(valores)
+        elif opcao == "-pattern":
+            tem_padrao = True
+        elif opcao == "-encoding":
+            if len(valores) != 1 or valores[0].strip("\"'").lower() not in CODIFICACOES_PS:
+                raise ValueError
+        elif opcao == "-context":
+            if len(valores) > 2 or not all(re.fullmatch(r"[0-9]+", v) for v in valores):
+                raise ValueError
+        elif len(valores) != 1:
+            raise ValueError
+    if prog == "select-string" and not tem_padrao:
+        posicionais = posicionais[1:]
+    alvos.extend(a for grupo in posicionais for a in grupo)
+    if prog != "select-string" and not alvos:
+        raise ValueError
+    return [_caminho_ps(a, variaveis) for a in alvos]
 
 
 def sem_prefixos(seg):
@@ -274,24 +390,24 @@ def alvo_despacho(caminho, cwd):
     return any(partes[i:i + 2] == [".maestri", "despachos"] for i in range(len(partes)))
 
 
+def script_python(args):
+    # Teste primeiro os prefixos completos com as duas opções.
+    for prefixo in (["-u", "-X", "utf8"], ["-X", "utf8", "-u"], ["-X", "utf8"], ["-u"]):
+        if args[:len(prefixo)] == prefixo:
+            args = args[len(prefixo):]
+            break
+    return args[0] if args and not args[0].startswith("-") else None
+
+
 def inventario_executado(cmd, cwd, shell="Bash"):
     cmd = preparar_comando(cmd, shell)
     if cmd is None:
         return False
-    for args, _, pasta in segmentos(cmd, cwd, shell) or ():
+    for args, _, pasta, _, _ in segmentos(cmd, cwd, shell) or ():
         if not args or programa(args[0]) not in PYTHON:
             continue
-        argumentos = iter(args[1:])
-        for arg in argumentos:
-            if arg.startswith(("-c", "-m")) or arg == "-":
-                break
-            if arg in {"-W", "-X", "--check-hash-based-pycs"}:
-                next(argumentos, None)
-            elif arg == "--" or not arg.startswith("-"):
-                script = next(argumentos, None) if arg == "--" else arg
-                if _norm(script, pasta) == INVENTARIO:
-                    return True
-                break
+        if _norm(script_python(args[1:]), pasta) == INVENTARIO:
+            return True
     return False
 
 
@@ -322,7 +438,7 @@ def checkout_de_branch(globais, args, cwd):
     return resultado.returncode == 0
 
 
-def checar_segmento(seg, cwd, pendente=False, tem_grafo=False):
+def checar_segmento(seg, cwd, pendente=False, tem_grafo=False, *, leitura_ps=None):
     """Devolve None se liberado, ou o motivo do bloqueio."""
     seg = sem_prefixos(seg)
     if not seg:
@@ -359,8 +475,7 @@ def checar_segmento(seg, cwd, pendente=False, tem_grafo=False):
     if prog in PYTHON:
         if {"-c", "-m"} & set(args):
             return "python -c/-m (código solto)"
-        script = next((a for a in args if not a.startswith("-")), None)
-        sp = _norm(script, cwd) if script else None
+        sp = _norm(script_python(args), cwd)
         if pendente and sp == SCRIPTS / "maestri_batch.py":
             return MSG_INICIO
         ok = sp is not None and sp.suffix == ".py" and _dentro(sp, SKILL)
@@ -372,8 +487,10 @@ def checar_segmento(seg, cwd, pendente=False, tem_grafo=False):
         if pendente and any(alvo_despacho(a, cwd) for a in alvos):
             return MSG_INICIO
         return None if alvos and all(escrita_shell_permitida(a, cwd) for a in alvos) else "mkdir fora das áreas de coordenação"
-    if prog in LEITORES or prog in FILTROS:
-        alvos = _arquivos_lidos(prog, args)
+    if leitura_ps is not None or prog in LEITORES or prog in FILTROS:
+        alvos = leitura_ps if leitura_ps is not None else _arquivos_lidos(prog, args)
+        if alvos is None:
+            return f"lista de caminhos de leitura não reconhecida ({prog})"
         if tem_grafo and not alvos and prog in {"ls", "dir", "get-childitem"}:
             alvos = ["."]
         ruins = [a for a in alvos if not leitura_permitida(a, cwd)]
@@ -401,7 +518,10 @@ def checar_comando(cmd, cwd, shell="Bash", pendente=False, tem_grafo=False):
     partes = segmentos(cmd, cwd, shell)
     if partes is None:
         return "comando que não consegui analisar (aspas ou redirecionamento)"
-    for args, redirecionamentos, pasta in partes:
+    variaveis = {"home": Path.home().as_posix()}
+    sequencia_simples = all(s.separador in {";", "\n", "|"} for s in partes)
+    anterior = None
+    for args, redirecionamentos, pasta, originais, separador in partes:
         for operador, alvo, original in redirecionamentos:
             if ">" not in operador:
                 continue
@@ -414,9 +534,38 @@ def checar_comando(cmd, cwd, shell="Bash", pendente=False, tem_grafo=False):
                 return MSG_INICIO
             if not livre and not escrita_shell_permitida(alvo, pasta):
                 return f"redirecionamento para arquivo do projeto ({alvo})"
-        motivo = checar_segmento(args, pasta, pendente, tem_grafo)
+        leitura_ps = None
+        if shell == "PowerShell" and originais:
+            texto = " ".join(originais)
+            if sequencia_simples and not redirecionamentos and anterior != "|" and separador != "|":
+                if ENCODING_PS.fullmatch(texto):
+                    anterior = separador
+                    continue
+                if atribuicao := ATRIBUICAO_PS.fullmatch(texto):
+                    nome, valor = atribuicao.groups()
+                    if nome.lower() != "home" and CAMINHO_PS.fullmatch(valor) and Path(valor).is_absolute():
+                        variaveis[nome.lower()] = valor
+                        anterior = separador
+                        continue
+            leitor = LEITORES_PS.get(programa(args[0])) if args else None
+            if leitor:
+                indice = len(originais) - len(args)
+                try:
+                    leitura_ps = _arquivos_lidos_ps(leitor, originais[indice + 1:], variaveis)
+                except ValueError:
+                    return f"parâmetros de leitura não reconhecidos ({originais[indice]})"
+            elif anterior == "|" and texto.lower() == "select-object fullname":
+                anterior = separador
+                continue
+            else:
+                referencias = {a.lower() for a in re.findall(r"\$\{?([A-Za-z_]\w*)", texto)}
+                if referencias & (variaveis.keys() - {"home"}):
+                    return "variável local fora de um caminho de leitura"
+                variaveis = {"home": Path.home().as_posix()}
+        motivo = checar_segmento(args, pasta, pendente, tem_grafo, leitura_ps=leitura_ps)
         if motivo:
             return motivo
+        anterior = separador
     return None
 
 
@@ -553,7 +702,7 @@ def normalizar_ferramenta(chamada, cli, cwd):
         if not isinstance(entrada["workdir"], str):
             return None
         cwd = _norm(entrada["workdir"], cwd)
-    if (cli == "agy" and nome == "run_command") or (cli == "codex" and nome == "Bash"):
+    if (cli == "agy" and nome == "run_command") or (cli == "codex" and nome in SHELLS):
         if cli == "agy":
             entrada = {
                 "command": entrada.get("CommandLine"),
@@ -561,7 +710,7 @@ def normalizar_ferramenta(chamada, cli, cwd):
             }
         if not isinstance(entrada.get("command"), str) or not entrada["command"].strip():
             return None
-        nome = "PowerShell" if os.name == "nt" else "Bash"
+        nome = "PowerShell" if nome == "PowerShell" or os.name == "nt" else "Bash"
     elif cli == "agy" and nome in FERRAMENTAS_AGY:
         if not isinstance(entrada.get("Path"), str) or not entrada["Path"].strip():
             return None
@@ -603,12 +752,28 @@ def responder(cli, motivo=None, *, pos=False):
 
 
 def inventario_concluido(chamada, cli):
+    if chamada.get("error"):
+        return False
     if cli == "agy":
-        return not chamada.get("error")
+        return True
     if cli == "codex":
-        # Codex também emite PostToolUse após falha e pode enviar só o stdout.
+        # O shell pode devolver stdout puro ou uma resposta com código de saída.
         resposta = chamada.get("tool_response")
-        return isinstance(resposta, str) and {"== CLIs", "== Cotas"} <= set(resposta.splitlines())
+        if isinstance(resposta, str) and resposta.lstrip().startswith("{"):
+            try:
+                resposta = json.loads(resposta)
+            except json.JSONDecodeError:
+                return False
+        if isinstance(resposta, dict):
+            codigo = resposta.get("exit_code")
+            saida = resposta.get("output")
+            return type(codigo) is int and codigo == 0 and isinstance(saida, str) and "== CLIs" in saida.splitlines()
+        if isinstance(resposta, str):
+            linhas = set(resposta.splitlines())
+            return {"== CLIs", "== Cotas"} <= linhas and not any(
+                re.match(r"^(?:Process exited with code|Exit code:)\s*[1-9]", linha, re.I) for linha in linhas
+            )
+        return False
     return True
 
 
@@ -636,15 +801,21 @@ def main():
     ferramenta = normalizar_ferramenta(chamada, args.cli, cwd)
     if ferramenta is None:
         return responder(args.cli, None if pos else "Payload de ferramenta inválido.", pos=pos)
-    estado = marcador(chamada, raiz(cwd))
+    cwd_ferramenta = ferramenta.get("cwd") or cwd
+    estado = marcador(chamada, raiz(cwd_ferramenta))
     entrada = ferramenta.get("tool_input") or {}
     nome = ferramenta.get("tool_name", "")
     if pos:
-        if (estado is not None and nome in SHELLS
-                and not entrada.get("run_in_background") and inventario_concluido(chamada, args.cli)
-                and inventario_executado(entrada.get("command", ""), ferramenta.get("cwd") or cwd, nome)):
-            estado.parent.mkdir(parents=True, exist_ok=True)
-            estado.touch()
+        if nome in SHELLS and inventario_executado(entrada.get("command", ""), cwd_ferramenta, nome):
+            if estado is not None and not entrada.get("run_in_background") and inventario_concluido(chamada, args.cli):
+                estado.parent.mkdir(parents=True, exist_ok=True)
+                estado.touch()
+            elif estado is not None and args.cli != "claude":
+                aviso = (
+                    "AVISO do kit do Maestro: PostToolUse do inventário recebido, "
+                    "mas sem confirmação de término bem-sucedido em primeiro plano.\n"
+                )
+                sys.stderr.buffer.write(aviso.encode("utf-8"))
         return responder(args.cli, pos=True)
     # Presets antigos chamam este script sem instalar o PostToolUse.
     pendente = args.portao and estado is not None and not estado.is_file()
@@ -658,7 +829,10 @@ def main():
     else:
         motivo = decidir(ferramenta, pendente=pendente)
     if motivo:
-        motivo = motivo if motivo == MSG_INICIO else MSG.format(motivo=motivo)
+        if motivo == MSG_INICIO:
+            motivo += DIAGNOSTICO_INICIO
+        else:
+            motivo = MSG.format(motivo=motivo)
     return responder(args.cli, motivo)
 
 
