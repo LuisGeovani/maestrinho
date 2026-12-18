@@ -15,6 +15,17 @@ import maestri_batch as batch
 CODEX_MEDIUM = "›\n  GPT-6.2 Sol medium · 98% left"
 CODEX_HIGH = "›\n  GPT-6.2 Sol high · 98% left"
 CODEX_MODELO = "Select Model and Effort\n\n› 1. GPT-6.2 Sol (current)\n  2. GPT-6.2 Astra"
+CODEX_SEM_RODAPE = "  ? for shortcuts"
+CODEX_ATUALIZACAO_LUA = """
+  Update available · 0.175.0 → 0.178.0
+  Release notes: https://github.com/openai/codex/releases/latest
+
+› 1. Update now (runs `npm install -g @openai/codex`)
+  2. Skip
+  3. Skip until next version
+
+  enter continue · esc skip
+"""
 RODAPE_SEIXO = r"""⚠ Heads up, you have less than 50% of your 5h limit left. Run /status for a breakdown.
 
                                                             ⚠ 5h limit: 44% left · resets at 19:48 · /status
@@ -137,6 +148,48 @@ class TerminalSimulado:
 
 
 class TestEffort(unittest.TestCase):
+    def test_codex_low_com_caminho_quebrado_e_titulo(self):
+        rodape = (
+            "› Ask Codex to do anything\n"
+            r"  GPT-6.2-Sol low · ~\Documents\Desenvolvimento Web\maestrinho\.maestri\roles\18e898a0-4995-43ac-b407-"
+            "\n  b60b34e2ef18 · MGP-T4 · audit\n  ? for shortcuts"
+        )
+        for tela in (rodape, rodape.replace("low · ~", "low ·\n  ~"),
+                     rodape.replace("GPT-6.2-Sol low", "GPT-6.2-Sol\n  low")):
+            with self.subTest(tela=tela):
+                self.assertEqual(batch.effort_atual(tela, "codex"), "low")
+                self.assertEqual(self.verificar("codex", "low", tela), (tela, "low"))
+        self.assertIsNone(batch.effort_atual(rodape + "\n› Ask Codex\n  ? for shortcuts", "codex"))
+
+    def test_codex_so_com_atalhos_confirma_effort_pelo_menu(self):
+        self.assertIsNone(batch.effort_atual(CODEX_SEM_RODAPE, "codex"))
+        final = "• Model changed to gpt-6.2-sol medium for this session only\n›\n  ? for shortcuts"
+        self.assertEqual(self.verificar(
+            "codex", "medium", CODEX_SEM_RODAPE,
+            (r"/model\r", CODEX_MODELO, 0),
+            (r"\r", codex_nivel(2), 0),
+            ("s", final, 0),
+        ), (final, "medium"))
+        self.assertEqual(self.verificar(
+            "codex", "medium", "› rascunho\n" + CODEX_SEM_RODAPE,
+        ), (None, None))
+
+    def test_codex_atualizacao_lua_pula_com_esc_antes_do_modelo(self):
+        terminal = TerminalSimulado(CODEX_ATUALIZACAO_LUA, (
+            (r"\e", CODEX_SEM_RODAPE, 0),
+            (r"/model\r", CODEX_MODELO, 0),
+            (r"\r", codex_nivel(2), 0),
+            ("s", CODEX_MEDIUM, 0),
+        ))
+        saida = io.StringIO()
+        with (patch.object(batch.subprocess, "run", side_effect=lambda args, **_: terminal.executar(args)),
+              patch.object(batch.time, "sleep"), redirect_stdout(saida)):
+            self.assertIsNone(batch.esperar_pronto("maestri", "Lua"))
+            self.assertEqual(batch.garantir_effort("maestri", "Lua", None, "medium", inferir_codex=True),
+                             (CODEX_MEDIUM, "medium"))
+        self.assertIn("Codex update skipped for Lua (Esc)", saida.getvalue())
+        self.assertIsNone(batch.effort_atual(CODEX_MEDIUM + CODEX_ATUALIZACAO_LUA, "codex"))
+
     def verificar(self, cli, alvo, inicial, *passos):
         terminal = TerminalSimulado(inicial, passos)
         with (patch.object(batch.subprocess, "run", side_effect=lambda args, **_: terminal.executar(args)) as exe,

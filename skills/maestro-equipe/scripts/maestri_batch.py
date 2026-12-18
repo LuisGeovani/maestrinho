@@ -136,7 +136,18 @@ RE_RODAPES = (
     ),
 )
 RE_RODAPE_OPENCODE_GRATIS = re.compile(r"┃\s+Build\s*·\s*[\w. -]+\s+Free\s+OpenCode", re.I)
-RE_EFFORT_CODEX = re.compile(rf"({MODELO_CODEX_RODAPE})\s+({EFFORT_RODAPE})", re.I)
+RE_EFFORT_CODEX = re.compile(
+    rf"({MODELO_CODEX_RODAPE})\s+({EFFORT_RODAPE})(?:\s*·[^\n]*)?", re.I,
+)
+RE_ATALHOS_CODEX = re.compile(r"(?:← for agents\s*·\s*)?\? for shortcuts", re.I)
+RE_ATUALIZACAO_CODEX = re.compile(
+    r"(?im)^[ \t]*Update available[ \t]*·[^\n]+\n"
+    r"(?:[ \t]*Release notes:[^\n]*\n)?[ \t\n]*"
+    r"[ \t]*(?:[›❯>]\s*)?1\. Update now[^\n]*\n"
+    r"[ \t]*(?:[›❯>]\s*)?2\. Skip[ \t]*\n"
+    r"[ \t]*(?:[›❯>]\s*)?3\. Skip until next version[ \t]*\n"
+    r"[ \t\n]*enter continue[ \t]*·[ \t]*esc skip[ \t\n]*\Z",
+)
 RE_EFFORT_AGY_CLAUDE = re.compile(
     rf"(?:\? for shortcuts\s{{2,}}|esc to cancel\s{{2,}})?auto\s*·\s*"
     rf"({MODELO_CLAUDE})\s*·\s*({EFFORT_RODAPE})(?:{TAREFAS_RODAPE_AGY})?", re.I,
@@ -379,8 +390,20 @@ def esperar_pronto(exe, agente, maximo=90):
     """Despachar para um agente que ainda está abrindo corta ou perde o texto (testado).
     Espera a tela estabilizar com o campo de prompt visível. Devolve None ou o motivo."""
     limite, anterior, aprovados = time.time() + maximo, None, 0
+    pulou_atualizacao = False
     while time.time() < limite:
         atual = tela(exe, agente)
+        if RE_ATUALIZACAO_CODEX.search(RE_ANSI.sub("", atual)):
+            if not pulou_atualizacao:
+                # O próprio menu anuncia Esc como Skip, independentemente do cursor.
+                retorno, _ = rodar([exe, "ask", agente, "--raw", r"\e"], timeout=5)
+                if retorno is None:
+                    return "menu de atualização do Codex: falha ao enviar Skip"
+                print(f"aviso: Codex update skipped for {agente} (Esc)")
+                pulou_atualizacao = True
+            anterior = None
+            time.sleep(4)
+            continue
         if dialogo := dialogo_confianca(atual):
             # Pasta de papel criada pelo próprio Maestri dentro do projeto, com "sim/confiar"
             # já destacado: aprova sozinho (Antigravity e Codex perguntam na 1ª vez em cada pasta).
@@ -400,6 +423,8 @@ def esperar_pronto(exe, agente, maximo=90):
             return None
         anterior = atual
         time.sleep(4)
+    if pulou_atualizacao:
+        return "Codex sem prompt estável após Skip no menu de atualização"
     return None  # segue mesmo assim; o resumo final aponta se o texto ficou parado
 
 
@@ -1353,16 +1378,32 @@ def _modelos_rodape(limpa):
                 break
 
 
+def _rodapes_codex(linhas):
+    inicio = max((i + 1 for i, linha in enumerate(linhas) if RE_PROMPT_VAZIO.fullmatch(linha)), default=0)
+    cauda = linhas[inicio or -8:]
+    for i in range(len(cauda) - 1, -1, -1):
+        linha = cauda[i]
+        if achado := RE_EFFORT_CODEX.fullmatch(linha):
+            yield achado
+        elif i + 1 < len(cauda) and (achado := RE_EFFORT_CODEX.fullmatch(f"{linha} {cauda[i + 1]}")):
+            # Só junte linhas quando a segunda contém o separador do rodapé.
+            if "·" not in linha and "·" in cauda[i + 1]:
+                yield achado
+
+
 def effort_atual(texto, cli, *, aceitar_banner=False):
     texto = RE_ANSI.sub("", texto)
     linhas = [linha.strip() for linha in texto.splitlines() if linha.strip()]
     inicio = 0
     if cli == "codex":
-        if RE_MENU_MODELO_CODEX.search(texto) or RE_MENU_NIVEL_CODEX.search(texto) or RE_MENU_RAPIDO_CODEX.search(texto):
+        if any(menu.search(texto) for menu in (RE_MENU_MODELO_CODEX, RE_MENU_NIVEL_CODEX,
+                                              RE_MENU_RAPIDO_CODEX, RE_ATUALIZACAO_CODEX)):
             return None
         inicio = max((i + 1 for i, linha in enumerate(linhas) if RE_PROMPT_VAZIO.fullmatch(linha)), default=0)
+        if rodape := next(_rodapes_codex(linhas), None):
+            return rodape[2].lower()
     cauda = linhas[inicio or -6:]
-    formatos = (*RE_RODAPES, RE_EFFORT_CODEX) if cli == "codex" else RE_RODAPES
+    formatos = RE_RODAPES
     if cli == "agy":
         formatos = (*formatos, RE_EFFORT_AGY_CLAUDE)
     modelos = {"codex": MODELO_CODEX_RODAPE, "agy": rf"{MODELO_AGY}|{MODELO_CLAUDE}", "claude": MODELO_CLAUDE}
@@ -1541,6 +1582,7 @@ def garantir_effort(exe, agente, cli, pedido, *, inferir_codex=False):
     """Retorna a tela confirmada ou None, e o último nível lido no terminal."""
     cli = {"claude code": "claude", "antigravity": "agy"}.get(cli, cli)
     confirmacoes_antes_de_salvar = None
+    confirmacao_codex = None
 
     def ler():
         saida, _ = rodar([exe, "check", agente], timeout=5)
@@ -1554,19 +1596,28 @@ def garantir_effort(exe, agente, cli, pedido, *, inferir_codex=False):
         ]
 
     def tecla(valor):
-        nonlocal confirmacoes_antes_de_salvar
+        nonlocal confirmacoes_antes_de_salvar, confirmacao_codex
         if cli == "claude" and valor == "s":
             # O menu pode ocultar uma confirmação antiga que reaparece ao fechar.
             confirmacoes_antes_de_salvar = max(
                 confirmacoes_da_sessao(tela.splitlines()).count(pedido)
                 for tela in (tela_inicial, ler())
             )
+        if cli == "codex" and valor == "s" and atual is None:
+            confirmacao_codex = re.compile(
+                rf"^\s*• Model changed to {MODELO_CODEX_RODAPE} {re.escape(pedido)} for this session only\s*$",
+                re.I | re.M,
+            )
+            confirmacoes_antes_de_salvar = max(
+                len(confirmacao_codex.findall(tela)) for tela in (tela_inicial, ler())
+            )
         saida, _ = rodar([exe, "ask", agente, "--raw", valor], timeout=5)
         return saida is not None
 
     def menu_aberto(texto):
         if cli == "codex":
-            return any(menu.search(texto) for menu in (RE_MENU_MODELO_CODEX, RE_MENU_NIVEL_CODEX, RE_MENU_RAPIDO_CODEX))
+            return any(menu.search(texto) for menu in (RE_MENU_MODELO_CODEX, RE_MENU_NIVEL_CODEX,
+                                                      RE_MENU_RAPIDO_CODEX, RE_ATUALIZACAO_CODEX))
         return (cli == "agy" and RE_MENU_AGY.search(texto)) or _nivel_slider(texto, cli) is not None
 
     def fechar_menu_agy(texto):
@@ -1578,6 +1629,11 @@ def garantir_effort(exe, agente, cli, pedido, *, inferir_codex=False):
         if nivel is not None or confirmacoes_antes_de_salvar is None or menu_aberto(texto):
             return nivel
         linhas = [linha for linha in texto.splitlines() if linha.strip()]
+        if confirmacao_codex is not None:
+            if (ocioso(texto) and confirmacao_codex.search("\n".join(linhas[-8:])) and
+                    len(confirmacao_codex.findall(texto)) > confirmacoes_antes_de_salvar):
+                return pedido
+            return None
         # A descrição pode ocupar outra linha acima do prompt e do rodapé.
         recentes = confirmacoes_da_sessao(linhas[-12:])
         if recentes and recentes[-1] == pedido:
@@ -1593,12 +1649,15 @@ def garantir_effort(exe, agente, cli, pedido, *, inferir_codex=False):
             if RE_MENU_AGY.search(texto):
                 return False
             texto = RE_GUIA_PROMPT_AGY.sub(r"\1", texto)
+        if cli == "codex" and RE_ATALHOS_CODEX.fullmatch(texto.strip()):
+            return True
         return prompt_ocioso(texto)
 
     texto = tela_inicial = ler()
     if cli is None and inferir_codex:
-        cauda = [linha.strip() for linha in texto.splitlines() if linha.strip()][-6:]
-        if any(RE_RODAPES[3].fullmatch(linha) for linha in cauda):
+        linhas = [linha.strip() for linha in texto.splitlines() if linha.strip()]
+        if (RE_ATALHOS_CODEX.fullmatch(texto.strip()) or
+                any("·" in rodape[0] for rodape in _rodapes_codex(linhas))):
             cli = "codex"
     if cli == "opencode":
         return texto, None
