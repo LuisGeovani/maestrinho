@@ -22,11 +22,20 @@ import sys
 from collections import namedtuple
 from pathlib import Path
 
-from inicio import COMANDO, INVENTARIO, marcador, normalizar_sessao, parser_cli, raiz
+from inicio import COMANDO, INVENTARIO, marcador, normalizar_sessao, parser_cli
 
 SKILL = Path(__file__).resolve().parent.parent
 SCRIPTS = SKILL / "scripts"
 BATCH = (SCRIPTS / "maestri_batch.py").as_posix()
+MAGI_LOCK = SCRIPTS / "magi_lock.py"
+MAGI_PEDIDO = SCRIPTS / "magi_pedido.py"
+MAGI_CONTEXTO = {
+    SCRIPTS / "retomar.py": ({"--raiz", "--como", "--sessao"}, {"--delta", "--marcar"}),
+    SCRIPTS / "montar_magi.py": ({"--raiz"}, {"--mostrar", "--aplicar"}),
+}
+sys.path.insert(0, str(SCRIPTS))
+from magi_estado import resolver_raiz
+from magi_lock import _validar_git, mensagem_commit_utf8
 
 MSG = (
     "BLOQUEADO pelo kit do Maestro: {motivo}. Pare. Não procure outra rota. "
@@ -34,6 +43,7 @@ MSG = (
 )
 
 MSG_INICIO = f"Inicie a sessão no Bash ou PowerShell rodando primeiro: {COMANDO}"
+MSG_LOCK_GIT = "git de escrita exige o lock do MAGI. Execute os comandos na ordem, após o sucesso de cada um:"
 DIAGNOSTICO_INICIO = (
     " O portão ainda não registrou o PostToolUse do inventário nesta sessão e neste projeto. "
     "Se o inventário terminou com sucesso, confira o matcher, o formato da resposta e o ID da sessão."
@@ -55,28 +65,43 @@ FILTROS = {"grep", "cut", "sort", "uniq", "select-string", "select-object", "fin
 NEUTROS = {"cd", "pwd", "echo", "printf", "true", "set-location", "write-output", "write-host", "date", "test", "["}
 OPCOES_COM_VALOR = {"-n", "-c", "-m", "-A", "-B", "-C", "-e", "-f", "-d", "-k", "-t",
                     "-Pattern", "-TotalCount", "-Tail", "-First", "-Last", "-Head"}
-GIT_INTEGRACAO = {
-    "add", "branch", "checkout", "cherry-pick", "commit", "diff", "fetch", "log",
-    "merge", "pull", "push", "rebase", "remote", "reset", "restore", "rev-parse",
-    "show", "stash", "status", "switch", "tag", "worktree",
+GIT_ESCRITA = {"add", "commit", "push", "restore", "stash"}
+GIT_INTEGRACAO = GIT_ESCRITA | {
+    "branch", "checkout", "diff", "log", "remote", "rev-parse", "show", "status", "switch",
+    "tag", "worktree",
 }
 GIT_SO_COM_RESUMO = {"diff", "show"}
 GIT_FLAGS_RESUMO = {"--stat", "--shortstat", "--numstat", "--name-only", "--name-status", "--check", "--summary"}
 GIT_FLAGS_GLOBAIS = {"--no-pager", "--paginate", "--literal-pathspecs", "--no-optional-locks"}
 GIT_FLAGS_COM_VALOR = {"-C", "-c", "--git-dir", "--work-tree"}
 GIT_FLAGS_COM_IGUAL = ("--git-dir=", "--work-tree=")
+GIT_CONFIG_SEGURA = {"core.quotepath=true", "core.quotepath=false"}
+AMBIENTE_SEGURO = {"LANG", "LC_ALL", "PYTHONUTF8"}
+AMBIENTE_SESSAO_SENSIVEL = re.compile(
+    r"^(?:GIT_|PYTHON|MAESTR[IO]_|LD_|DYLD_|PATH$|PATHEXT$|HOME$|USERPROFILE$|BASH_ENV$|ENV$|IFS$)",
+    re.I,
+)
 AREAS_ESCRITA_SHELL = ("despachos", "quadro", "contexto")
 SHELLS = ("Bash", "PowerShell")
 FERRAMENTAS_AGY = {"read_file": "Read", "write_file": "Write", "edit_file": "Edit"}
 PATCH_ARQUIVO = re.compile(r"\*\*\* (?:Add File|Delete File|Update File|Move to): (.+)")
 PYTHON = ("python", "python3", "py")
-TOKEN_SHELL = re.compile(r"""
+ESTRUTURA_SHELL = r"""
     (?P<espaco>[^\S\n]+)
     | (?P<comentario>\#[^\n]*)
     | (?P<redir>(?:\d+|\*)?(?:>>?|<<?<?)&?|&>>?)
     | (?P<separador>&&|\|\||[;&|()\n])
-    | (?P<palavra>(?:'[^']*'|"(?:\\.|[^"\\])*"|\\.|[^\s;&|<>()'"\\])+)
-""", re.X)
+    | (?P<palavra>PALAVRA)
+"""
+TOKEN_SHELL = re.compile(ESTRUTURA_SHELL.replace(
+    "PALAVRA", r"""(?:'[^']*'|"(?:\\.|[^"\\])*"|\\.|[^\s;&|<>()'"\\])+""",
+), re.X)
+PS_SIMPLES = r"""'(?:[^']|'')*'"""
+PS_DUPLAS = r'''"(?:`.|[^"`])*"'''
+TOKEN_POWERSHELL = re.compile(ESTRUTURA_SHELL.replace(
+    "PALAVRA", rf"""(?:{PS_SIMPLES}|{PS_DUPLAS}|[^\s;&|<>()'"`])+""",
+), re.X)
+SUBSTITUICAO_SIMPLES = re.compile(r'''"\$\(cat ((?!-)[\w./-]+)\)"''')
 Segmento = namedtuple("Segmento", "args redirecionamentos cwd originais separador")
 LEITORES_PS = {
     "get-content": "get-content", "gc": "get-content", "cat": "get-content", "type": "get-content",
@@ -171,12 +196,12 @@ def escrita_permitida(caminho, cwd):
     return _area_do_claude(p, partes)
 
 
-def escrita_shell_permitida(caminho, cwd):
+def escrita_shell_permitida(caminho, cwd, raiz):
     # Só autorize destinos literais. O shell pode expandir um padrão para vários arquivos.
     if re.search(r"[$`*?\[\]{},~%]", caminho):
         return False
     alvo = _norm(caminho, cwd)
-    base = raiz(cwd) / ".maestri"
+    base = raiz / ".maestri"
     return alvo is not None and any(_dentro(alvo, base / pasta) for pasta in AREAS_ESCRITA_SHELL)
 
 
@@ -187,7 +212,7 @@ def sem_heredoc(cmd, shell):
             texto = match.group()
             inicio = cmd.rfind("\n", 0, match.start()) + 1
             prefixo = cmd[inicio:match.start()]
-            lexemas = list(TOKEN_SHELL.finditer(prefixo))
+            lexemas = list(TOKEN_POWERSHELL.finditer(prefixo))
             if "".join(t.group() for t in lexemas) != prefixo or any(t.lastgroup == "comentario" for t in lexemas):
                 return texto
             return " " if texto.startswith("@'") or "$(" not in texto else texto
@@ -230,20 +255,29 @@ def expandir_variaveis(cmd):
     return re.sub(r"\$(?:\{(\w+)\}|(\w+))", lambda m: valores.get(m.group(1) or m.group(2), m.group(0)), cmd)
 
 
+def _palavra_powershell(texto):
+    if texto.startswith("--message=") and texto[10:11] in {"'", '"'}:
+        return "--message=" + _palavra_powershell(texto[10:])
+    if re.fullmatch(PS_SIMPLES, texto):
+        return texto[1:-1].replace("''", "'")
+    if re.fullmatch(PS_DUPLAS, texto):
+        return texto[1:-1].replace('`"', '"')
+    return texto
+
+
 def segmentos(cmd, cwd, shell):
     """Separa comandos literais e acompanha a pasta para os próximos segmentos."""
     # Preserva a distinção entre operadores e palavras entre aspas.
-    if shell == "PowerShell":
-        cmd = re.sub(r"\\(?=[\w .:\-])", "/", cmd)
+    lexer = TOKEN_POWERSHELL if shell == "PowerShell" else TOKEN_SHELL
     saida, args, originais, redirecionamentos, pastas = [], [], [], [], []
     operador, pos = None, 0
-    for token in TOKEN_SHELL.finditer(cmd + "\n"):
+    for token in lexer.finditer(cmd + "\n"):
         if token.start() != pos:
             return None
         pos = token.end()
         tipo, texto = token.lastgroup, token.group()
         if tipo == "palavra":
-            palavra = shlex.split(texto)[0]
+            palavra = _palavra_powershell(texto) if shell == "PowerShell" else shlex.split(texto)[0]
             if operador is None:
                 args.append(palavra)
                 originais.append(texto)
@@ -438,7 +472,228 @@ def checkout_de_branch(globais, args, cwd):
     return resultado.returncode == 0
 
 
-def checar_segmento(seg, cwd, pendente=False, tem_grafo=False, *, leitura_ps=None):
+def git_literais(originais, argc, shell):
+    # A transação precisa executar o mesmo argv que foi conferido pelo hook.
+    simples = PS_SIMPLES if shell == "PowerShell" else r"""'[^']*'"""
+    duplas = r'''"(?:`"|[^"$`\r\n])*"''' if shell == "PowerShell" else r'''"(?:[^"\\$`\r\n]|\\[^\\$`\r\n])*"'''
+    nu = r'''[^'"$`~*?\[\]{}%@#\s]+''' if shell == "PowerShell" else r'''[^'"\\$`~*?\[\]{}%@#\s]+'''
+    if shell == "Bash":
+        literal = rf"(?:{simples}|{duplas}|{nu}|\\['\" ])+"
+    else:
+        literal = rf"(?:(?:--message=)?(?:{simples}|{duplas})|{nu})"
+    return len(originais) == argc and all(re.fullmatch(literal, token) for token in originais)
+
+
+def git_integracao(args, cwd):
+    pos = git_subcomando(args)
+    globais = iter(args[:pos])
+    for opcao in globais:
+        if opcao in GIT_FLAGS_COM_VALOR:
+            valor = next(globais, "")
+            if opcao == "-c" and valor.casefold() not in GIT_CONFIG_SEGURA:
+                return "git -c fora da lista de configurações de leitura permitidas"
+    sub = args[pos] if pos < len(args) else ""
+    subargs = args[pos + 1:]
+    if sub not in GIT_INTEGRACAO or any(a.startswith("--output") for a in subargs):
+        return "git fora dos comandos de integração ou com saída em arquivo"
+    if sub == "checkout" and not checkout_de_branch(args[:pos], subargs, cwd):
+        return "git checkout fora da troca para uma branch local confirmada"
+    if sub == "switch" and (len(subargs) != 1 or subargs[0].startswith("-")):
+        return "git switch exige somente o nome da branch"
+    if sub in GIT_SO_COM_RESUMO and not (set(subargs) & GIT_FLAGS_RESUMO):
+        return f"git {sub} sem --stat/--name-only (ler o diff é revisão, trabalho de outra família)"
+    if sub == "log" and {"-p", "--patch"} & set(subargs):
+        return "git log -p (ler diff)"
+    if sub in {"branch", "tag"}:
+        listagem = subargs[:1] in (["--list"], ["-l"]) and all(not a.startswith("-") for a in subargs[1:])
+        flags_branch = {"-a", "-r", "-v", "-vv", "--show-current"} if sub == "branch" else set()
+        if not listagem and not set(subargs) <= flags_branch:
+            return f"git {sub} fora do modo de consulta"
+    if sub == "remote" and subargs not in ([], ["-v"], ["--verbose"]):
+        if subargs[:1] not in (["show"], ["get-url"]):
+            return "git remote fora do modo de consulta"
+    if sub == "worktree" and (subargs[:1] != ["list"] or not set(subargs[1:]) <= {"--porcelain", "-v", "--verbose", "-z"}):
+        return "git worktree fora do modo de consulta"
+    return None
+
+
+def git_validar_escrita(raiz, comando, caminhos, mensagem_utf8=None):
+    motivo = git_integracao(comando[1:], raiz)
+    if motivo:
+        raise ValueError(motivo)
+    _validar_git(raiz, [comando], caminhos)
+    if mensagem_commit_utf8([comando], mensagem_utf8) is not None:
+        return
+    if comando[1] == "commit":
+        mensagem = False
+        args = iter(comando[2:])
+        for arg in args:
+            if arg in ("-m", "--message", "-F", "--file"):
+                valor = next(args)
+            elif arg.startswith(("--message=", "--file=")):
+                arg, valor = arg.split("=", 1)
+            else:
+                continue
+            mensagem = True
+            if arg in ("-F", "--file") and (valor == "-" or not leitura_permitida(valor, raiz)):
+                raise ValueError("arquivo de mensagem de commit fora das áreas de leitura")
+        if not mensagem:
+            raise ValueError("git commit exige uma mensagem explícita")
+
+
+def validar_magi_lock(args, cwd, raiz):
+    if args in (["--help"], ["-h"], ["run", "--help"], ["run", "-h"]):
+        return
+    if args[:1] == ["--raiz"]:
+        if len(args) < 2 or Path(cwd, args[1]).resolve() != raiz:
+            raise ValueError("magi_lock.py exige a raiz deste projeto")
+        args = args[2:]
+    elif resolver_raiz(cwd=cwd) != raiz:
+        raise ValueError("magi_lock.py exige a raiz deste projeto")
+    if args[:1] != ["run"] or "--" not in args:
+        raise ValueError("use magi_lock.py run --recurso git --dono NOME -- git ...")
+    separador = args.index("--")
+    opcoes, comando = args[1:separador], args[separador + 1:]
+    if len(opcoes) % 2:
+        raise ValueError("opções incompletas de magi_lock.py")
+    valores, caminhos = {}, []
+    for opcao, valor in zip(opcoes[::2], opcoes[1::2]):
+        if not valor or valor.startswith("-"):
+            raise ValueError(f"valor inválido para {opcao}")
+        if opcao == "--caminho":
+            caminhos.append(valor)
+        elif opcao in ("--recurso", "--dono", "--head", "--index", "--mensagem-utf8") and opcao not in valores:
+            valores[opcao] = valor
+        else:
+            raise ValueError(f"opção inválida ou repetida de magi_lock.py: {opcao}")
+    if valores.get("--recurso") != "git" or not valores.get("--dono", "").strip():
+        raise ValueError("magi_lock.py exige --recurso git e --dono NOME")
+    git_validar_escrita(raiz, comando, caminhos, valores.get("--mensagem-utf8"))
+
+
+def mensagem_para_transporte(opcoes):
+    mensagens, restantes = [], []
+    args = iter(opcoes)
+    for arg in args:
+        if arg in ("-qm", "-m", "--message"):
+            if arg == "-qm":
+                restantes.append("-q")
+            mensagens.append(next(args))
+        elif arg.startswith("--message="):
+            mensagens.append(arg.split("=", 1)[1])
+        else:
+            restantes.append(arg)
+    return restantes, "\n\n".join(m.rstrip("\n") for m in mensagens).encode("utf-8").hex() if mensagens else None
+
+
+def sugerir_git(args, cwd, raiz, caminhos_anteriores):
+    sub, *opcoes = args
+    caminhos = []
+    mensagem_utf8 = None
+    pasta = Path(cwd).resolve()
+    if not _dentro(pasta, raiz):
+        pasta = raiz
+    if sub in ("add", "restore", "stash"):
+        if "--" in opcoes:
+            separador = opcoes.index("--")
+        elif sub == "add" and all(not a.startswith("-") for a in opcoes):
+            separador = 0
+            opcoes = ["--", *opcoes]
+        else:
+            raise ValueError(f"git {sub} exige caminhos explícitos após --")
+        for nome in opcoes[separador + 1:]:
+            # Preserve the final component for a tracked symlink, but never a parent alias.
+            alvo = pasta / nome
+            if re.search(r"[*?\[\]]", nome) or ".." in alvo.parts or alvo.parent.resolve() != alvo.parent:
+                raise ValueError(f"caminho Git precisa ser literal e sem alias: {nome}")
+            caminhos.append(alvo.relative_to(raiz).as_posix())
+        opcoes = opcoes[:separador] + ["--", *caminhos]
+    elif sub == "commit":
+        if opcoes[:1] == ["-qm"]:
+            opcoes = ["-q", "-m", *opcoes[1:]]
+        saida = subprocess.run(
+            ["git", "diff", "--cached", "--no-renames", "--name-only", "-z"], cwd=raiz,
+            capture_output=True, timeout=5, check=True,
+        ).stdout
+        caminhos = list(dict.fromkeys([*(os.fsdecode(p) for p in saida.split(b"\0") if p),
+                                       *caminhos_anteriores]))
+        git_validar_escrita(raiz, ["git", sub, *opcoes], caminhos)
+        opcoes, mensagem_utf8 = mensagem_para_transporte(opcoes)
+    comando = ["git", sub, *opcoes]
+    git_validar_escrita(raiz, comando, caminhos, mensagem_utf8)
+    if sub == "add":
+        caminhos_anteriores.extend(caminhos)
+    dono = os.environ.get("MAESTRO_NOME") or os.environ.get("MAESTRI_TERMINAL_ID") or "Maestro"
+    argv = ["python", MAGI_LOCK.as_posix(), "--raiz", raiz.as_posix(), "run", "--recurso", "git", "--dono", dono]
+    for caminho in caminhos:
+        argv.extend(["--caminho", caminho])
+    if mensagem_utf8 is not None:
+        argv.extend(["--mensagem-utf8", mensagem_utf8])
+    argv.extend(["--", *comando])
+    if any(re.search(r"['$`\r\n]", item) for item in argv):
+        raise ValueError("a sugestão exige argumentos literais sem apóstrofo, cifrão ou crase")
+    # Single quotes preserve literal arguments in both Bash and PowerShell.
+    return " ".join(item if re.fullmatch(r"[\w./:=+-]+", item) else f"'{item}'" for item in argv)
+
+
+def validar_magi_contexto(script, args, cwd, raiz):
+    com_valor, flags = MAGI_CONTEXTO[script]
+    argumentos = iter(args)
+    for arg in argumentos:
+        if arg in flags or arg in ("-h", "--help"):
+            continue
+        opcao, igual, valor = arg.partition("=")
+        if opcao not in com_valor:
+            raise ValueError(f"opção fora do contrato de {script.name}: {arg}")
+        valor = valor if igual else next(argumentos, "")
+        if not valor or valor.startswith("-"):
+            raise ValueError(f"valor inválido para {opcao}")
+        if opcao == "--raiz" and Path(cwd, valor).resolve() != raiz:
+            raise ValueError(f"{script.name} exige a raiz deste projeto")
+
+
+def validar_magi_pedido(args, cwd, raiz):
+    if args[:1] == ["--raiz"]:
+        if len(args) < 2 or Path(cwd, args[1]).resolve() != raiz:
+            raise ValueError("magi_pedido.py exige a raiz deste projeto")
+        args = args[2:]
+    elif resolver_raiz(cwd=cwd) != raiz:
+        raise ValueError("magi_pedido.py exige a raiz deste projeto")
+    if not _dentro((raiz / ".maestri" / "quadro").resolve(), raiz):
+        raise ValueError("o diário do MAGI precisa ficar dentro deste projeto")
+    if args in (["--help"], ["-h"]):
+        return
+    parametros = {
+        "assumir": (), "estado": (), "oferecer": ("--para",), "aceitar": ("--geracao",),
+        "cancelar": ("--geracao",), "voto": ("--versao", "--mocao", "--voto"),
+    }
+    if len(args) < 2 or args[0] not in parametros or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}", args[1]):
+        raise ValueError("magi_pedido.py exige um subcomando e um ID válidos")
+    sub, _, *opcoes = args
+    vistos = {}
+    argumentos = iter(opcoes)
+    for opcao in argumentos:
+        if sub == "voto" and opcao == "--irreversivel" and opcao not in vistos:
+            vistos[opcao] = [True]
+            continue
+        if opcao not in parametros[sub] or (opcao in vistos and opcao != "--voto"):
+            raise ValueError(f"opção inválida ou repetida de magi_pedido.py: {opcao}")
+        valor = next(argumentos, "")
+        if not valor.strip() or valor.startswith("-"):
+            raise ValueError(f"valor inválido para {opcao}")
+        if opcao in ("--geracao", "--versao") and not re.fullmatch(r"[1-9][0-9]*", valor):
+            raise ValueError(f"{opcao} exige um inteiro positivo")
+        if opcao == "--voto":
+            nome, igual, escolha = valor.partition("=")
+            if not igual or not nome.strip() or escolha not in ("aprovar", "rejeitar", "ausente"):
+                raise ValueError("--voto exige NAME=aprovar|rejeitar|ausente")
+        vistos.setdefault(opcao, []).append(valor)
+    if not set(parametros[sub]) <= vistos.keys() or len(vistos.get("--voto", [])) > 3:
+        raise ValueError("opções obrigatórias ausentes ou mais de três votos")
+
+
+def checar_segmento(seg, cwd, raiz, pendente=False, tem_grafo=False, *,
+                    leitura_ps=None, originais=(), sugestoes=None, caminhos_anteriores=None, shell="Bash"):
     """Devolve None se liberado, ou o motivo do bloqueio."""
     seg = sem_prefixos(seg)
     if not seg:
@@ -460,22 +715,41 @@ def checar_segmento(seg, cwd, pendente=False, tem_grafo=False, *, leitura_ps=Non
     if prog == "graphify" and args and args[0] in {"query", "path", "explain"}:
         return None
     if prog == "git":
+        if motivo := git_integracao(args, cwd):
+            return motivo
         pos = git_subcomando(args)
-        sub = args[pos] if pos < len(args) else ""
-        subargs = args[pos + 1:]
-        if sub not in GIT_INTEGRACAO or any(a.startswith("--output") for a in subargs):
-            return "git fora dos comandos de integração ou com saída em arquivo"
-        if sub == "checkout" and not checkout_de_branch(args[:pos], subargs, cwd):
-            return "git checkout fora da troca para uma branch local confirmada"
-        if sub in GIT_SO_COM_RESUMO and not (set(subargs) & GIT_FLAGS_RESUMO):
-            return f"git {sub} sem --stat/--name-only (ler o diff é revisão, trabalho de outra família)"
-        if sub == "log" and {"-p", "--patch"} & set(subargs):
-            return "git log -p (ler diff)"
+        sub = args[pos]
+        if sub in GIT_ESCRITA and not (sub == "stash" and args[pos + 1:pos + 2] in (["list"], ["show"])):
+            if pos or not git_literais(originais, len(seg), shell) or resolver_raiz(cwd=cwd) != raiz:
+                return "git de escrita exige argumentos literais e a raiz deste projeto, sem opções globais"
+            try:
+                comando = sugerir_git(args, cwd, raiz, caminhos_anteriores)
+            except (ValueError, OSError, subprocess.SubprocessError) as exc:
+                return f"git de escrita fora do contrato do lock: {exc}"
+            sugestoes.append(comando)
         return None
     if prog in PYTHON:
+        arquivo = script_python(args)
+        sp = _norm(arquivo, cwd)
+        if sp in (MAGI_LOCK, MAGI_PEDIDO) or sp in MAGI_CONTEXTO:
+            literal = re.sub(r"^/([a-zA-Z])/", r"\1:/", arquivo) if os.name == "nt" else arquivo
+            if not git_literais(originais, len(seg), shell) or Path(cwd, literal).resolve() != sp:
+                return "scripts MAGI exigem argumentos literais"
+            argumentos = args[args.index(arquivo) + 1:]
+            try:
+                if sp == MAGI_LOCK:
+                    validar_magi_lock(argumentos, cwd, raiz)
+                elif sp == MAGI_PEDIDO:
+                    validar_magi_pedido(argumentos, cwd, raiz)
+                else:
+                    validar_magi_contexto(sp, argumentos, cwd, raiz)
+            except (ValueError, OSError) as exc:
+                return str(exc)
+            return None
+        if sp is not None and sp.name.casefold() in {p.name for p in (*MAGI_CONTEXTO, MAGI_LOCK, MAGI_PEDIDO)}:
+            return "script MAGI fora do caminho autorizado da skill"
         if {"-c", "-m"} & set(args):
             return "python -c/-m (código solto)"
-        sp = _norm(script_python(args), cwd)
         if pendente and sp == SCRIPTS / "maestri_batch.py":
             return MSG_INICIO
         ok = sp is not None and sp.suffix == ".py" and _dentro(sp, SKILL)
@@ -486,7 +760,7 @@ def checar_segmento(seg, cwd, pendente=False, tem_grafo=False, *, leitura_ps=Non
         alvos = [a for a in args if not a.startswith("-")]
         if pendente and any(alvo_despacho(a, cwd) for a in alvos):
             return MSG_INICIO
-        return None if alvos and all(escrita_shell_permitida(a, cwd) for a in alvos) else "mkdir fora das áreas de coordenação"
+        return None if alvos and all(escrita_shell_permitida(a, cwd, raiz) for a in alvos) else "mkdir fora das áreas de coordenação"
     if leitura_ps is not None or prog in LEITORES or prog in FILTROS:
         alvos = leitura_ps if leitura_ps is not None else _arquivos_lidos(prog, args)
         if alvos is None:
@@ -503,25 +777,65 @@ def checar_segmento(seg, cwd, pendente=False, tem_grafo=False, *, leitura_ps=Non
     return f"comando de trabalho '{prog}'"
 
 
-def checar_comando(cmd, cwd, shell="Bash", pendente=False, tem_grafo=False):
-    cmd = preparar_comando(cmd, shell)
+def substituicoes_reconhecidas(cmd, shell):
+    if shell == "Bash" and re.search(r"\\\r?\n", cmd):
+        return False
+    lexer = TOKEN_POWERSHELL if shell == "PowerShell" else TOKEN_SHELL
+    for token in lexer.finditer(cmd):
+        texto = token.group()
+        if token.lastgroup == "separador" and texto == "(" and token.start() and cmd[token.start() - 1] == "$":
+            return False
+        if token.lastgroup != "palavra" or ("$(" not in texto and "`" not in texto):
+            continue
+        if re.fullmatch(PS_SIMPLES if shell == "PowerShell" else r"'[^']*'", texto):
+            continue
+        if shell == "Bash" and SUBSTITUICAO_SIMPLES.fullmatch(texto):
+            continue
+        if shell == "PowerShell" and re.fullmatch(r'''"(?:`"|[^"$`])*"''', texto):
+            continue
+        return False
+    return True
+
+
+def ambiente_permitido(originais, args, shell):
+    prefixos = originais[:len(originais) - len(args)]
+    protegido = bool(args) and programa(args[0]) in ("git", "maestri", *PYTHON)
+    for prefixo in prefixos:
+        nome, igual, valor = prefixo.partition("=")
+        if not igual or not re.fullmatch(r"[A-Za-z_]\w*", nome):
+            continue
+        if not protegido and not AMBIENTE_SESSAO_SENSIVEL.match(nome):
+            continue
+        if shell != "Bash" or nome not in AMBIENTE_SEGURO:
+            return False
+        valores = {"0", "1"} if nome == "PYTHONUTF8" else {"C", "C.UTF-8", "en_US.UTF-8", "pt_BR.UTF-8"}
+        if valor not in valores:
+            return False
+    return True
+
+
+def checar_comando(cmd, cwd, raiz, shell="Bash", pendente=False, tem_grafo=False):
+    cmd = sem_heredoc(cmd, shell)
     if cmd is None:
         return "heredoc que não consegui analisar com segurança"
-    internos = re.findall(r"\$\(([^()]*)\)", cmd)
-    if shell == "Bash":
-        internos += re.findall(r"`([^`]*)`", cmd)
-    for interno in internos:
-        if interno.strip():
-            motivo = checar_comando(interno, cwd, shell, pendente, tem_grafo)
-            if motivo:
-                return motivo
-    partes = segmentos(cmd, cwd, shell)
+    expandido = expandir_variaveis(cmd) if shell == "Bash" else cmd
+    houve_expansao = expandido != cmd
+    if not all(substituicoes_reconhecidas(texto, shell) for texto in (cmd, expandido)):
+        return "substituição de comando fora do formato de leitura literal"
+    partes = segmentos(expandido, cwd, shell)
     if partes is None:
         return "comando que não consegui analisar (aspas ou redirecionamento)"
     variaveis = {"home": Path.home().as_posix()}
     sequencia_simples = all(s.separador in {";", "\n", "|"} for s in partes)
     anterior = None
+    sugestoes, caminhos_anteriores = [], []
     for args, redirecionamentos, pasta, originais, separador in partes:
+        if not ambiente_permitido(originais, args, shell):
+            return "prefixo de ambiente fora da lista permitida"
+        for original in [*originais, *(redir[2] for redir in redirecionamentos)]:
+            if leitura := SUBSTITUICAO_SIMPLES.fullmatch(original):
+                if not leitura_permitida(leitura[1], pasta):
+                    return "substituição de leitura fora dos arquivos de coordenação"
         for operador, alvo, original in redirecionamentos:
             if ">" not in operador:
                 continue
@@ -532,7 +846,7 @@ def checar_comando(cmd, cwd, shell="Bash", pendente=False, tem_grafo=False):
             )
             if pendente and not livre and alvo_despacho(alvo, pasta):
                 return MSG_INICIO
-            if not livre and not escrita_shell_permitida(alvo, pasta):
+            if not livre and not escrita_shell_permitida(alvo, pasta, raiz):
                 return f"redirecionamento para arquivo do projeto ({alvo})"
         leitura_ps = None
         if shell == "PowerShell" and originais:
@@ -562,10 +876,14 @@ def checar_comando(cmd, cwd, shell="Bash", pendente=False, tem_grafo=False):
                 if referencias & (variaveis.keys() - {"home"}):
                     return "variável local fora de um caminho de leitura"
                 variaveis = {"home": Path.home().as_posix()}
-        motivo = checar_segmento(args, pasta, pendente, tem_grafo, leitura_ps=leitura_ps)
+        motivo = checar_segmento(args, pasta, raiz, pendente, tem_grafo, leitura_ps=leitura_ps,
+                                 originais=() if houve_expansao else originais, sugestoes=sugestoes,
+                                 caminhos_anteriores=caminhos_anteriores, shell=shell)
         if motivo:
             return motivo
         anterior = separador
+    if sugestoes:
+        return MSG_LOCK_GIT + "\n" + "\n".join(sugestoes) + "\n"
     return None
 
 
@@ -584,11 +902,16 @@ def alvo_busca(nome, entrada, cwd):
     return _norm(prefixo + separador or ".", pasta)
 
 
-def decidir(chamada, pendente=False):
+def decidir(chamada, pendente=False, *, raiz=None):
     nome = chamada.get("tool_name", "")
     entrada = chamada.get("tool_input") or {}
     cwd = chamada.get("cwd") or os.getcwd()
-    tem_grafo = (raiz(cwd) / "graphify-out").is_dir()
+    if raiz is None:
+        try:
+            raiz = resolver_raiz(cwd=cwd)
+        except (ValueError, OSError) as exc:
+            return str(exc)
+    tem_grafo = (raiz / "graphify-out").is_dir()
     if nome in {"Grep", "Glob"}:
         if leitura_permitida(alvo_busca(nome, entrada, cwd), cwd):
             return None
@@ -607,7 +930,7 @@ def decidir(chamada, pendente=False):
             return MSG_INICIO
         return None if escrita_permitida(alvo, cwd) else f"edição de arquivo do projeto ({alvo})"
     if nome in SHELLS:
-        return checar_comando(entrada.get("command", ""), cwd, nome, pendente, tem_grafo)
+        return checar_comando(entrada.get("command", ""), cwd, raiz, nome, pendente, tem_grafo)
     return None
 
 
@@ -618,7 +941,7 @@ CASOS = [
     ("Bash", 'maestri ask "Prisma" "texto com \\"aspas\\" e C:\\Users\\x"', True),
     ("Bash", "git status --short && git diff --stat", True),
     ("Bash", "git diff src/app.ts", False),
-    ("Bash", 'git commit -qm "feat: x"', True),
+    ("Bash", 'git commit -qm "feat: x"', False),
     ("Bash", "git log --oneline -5", True),
     ("Bash", "git log -p -3", False),
     ("Bash", f'python "{SCRIPTS / "maestri_batch.py"}" - <<\'EOF\'\n### Prisma | T1\nrode npm run build; sed -i x\nEOF', True),
@@ -718,7 +1041,7 @@ def normalizar_ferramenta(chamada, cli, cwd):
     return {**chamada, "tool_name": nome, "tool_input": entrada, "cwd": cwd}
 
 
-def decidir_patch(chamada, pendente):
+def decidir_patch(chamada, pendente, raiz):
     comando = chamada["tool_input"].get("command")
     linhas = comando.strip().splitlines() if isinstance(comando, str) else []
     invalido = "formato de apply_patch não reconhecido"
@@ -734,7 +1057,7 @@ def decidir_patch(chamada, pendente):
         return invalido
     for alvo in alvos:
         escrita = {**chamada, "tool_name": "Write", "tool_input": {"file_path": alvo}}
-        if motivo := decidir(escrita, pendente):
+        if motivo := decidir(escrita, pendente, raiz=raiz):
             return motivo
     return None
 
@@ -802,7 +1125,11 @@ def main():
     if ferramenta is None:
         return responder(args.cli, None if pos else "Payload de ferramenta inválido.", pos=pos)
     cwd_ferramenta = ferramenta.get("cwd") or cwd
-    estado = marcador(chamada, raiz(cwd_ferramenta))
+    try:
+        raiz = resolver_raiz(cwd=cwd_ferramenta)
+    except (ValueError, OSError) as exc:
+        return responder(args.cli, None if pos else MSG.format(motivo=str(exc)), pos=pos)
+    estado = marcador(chamada, raiz)
     entrada = ferramenta.get("tool_input") or {}
     nome = ferramenta.get("tool_name", "")
     if pos:
@@ -820,17 +1147,22 @@ def main():
     # Presets antigos chamam este script sem instalar o PostToolUse.
     pendente = args.portao and estado is not None and not estado.is_file()
     if args.cli == "codex" and nome == "apply_patch":
-        motivo = decidir_patch(ferramenta, pendente)
+        motivo = decidir_patch(ferramenta, pendente, raiz)
     elif args.cli == "agy" and nome == "manage_task" and entrada.get("Action") in ("list", "status"):
         motivo = None
     elif (args.cli != "claude" and nome not in (*SHELLS, "Read", "Write", "Edit",
                                                "ask_question", "request_user_input", "update_plan")):
         motivo = f"ferramenta fora do trabalho de coordenação ({nome})"
     else:
-        motivo = decidir(ferramenta, pendente=pendente)
+        try:
+            motivo = decidir(ferramenta, pendente=pendente, raiz=raiz)
+        except (ValueError, OSError) as exc:
+            motivo = str(exc)
     if motivo:
         if motivo == MSG_INICIO:
             motivo += DIAGNOSTICO_INICIO
+        elif motivo.startswith(MSG_LOCK_GIT):
+            motivo = "BLOQUEADO pelo kit do Maestro: " + motivo
         else:
             motivo = MSG.format(motivo=motivo)
     return responder(args.cli, motivo)

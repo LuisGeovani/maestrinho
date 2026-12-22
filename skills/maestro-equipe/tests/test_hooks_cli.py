@@ -1,5 +1,6 @@
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -13,6 +14,8 @@ KIT = SKILL / "maestro"
 CLIS = ("claude", "codex", "agy")
 INVENTARIO = f'python "{(SKILL / "scripts" / "inventario.py").as_posix()}"'
 BATCH = (SKILL / "scripts" / "maestri_batch.py").as_posix()
+MAGI_LOCK = f'python "{(SKILL / "scripts" / "magi_lock.py").as_posix()}"'
+MAGI_PEDIDO = f'python "{(SKILL / "scripts" / "magi_pedido.py").as_posix()}"'
 
 
 def payload(cli, cwd, evento, nome=None, entrada=None, **extras):
@@ -80,7 +83,7 @@ class TestHooksCli(unittest.TestCase):
             ("git checkout --pathspec-from-file=arquivos.txt", False),
             ("git --no-pager checkout -- src/x.py", False),
             ("git switch branch", True),
-            ("git restore --source=HEAD --worktree -- src/x.py", True),
+            ("git restore --source=HEAD --worktree -- src/x.py", False),
             ("git --no-pager status", True),
             ("git -c core.quotepath=false diff --stat", True),
             ("git --no-pager diff src/x", False),
@@ -115,6 +118,7 @@ class TestHooksCli(unittest.TestCase):
             "echo texto >> src/app.py",
             "echo texto >> .maestri/relatorios/fora.md",
             "git diff --stat --output=src/app.py",
+            "git add src/app.py && git commit -m integracao",
             "Copy-Item -LiteralPath AGENTS.md -Destination src/app.py",
             "Move-Item -LiteralPath AGENTS.md -Destination src/app.py",
             "Set-Content -LiteralPath src/app.py -Value texto",
@@ -127,7 +131,6 @@ class TestHooksCli(unittest.TestCase):
             "echo texto > .maestri/despachos/teste.md",
             "echo texto >> .maestri/quadro/teste.md",
             "echo texto > .maestri/contexto/teste.md",
-            "git add src/app.py && git commit -m integracao",
             INVENTARIO,
             "maestri ask Produtor mensagem",
             "sed -n '1,10p' AGENTS.md",
@@ -150,6 +153,257 @@ class TestHooksCli(unittest.TestCase):
                         if comando in proibidos:
                             motivo = json.loads(retorno.stdout)["reason"] if cli == "agy" else retorno.stderr
                             self.assertIn("Pare. Não procure outra rota. Despache", motivo)
+
+    def test_magi_scripts_por_caminho_e_argumentos(self):
+        comandos = {
+            "retomar.py": "--delta",
+            "montar_magi.py": "--mostrar",
+            "magi_lock.py": "--help",
+        }
+        with tempfile.TemporaryDirectory() as pasta:
+            cwd = Path(pasta)
+            for nome, argumentos in comandos.items():
+                fora = cwd / nome
+                fora.write_text("", encoding="utf-8")
+                for shell_nome in ("Bash", "PowerShell"):
+                    for caminho, permitir in ((SKILL / "scripts" / nome, True), (fora, False)):
+                        with self.subTest(shell=shell_nome, caminho=caminho):
+                            cmd = f'python "{caminho.as_posix()}" {argumentos}'
+                            r = self.hook("claude", cwd, "PreToolUse", shell_nome, {"command": cmd})
+                            self.assert_decisao(r, "claude", permitir)
+
+    def test_git_lock_valida_escrita_e_recusa_outros_payloads(self):
+        with tempfile.TemporaryDirectory() as pasta, patch.dict(os.environ, {"MAESTRO_PROJETO": ""}):
+            cwd = Path(pasta)
+            prefixo = f"{MAGI_LOCK} run --recurso git --dono Maestro"
+            casos = (
+                (f"{prefixo} --caminho src/app.py -- git add -- src/app.py", True),
+                (f"{prefixo} --caminho src/app.py -- git restore --staged -- src/app.py", True),
+                (f"{prefixo} --caminho src/app.py -- git stash push -- src/app.py", True),
+                (f"{prefixo} -- git commit -m integracao", True),
+                (f"{prefixo} -- git push origin main", True),
+                (f"{prefixo} -- git push --force", False),
+                (f"{prefixo} -- git reset --hard", False),
+                (f"{prefixo} -- git add -A", False),
+                (f"{prefixo} -- git add -- src/app.py", False),
+                (f"{prefixo} --caminho src/app.py -- git add -- src/outro.py", False),
+                (f"{prefixo} -- echo ok", False),
+                (f"{MAGI_LOCK} _child", False),
+                (f"{MAGI_LOCK} _supervisor", False),
+                ("git reset --hard", False),
+                ("git add -A", False),
+                ("git status --short", True),
+            )
+            for shell_nome in ("Bash", "PowerShell"):
+                for cmd, permitir in casos:
+                    with self.subTest(shell=shell_nome, comando=cmd):
+                        r = self.hook("claude", cwd, "PreToolUse", shell_nome, {"command": cmd})
+                        self.assert_decisao(r, "claude", permitir)
+                for cmd, sub in (
+                    ("git add src/app.py", "add"),
+                    ("git restore --staged -- src/app.py", "restore"),
+                    ("git stash push -- src/app.py", "stash"),
+                    ("git push origin main", "push"),
+                ):
+                    with self.subTest(shell=shell_nome, comando=cmd):
+                        r = self.hook("claude", cwd, "PreToolUse", shell_nome, {"command": cmd})
+                        self.assert_decisao(r, "claude", False)
+                        sugestoes = [linha for linha in r.stderr.splitlines() if linha.startswith("python ")]
+                        self.assertEqual(len(sugestoes), 1, r.stderr)
+                        self.assertIn(f"-- git {sub} ", sugestoes[0])
+                        r = self.hook("claude", cwd, "PreToolUse", shell_nome, {"command": sugestoes[0]})
+                        self.assert_decisao(r, "claude", True)
+
+    def test_git_add_e_commit_reais_pela_sugestao_em_raiz_acentuada(self):
+        shell_exe = (shutil.which("pwsh") or shutil.which("powershell")) if os.name == "nt" else shutil.which("bash")
+        self.assertIsNotNone(shell_exe)
+        shell_nome = "PowerShell" if os.name == "nt" else "Bash"
+        shell_args = ["-NoProfile", "-Command"] if os.name == "nt" else ["-c"]
+        identidade = {f"GIT_{papel}_{campo}": valor for papel in ("AUTHOR", "COMMITTER")
+                      for campo, valor in (("NAME", "Maestro"), ("EMAIL", "maestro@example.invalid"))}
+        with tempfile.TemporaryDirectory() as pasta, patch.dict(os.environ, {
+            "MAESTRO_PROJETO": "", "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1",
+            **identidade,
+        }):
+            cwd = Path(pasta) / "Integração de teste"
+            cwd.mkdir()
+            arquivo = cwd / "edição local.txt"
+            arquivo.write_text("integração\n", encoding="utf-8")
+            subprocess.run(["git", "init", "-q"], cwd=cwd, check=True, capture_output=True)
+            direta = 'git add "edição local.txt" && git commit -qm "Integração conferida"'
+            for sintaxe in ("Bash", "PowerShell"):
+                r = self.hook("claude", cwd, "PreToolUse", sintaxe, {"command": direta})
+                self.assert_decisao(r, "claude", False)
+                sugestoes = [linha for linha in r.stderr.splitlines() if linha.startswith("python ")]
+                self.assertEqual(len(sugestoes), 2, r.stderr)
+                for sugestao in sugestoes:
+                    aprovado = self.hook("claude", cwd, "PreToolUse", sintaxe, {"command": sugestao})
+                    self.assert_decisao(aprovado, "claude", True)
+            for sugestao in sugestoes:
+                r = subprocess.run([shell_exe, *shell_args, sugestao], cwd=cwd, capture_output=True, timeout=30)
+                self.assertEqual(r.returncode, 0, r.stderr.decode("utf-8", errors="replace"))
+            commit = subprocess.check_output(["git", "log", "-1", "--format=%s"], cwd=cwd, encoding="utf-8").strip()
+            estado = subprocess.check_output(
+                ["git", "status", "--short", "--", arquivo.name], cwd=cwd, encoding="utf-8",
+            )
+            self.assertEqual(commit, "Integração conferida")
+            self.assertEqual(estado, "")
+            self.assertTrue((cwd / ".maestri" / "quadro" / "locks" / "git.lock").is_file())
+            print(f'Git lock ({shell_nome}, {cwd.name}): git log -1 --format=%s → {commit}; '
+                  f'git status --short -- "{arquivo.name}" → {estado!r}; git.lock exists')
+
+    def test_onze_formas_sensiveis_e_remoto_direto_sao_recusados(self):
+        # The hook only classifies these commands. The payload values are inert fixtures.
+        casos = [
+            ("Bash", "git -c core.fsmonitor=fixture status"),
+            ("PowerShell", "git -c core.fsmonitor=fixture status"),
+            ("Bash", "git --paginate -c core.pager=fixture status"),
+            ("PowerShell", "git -c core.hooksPath=.maestri status"),
+            ("Bash", "git -c alias.status=fixture status"),
+            ("Bash", 'echo "$( (echo fixture) )"'),
+            ("PowerShell", 'echo "$( (echo fixture) )"'),
+            ("Bash", 'maestri list "$( (echo fixture) )"'),
+            ("Bash", "GIT_CONFIG_COUNT=1 git status"),
+            ("Bash", "GIT_EXEC_PATH=fixture git status"),
+            ("Bash", "GIT_DIR=fixture git status"),
+            ("PowerShell", f'{MAGI_LOCK} run --recurso git --dono Maestro -- git push ext::fixture main'),
+        ]
+        with tempfile.TemporaryDirectory() as pasta, patch.dict(os.environ, {"MAESTRO_PROJETO": ""}):
+            for nome, cmd in casos:
+                with self.subTest(shell=nome, comando=cmd):
+                    self.assert_decisao(self.hook("claude", pasta, "PreToolUse", nome, {"command": cmd}), "claude", False)
+        print(f"Revisão adversarial: {len(casos)}/{len(casos)} recusas (classificação sem execução).")
+
+    def test_substituicao_ambiente_e_remoto_em_formas_adicionais(self):
+        with tempfile.TemporaryDirectory() as pasta, patch.dict(os.environ, {"MAESTRO_PROJETO": ""}):
+            casos = (
+                ("Bash", "echo `echo fixture`", False),
+                ("Bash", 'maestri list "$(' + '(echo fixture))"', False),
+                ("PowerShell", 'echo "$(' + '(echo fixture))"', False),
+                ("Bash", r"echo '$('", True),
+                ("PowerShell", r"echo '`$('", True),
+                ("Bash", f"PYTHONPATH=fixture {INVENTARIO}", False),
+                ("Bash", "MAESTRI_CLI=fixture maestri list", False),
+                ("Bash", "GIT_DIR=fixture; git status", False),
+                ("Bash", "LC_ALL=C git status", True),
+                ("Bash", f"PYTHONUTF8=1 {INVENTARIO}", True),
+                ("Bash", f'{MAGI_LOCK} run --recurso git --dono Maestro -- git push https://example.invalid/repo main', False),
+                ("Bash", f'{MAGI_LOCK} run --recurso git --dono Maestro -- git push --dry-run', False),
+                ("Bash", f'{MAGI_LOCK} run --recurso git --dono Maestro -- git push backup-1 main', True),
+            )
+            for nome, cmd, permitir in casos:
+                with self.subTest(shell=nome, comando=cmd):
+                    r = self.hook("claude", pasta, "PreToolUse", nome, {"command": cmd})
+                    self.assert_decisao(r, "claude", permitir)
+
+    def test_doze_comandos_usuais_de_coordenacao(self):
+        scripts = SKILL / "scripts"
+        inventario = INVENTARIO
+        retomar = f'python "{(scripts / "retomar.py").as_posix()}" --delta'
+        montar = f'python "{(scripts / "montar_magi.py").as_posix()}" --mostrar'
+        cotas = f'python "{(scripts / "cotas.py").as_posix()}"'
+        batch = f'python "{BATCH}" .maestri/despachos/MAGI-27.md'
+        casos = (
+            ("Bash", "git status --short"), ("PowerShell", "git diff --stat"),
+            ("Bash", "git -c core.quotepath=false log --oneline -5"),
+            ("Bash", batch), ("PowerShell", batch), ("Bash", inventario),
+            ("PowerShell", inventario), ("Bash", retomar), ("PowerShell", retomar),
+            ("PowerShell", montar), ("Bash", cotas),
+            ("PowerShell", "Get-Content -Encoding UTF8 .maestri/relatorios/MAGI-S6-R.md"),
+        )
+        for nome, cmd in casos:
+            with self.subTest(shell=nome, comando=cmd):
+                r = self.hook("claude", SKILL.parents[1], "PreToolUse", nome, {"command": cmd})
+                self.assert_decisao(r, "claude", True)
+        print(f"Coordenacao habitual: {len(casos)}/{len(casos)} permitidos.")
+
+    def test_magi_pedido_exige_caminho_raiz_e_interface_literais(self):
+        with tempfile.TemporaryDirectory() as pasta, patch.dict(os.environ, {"MAESTRO_PROJETO": ""}):
+            raiz = Path(pasta) / "projeto"
+            outro = Path(pasta) / "fora"
+            raiz.mkdir()
+            outro.mkdir()
+            copia = outro / "magi_pedido.py"
+            copia.write_text("", encoding="utf-8")
+            votos = '--versao 1 --mocao "Revisar escopo" --voto Casper=aprovar --voto Melchior=ausente'
+            casos = (
+                (f"{MAGI_PEDIDO} assumir MAGI-27", True),
+                (f"{MAGI_PEDIDO} estado MAGI-27", True),
+                (f'{MAGI_PEDIDO} --raiz "." oferecer MAGI-27 --para "Maestro GPT"', True),
+                (f"{MAGI_PEDIDO} aceitar MAGI-27 --geracao 2", True),
+                (f"{MAGI_PEDIDO} cancelar MAGI-27 --geracao 2", True),
+                (f"{MAGI_PEDIDO} voto MAGI-27 {votos} --irreversivel", True),
+                (f'{MAGI_PEDIDO} --raiz "{outro.as_posix()}" assumir MAGI-27', False),
+                (f'python "{copia.as_posix()}" assumir MAGI-27', False),
+                (f"{MAGI_PEDIDO} assumir ../MAGI-27", False),
+                (f"{MAGI_PEDIDO} aceitar MAGI-27 --geracao 0", False),
+                (f"{MAGI_PEDIDO} estado MAGI-27 --para Melchior", False),
+                (f"{MAGI_PEDIDO} voto MAGI-27 {votos} --voto A=aprovar --voto B=aprovar", False),
+            )
+            for nome in ("Bash", "PowerShell"):
+                for cmd, permitir in casos:
+                    with self.subTest(shell=nome, comando=cmd):
+                        r = self.hook("claude", raiz, "PreToolUse", nome, {"command": cmd})
+                        self.assert_decisao(r, "claude", permitir)
+        print("magi_pedido.py: 12/12 resultados esperados por shell, incluindo raiz e homonimo recusados.")
+
+    @unittest.skipUnless(os.name == "nt", "Windows PowerShell 5.1 is required")
+    def test_mensagem_de_commit_literal_em_bash_e_powershell_51(self):
+        git = Path(shutil.which("git"))
+        bash = git.parent.parent / "bin" / "bash.exe"
+        powershell = shutil.which("powershell")
+        self.assertTrue(bash.is_file())
+        self.assertIsNotNone(powershell)
+        psversao = subprocess.check_output(
+            [powershell, "-NoProfile", "-Command", "$PSVersionTable.PSVersion.ToString()"], text=True,
+        ).strip()
+        self.assertTrue(psversao.startswith("5.1."), psversao)
+        texto = 'Integração: "citação" e d\'água'
+        formas = (
+            ("Bash", [str(bash), "--noprofile", "--norc", "-c"], r'''"Integração: \"citação\" e d'água"'''),
+            ("PowerShell", [powershell, "-NoProfile", "-Command"], """'Integração: "citação" e d''água'"""),
+        )
+        identidade = {f"GIT_{papel}_{campo}": valor for papel in ("AUTHOR", "COMMITTER")
+                      for campo, valor in (("NAME", "Maestro"), ("EMAIL", "maestro@example.invalid"))}
+        for nome, interpretador, argumento in formas:
+            with self.subTest(shell=nome), tempfile.TemporaryDirectory() as pasta, patch.dict(os.environ, {
+                "MAESTRO_PROJETO": "", "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1",
+                **identidade,
+            }):
+                raiz = Path(pasta).resolve() / "Integração C1"
+                raiz.mkdir()
+                (raiz / "edição.txt").write_text("prova", encoding="utf-8")
+                subprocess.run(["git", "init", "-q"], cwd=raiz, check=True, capture_output=True)
+                cmd = f'git add "edição.txt" && git commit -m {argumento}'
+                r = self.hook("claude", raiz, "PreToolUse", nome, {"command": cmd})
+                self.assert_decisao(r, "claude", False)
+                sugestoes = [linha for linha in r.stderr.splitlines() if linha.startswith("python ")]
+                self.assertEqual(len(sugestoes), 2, r.stderr)
+                for sugestao in sugestoes:
+                    aceito = self.hook("claude", raiz, "PreToolUse", nome, {"command": sugestao})
+                    self.assert_decisao(aceito, "claude", True)
+                    execucao = subprocess.run([*interpretador, sugestao], cwd=raiz, capture_output=True, timeout=30)
+                    self.assertEqual(execucao.returncode, 0, execucao.stderr.decode("utf-8", errors="replace"))
+                log = subprocess.check_output(["git", "log", "-1", "--format=%s"], cwd=raiz, encoding="utf-8")
+                self.assertEqual(log.rstrip("\n"), texto)
+                print(f'{nome} ({psversao if nome == "PowerShell" else "Git Bash"}): git log -1 → {log.strip()}')
+
+    def test_raiz_na_pasta_de_papel_falha_fechada(self):
+        papel = Path.home() / ".maestri" / "maestro-s6-fixture"
+        with tempfile.TemporaryDirectory() as pasta, patch.dict(os.environ, {"MAESTRO_PROJETO": ""}):
+            for sintaxe in ("Bash", "PowerShell"):
+                argumentos = ("claude", papel, "PreToolUse", sintaxe, {"command": "git status"})
+                r = self.hook(*argumentos)
+                self.assert_decisao(r, "claude", False)
+                self.assertIn("raiz do projeto não resolvida a partir da pasta de papel", r.stderr)
+                with patch.dict(os.environ, {"MAESTRO_PROJETO": pasta}):
+                    self.assert_decisao(self.hook(*argumentos), "claude", True)
+                    r = self.hook("claude", papel, "PreToolUse", sintaxe, {"command": "git add src/app.py"})
+                    self.assert_decisao(r, "claude", False)
+                    sugestoes = [linha for linha in r.stderr.splitlines() if linha.startswith("python ")]
+                    self.assertEqual(len(sugestoes), 1, r.stderr)
+                    r = self.hook("claude", papel, "PreToolUse", sintaxe, {"command": sugestoes[0]})
+                    self.assert_decisao(r, "claude", True)
 
     def test_heredoc_bash_preserva_comando_ao_lado_do_delimitador(self):
         cwd = SKILL.parents[1]

@@ -6,9 +6,11 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import signal
 import subprocess
 import sys
+import tempfile
 import time
 
 from magi_estado import LockOcupado, adquirir_lock, escrever_atomico, resolver_raiz
@@ -69,14 +71,39 @@ def _validar_push(argumentos):
         "--signed=true", "--signed=false", "--signed=if-asked",
     }
     opcoes = True
+    remoto = None
     for arg in argumentos:
         if opcoes and arg == "--":
             opcoes = False
         elif arg.startswith(("+", ":")):
             raise ValueError(f"Refspec de push fora do contrato: {arg}")
-        elif arg.startswith("-") and (
-                not opcoes or (arg not in longas and not (arg[1:] and set(arg[1:]) <= set("nquv46")))):
-            raise ValueError(f"Opção de push fora do contrato: {arg}")
+        elif arg.startswith("-"):
+            if not opcoes or (arg not in longas and not (arg[1:] and set(arg[1:]) <= set("nquv46"))):
+                raise ValueError(f"Opção de push fora do contrato: {arg}")
+        elif remoto is None:
+            if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", arg):
+                raise ValueError("git push exige um nome simples de remoto.")
+            remoto = arg
+    if remoto is None:
+        raise ValueError("git push exige um remoto explícito.")
+
+
+def mensagem_commit_utf8(comandos, mensagem_hex):
+    """Validate the ASCII transport used for literal commit messages."""
+    if mensagem_hex is None:
+        return None
+    if (len(comandos) != 1 or comandos[0][:2] != ["git", "commit"]
+            or not set(comandos[0][2:]) <= {"-q", "--quiet"}):
+        raise ValueError("--mensagem-utf8 é exclusiva de um commit sem -m ou -F.")
+    try:
+        if not re.fullmatch(r"(?:[0-9a-fA-F]{2})+", mensagem_hex):
+            raise ValueError
+        dados = bytes.fromhex(mensagem_hex)
+        if b"\x00" in dados or not dados.decode("utf-8").strip():
+            raise ValueError
+    except ValueError as exc:
+        raise ValueError("--mensagem-utf8 exige uma mensagem não vazia em UTF-8 hexadecimal.") from exc
+    return dados
 
 
 def _validar_git(raiz, comandos, caminhos):
@@ -225,6 +252,7 @@ def _executar_arvore(raiz, comando, env=None):
 
 def _executar_protegido(raiz, comandos, dono, timeout, *, git=None):
     pendente = Path(raiz) / ".maestri" / "quadro" / "git-transacao.json"
+    mensagem = mensagem_commit_utf8(comandos, git.get("mensagem_utf8") if git is not None else None)
     with adquirir_lock(raiz, "git", dono=dono, timeout=timeout):
         if pendente.exists():
             raise ValueError("ERRO: transação Git interrompida; reconcilie os processos e o índice antes de liberar.")
@@ -245,7 +273,13 @@ def _executar_protegido(raiz, comandos, dono, timeout, *, git=None):
                 if not {_caminho_git(raiz, os.fsdecode(p)) for p in nomes if p} <= escopo:
                     pendente.unlink()
                     raise ValueError("ERRO: o índice contém caminhos fora do escopo declarado.")
-            codigo = _executar_arvore(raiz, comando, ambiente)
+            if mensagem is None:
+                codigo = _executar_arvore(raiz, comando, ambiente)
+            else:
+                with tempfile.TemporaryDirectory(prefix="git-mensagem-", dir=pendente.parent) as pasta:
+                    arquivo = Path(pasta) / "mensagem.txt"
+                    arquivo.write_bytes(mensagem)
+                    codigo = _executar_arvore(raiz, [*comando, "--cleanup=verbatim", "--file", str(arquivo)], ambiente)
             if codigo:
                 pendente.unlink()
                 return codigo
@@ -262,15 +296,17 @@ def _supervisor(raiz, comandos, dono, timeout, *, git=None):
     return subprocess.run(comando, cwd=raiz, input=dados, **opcoes).returncode
 
 
-def executar_git(raiz, comandos, *, dono, head=None, index=None, caminhos=(), timeout=15) -> int:
+def executar_git(raiz, comandos, *, dono, head=None, index=None, caminhos=(), timeout=15, mensagem_utf8=None) -> int:
     raiz = resolver_raiz(raiz)
     comandos = [list(comando) for comando in comandos]
     caminhos = list(caminhos)
     if not comandos:
         raise ValueError("A transação Git está vazia.")
     _validar_git(raiz, comandos, caminhos)
+    mensagem_commit_utf8(comandos, mensagem_utf8)
     git = {"head": _head_git(raiz) if head is None else head,
-           "index": index_git(raiz) if index is None else index, "caminhos": caminhos}
+           "index": index_git(raiz) if index is None else index, "caminhos": caminhos,
+           "mensagem_utf8": mensagem_utf8}
     return _supervisor(raiz, comandos, dono, timeout, git=git)
 
 
@@ -296,11 +332,13 @@ def main(argv=None):
         run.add_argument("--head")
         run.add_argument("--index")
         run.add_argument("--caminho", action="append", default=[])
+        run.add_argument("--mensagem-utf8", help="mensagem de commit em UTF-8 hexadecimal")
         run.add_argument("comando", nargs=argparse.REMAINDER)
         args = parser.parse_args(argv)
         comando = args.comando[1:] if args.comando[:1] == ["--"] else args.comando
         return executar_git(resolver_raiz(args.raiz), [comando], dono=args.dono,
-                            head=args.head, index=args.index, caminhos=args.caminho)
+                            head=args.head, index=args.index, caminhos=args.caminho,
+                            mensagem_utf8=args.mensagem_utf8)
     except LockOcupado as exc:
         print(exc, file=sys.stderr)
         return 3
