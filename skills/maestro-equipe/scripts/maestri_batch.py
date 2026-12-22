@@ -501,7 +501,8 @@ class Alertas:
         self.marca_envio = uuid4().hex
         self.inicio_envios = None
         self.inicio_gravado = False
-        self.trava = threading.Lock()
+        self.trava = threading.RLock()  # marcar_envios grava já com a trava
+        self.negado = False
 
     def marcar_envios(self, agentes, ids):
         with self.trava:
@@ -545,12 +546,41 @@ class Alertas:
             self.inicio_gravado = True
         detalhe = " ".join(str(detalhe).splitlines())
         linha = f"{datetime.now():%H:%M:%S} {self.rodada} {tipo} {terminal} {ident}: {detalhe}\n"
-        try:
-            self.caminho.parent.mkdir(parents=True, exist_ok=True)
-            with self.caminho.open("ab", buffering=0) as log:
-                log.write(linha.encode("utf-8"))
-        except OSError as exc:
-            print(f"aviso: could not write {self.caminho}: {exc}", file=sys.stderr, flush=True)
+        with self.trava:
+            # Depois de desistir uma vez, só tenta de novo sem esperar: arquivo preso não segura a rodada.
+            limite = time.monotonic() + (0 if self.negado else 1)
+            while True:
+                try:
+                    self._anexar(linha.encode("utf-8"))
+                    self.negado = False
+                    return
+                except OSError as exc:
+                    if not isinstance(exc, PermissionError) or time.monotonic() >= limite:
+                        self.negado = True
+                        print(f"aviso: could not write {self.caminho}: {exc}; lost: {linha.rstrip()}",
+                              file=sys.stderr, flush=True)
+                        return
+                time.sleep(0.02)
+
+    def _anexar(self, dados):
+        self.caminho.parent.mkdir(parents=True, exist_ok=True)
+        with self.caminho.open("ab", buffering=0) as log:
+            if os.name != "nt":
+                log.write(dados)
+                return
+            # No Windows o append é seek + write: sem trava, um processo grava por cima do outro.
+            # O byte travado fica em 1 GiB, longe do fim, para não barrar quem lê o log.
+            import msvcrt
+            log.seek(1 << 30)
+            try:
+                msvcrt.locking(log.fileno(), msvcrt.LK_NBLCK, 1)
+            except OSError as exc:
+                raise PermissionError(f"log locked by another process: {exc}") from exc
+            try:
+                log.write(dados)
+            finally:
+                log.seek(1 << 30)
+                msvcrt.locking(log.fileno(), msvcrt.LK_UNLCK, 1)
 
     def observar(self, terminal, ident, texto, pedido=None, pendente=False):
         agora = time.monotonic()

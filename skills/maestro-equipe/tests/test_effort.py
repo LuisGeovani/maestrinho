@@ -3,6 +3,7 @@ import json
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
@@ -682,6 +683,43 @@ class TestEffort(unittest.TestCase):
             self.assertCountEqual([list(lote) for lote in envios], [["Certo"], ["Grátis"]])
             self.assertIn("Grátis (E3) custo 0 (P)", saida.getvalue())
             self.assertNotIn("EFFORT pendente Grátis", saida.getvalue())
+
+    def test_alertas_com_threads_e_dois_processos_nao_perde_nem_quebra_linha(self):
+        codigo = (
+            "import pathlib, sys, threading, time\n"
+            "sys.path.insert(0, sys.argv[1])\n"
+            "import maestri_batch as batch\n"
+            "log, nome = pathlib.Path(sys.argv[2]), sys.argv[3]\n"
+            "alertas = batch.Alertas(log, nome, 5, 10)\n"
+            "(log.parent / nome).touch()\n"
+            "while not (log.parent / 'vai').exists(): time.sleep(0.005)\n"
+            "def escrever(i):\n"
+            "    for n in range(150): alertas.gravar('ERRO', f'T{i}', str(n), 'x' * 40)\n"
+            "fios = [threading.Thread(target=escrever, args=(i,)) for i in range(4)]\n"
+            "for fio in fios: fio.start()\n"
+            "for fio in fios: fio.join()\n"
+        )
+        scripts = str(Path(__file__).resolve().parents[1] / "scripts")
+        with tempfile.TemporaryDirectory() as pasta:
+            log = Path(pasta) / "alertas.log"
+            processos = [subprocess.Popen(
+                [sys.executable, "-c", codigo, scripts, str(log), nome],
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            ) for nome in ("P1", "P2")]
+            limite = time.monotonic() + 30
+            while not all((log.parent / nome).exists() for nome in ("P1", "P2")):
+                self.assertLess(time.monotonic(), limite, "processos não arrancaram")
+                time.sleep(0.01)
+            (log.parent / "vai").touch()
+            for processo in processos:
+                _, erro = processo.communicate(timeout=120)
+                self.assertEqual((processo.returncode, erro), (0, b""))
+            linhas = log.read_bytes().decode("utf-8").splitlines()
+        lidas = [linha.split(" ", 1)[-1] for linha in linhas]
+        esperadas = [f"{nome} ERRO T{i} {n}: {'x' * 40}"
+                     for nome in ("P1", "P2") for i in range(4) for n in range(150)]
+        self.assertEqual(len(lidas), len(esperadas))
+        self.assertCountEqual(lidas, esperadas)
 
     def test_batch_preserva_caixa_claude_com_texto_e_informa_o_motivo(self):
         mensagem = (
