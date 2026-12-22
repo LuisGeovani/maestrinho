@@ -113,7 +113,6 @@ class TestInstalar(unittest.TestCase):
             instalador = pasta / SCRIPT.name
             shutil.copy2(SCRIPT, instalador)
             shutil.copy2(SCRIPT.parent / "inicio.py", pasta / "inicio.py")
-            shutil.copy2(SCRIPT.parent.parent / "scripts" / "bastao.py", pasta / "bastao.py")
             destino = pasta / "settings.gerado.json"
             anterior = '{"hooks": {"PreToolUse": []}}'
             destino.write_text(anterior, encoding="utf-8")

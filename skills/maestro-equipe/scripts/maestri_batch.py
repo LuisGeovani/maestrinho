@@ -43,7 +43,6 @@ from datetime import datetime, timezone
 from pathlib import Path
 from uuid import uuid4
 
-from bastao import ERRO_IDENTIDADE_MAESTRO
 from magi_estado import (
     LockOcupado, adquirir_lock, append_diario, escrever_atomico, listar_locks, recurso_rodada, recurso_terminal, resolver_raiz,
 )
@@ -57,6 +56,7 @@ from inventario import (
     comando_da_formacao, comando_preset, ferramenta_e_pool, rodar,
 )
 
+ERRO_IDENTIDADE_MAESTRO = "ERRO: identidade do Maestro não confirmada pelo maestri list."
 LIMITE_JSON = 24000
 ESPERA_LOCK_TERMINAL = 15
 LIMIAR_EQUILIBRIO = 15
