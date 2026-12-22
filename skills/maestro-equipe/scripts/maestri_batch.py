@@ -177,6 +177,12 @@ RE_GUIA_PROMPT_AGY = re.compile(
     r"^([ \t]*>)[ \t]+Auto mode: edits & safe commands auto-approved \(shift\+tab to cycle\)[ \t]*\r?$",
     re.M,
 )
+RE_MENU_CLAUDE = re.compile(
+    r"^[ \t]*(?:←/→ to adjust[ \t]*·[ \t]*)?s (?:to )?use this session only\b"
+    r"[^\n]*\besc (?:to )?cancel[ \t]*$", re.I | re.M,
+)
+RE_TRILHO_CLAUDE = re.compile(r"\s*[─━]*([▲▴])[─━]*(?:[ \t]+Ultracode[ \t]+(?:on|off))?\s*", re.I)
+RE_TOGGLE_CLAUDE = re.compile(r"[ \t]+tab to toggle\s*$", re.I)
 RE_TRILHO_AGY = re.compile(r"\s*Effort\s+◂\s+[○◯●─━]*(◉)[○◯●─━]*\s+▸\s*")
 RE_CURSOR_MENU = re.compile(r"^\s*[›❯>▸▶]\s*")
 RE_NIVEL_CODEX = re.compile(
@@ -577,7 +583,8 @@ class Alertas:
             self.telas[terminal] = texto, agora, set()
         _, desde, emitidos = self.telas[terminal]
         minutos = (agora - desde) / 60
-        if minutos >= self.ocioso_min and "OCIOSO_SEM_RELATORIO" not in emitidos and prompt_ocioso(texto):
+        if (minutos >= self.ocioso_min and "OCIOSO_SEM_RELATORIO" not in emitidos
+                and prompt_ocioso(texto) and not _tarefas_ativas_agy(texto)):
             emitidos.add("OCIOSO_SEM_RELATORIO")
             self.gravar("OCIOSO_SEM_RELATORIO", terminal, ident, f"prompt pronto há {int(minutos)} min")
         if minutos >= self.parado_min and "PARADO" not in emitidos:
@@ -1383,6 +1390,12 @@ def _linha_rodape_agy(linhas):
     return next((linha for linha in reversed(linhas[-6:]) if RE_INICIO_RODAPE_AGY.match(linha)), "")
 
 
+def _tarefas_ativas_agy(texto):
+    linhas = [linha.strip() for linha in RE_ANSI.sub("", texto).splitlines() if linha.strip()]
+    tarefas = RE_TAREFAS_AGY.search(_linha_rodape_agy(linhas))
+    return tarefas if tarefas and not tarefas[1].startswith("0 ") else None
+
+
 def _banner_agy(linhas):
     return next((m for linha in linhas[:12] if (m := RE_BANNER_AGY.fullmatch(linha))), None)
 
@@ -1558,13 +1571,15 @@ def _nivel_slider(texto, cli):
                     if trilho := RE_TRILHO_AGY.fullmatch(linha):
                         return _nivel_na_coluna(rotulos, trilho.start(1))
             return None
-    elif "use this session only" not in texto.casefold():
+    elif not RE_MENU_CLAUDE.search(texto):
         return None
     for i, linha in enumerate(linhas):
         # O triângulo fica sobre o rótulo selecionado, mesmo sem as cores do terminal.
-        if i + 1 < len(linhas) and (trilho := re.fullmatch(r"\s*[─━]*[▲▴][─━]*\s*", linha)):
-            coluna = max(trilho[0].find("▲"), trilho[0].find("▴"))
-            if nivel := _nivel_na_coluna(linhas[i + 1], coluna):
+        if i + 1 < len(linhas) and (trilho := RE_TRILHO_CLAUDE.fullmatch(linha)):
+            rotulos = linhas[i + 1]
+            if cli == "claude":
+                rotulos = RE_TOGGLE_CLAUDE.sub("", rotulos)
+            if nivel := _nivel_na_coluna(rotulos, trilho.start(1)):
                 return nivel
         if cli == "claude" and (nivel := RE_EFFORT_SELECIONADO.fullmatch(linha.strip())):
             return nivel[1].lower()
@@ -1579,18 +1594,19 @@ def _nivel_slider(texto, cli):
 
 def _trocar_effort_slider(ler, tecla, cli, pedido):
     if not tecla(r"/effort\r" if cli == "claude" else r"/model\r"):
-        return False
+        return None
     texto = _esperar_tela_effort(ler, lambda t: _nivel_slider(t, cli))
     niveis = tuple(PESOS_EFFORT)
     vistos = set()
     while (nivel := _nivel_slider(texto, cli)) and nivel not in vistos:
         if nivel == pedido:
-            return tecla("s" if cli == "claude" else r"\r")
+            sair = ("\x1b" if not vistos else "s") if cli == "claude" else r"\r"
+            return sair if tecla(sair) else None
         vistos.add(nivel)
         if not tecla("\x1b[C" if niveis.index(nivel) < niveis.index(pedido) else "\x1b[D"):
-            return False
+            return None
         texto = _esperar_tela_effort(ler, lambda t: (novo := _nivel_slider(t, cli)) and novo != nivel)
-    return False
+    return None
 
 
 class CaixaClaudeComTexto(Exception):
@@ -1612,6 +1628,7 @@ def garantir_effort(exe, agente, cli, pedido, *, inferir_codex=False):
     cli = {"claude code": "claude", "antigravity": "agy"}.get(cli, cli)
     confirmacoes_antes_de_salvar = None
     confirmacao_codex = None
+    sem_troca = False
 
     def ler():
         saida, _ = rodar([exe, "check", agente], timeout=5)
@@ -1647,10 +1664,13 @@ def garantir_effort(exe, agente, cli, pedido, *, inferir_codex=False):
         if cli == "codex":
             return any(menu.search(texto) for menu in (RE_MENU_MODELO_CODEX, RE_MENU_NIVEL_CODEX,
                                                       RE_MENU_RAPIDO_CODEX, RE_ATUALIZACAO_CODEX))
+        if cli == "claude":
+            return bool(RE_MENU_CLAUDE.search(texto))
         return (cli == "agy" and RE_MENU_AGY.search(texto)) or _nivel_slider(texto, cli) is not None
 
-    def fechar_menu_agy(texto):
-        if cli == "agy" and menu_aberto(texto):
+    def fechar_menu_slider(texto):
+        # An empty probe after our /effort leaves the menu state unknown.
+        if (cli in ("agy", "claude") and menu_aberto(texto)) or (cli == "claude" and not texto.strip()):
             tecla("\x1b")
 
     def nivel_apos_troca(texto):
@@ -1671,7 +1691,11 @@ def garantir_effort(exe, agente, cli, pedido, *, inferir_codex=False):
         return None
 
     def nivel_confirmado(texto):
-        return not menu_aberto(texto) and nivel_apos_troca(texto) == pedido
+        if menu_aberto(texto):
+            return False
+        if sem_troca:
+            return ocioso(texto) and effort_atual(texto, cli) in (None, pedido)
+        return nivel_apos_troca(texto) == pedido
 
     def ocioso(texto):
         if cli == "agy":
@@ -1694,7 +1718,7 @@ def garantir_effort(exe, agente, cli, pedido, *, inferir_codex=False):
     if cli not in ("codex", "claude", "agy") or pedido not in PESOS_EFFORT:
         return None, atual
     if menu_aberto(texto):
-        fechar_menu_agy(texto)
+        fechar_menu_slider(texto)
         if cli == "agy" and atual == pedido:
             texto = _esperar_tela_effort(ler, nivel_confirmado)
             if nivel_confirmado(texto):
@@ -1710,19 +1734,21 @@ def garantir_effort(exe, agente, cli, pedido, *, inferir_codex=False):
         return texto, atual
     if not ocioso(texto):
         return None, atual
-    trocou = (_trocar_effort_codex(ler, tecla, pedido) if cli == "codex"
-              else _trocar_effort_slider(ler, tecla, cli, pedido))
-    if not trocou:
-        if cli == "agy":
-            fechar_menu_agy(ler())
+    acao = (_trocar_effort_codex(ler, tecla, pedido) if cli == "codex"
+            else _trocar_effort_slider(ler, tecla, cli, pedido))
+    if not acao:
+        if cli in ("agy", "claude"):
+            fechar_menu_slider(ler())
         return None, atual
+    sem_troca = cli == "claude" and acao == "\x1b"
     texto = _esperar_tela_effort(ler, nivel_confirmado)
-    if menu_aberto(texto):
-        fechar_menu_agy(texto)
+    if menu_aberto(texto) or (cli == "claude" and not texto.strip()):
+        fechar_menu_slider(texto)
         if cli == "agy" and effort_atual(texto, cli) == pedido:
             texto = _esperar_tela_effort(ler, nivel_confirmado)
-    confirmado = nivel_apos_troca(texto)
-    return (texto if nivel_confirmado(texto) else None), confirmado or atual
+    if nivel_confirmado(texto):
+        return texto, pedido
+    return None, nivel_apos_troca(texto) or atual
 
 
 def _modelo_rodape_agy(exe, agente, telas=None):

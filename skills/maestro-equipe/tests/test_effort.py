@@ -36,6 +36,33 @@ RODAPE_SEIXO = r"""⚠ Heads up, you have less than 50% of your 5h limit left. R
   b60b34e2ef18
   ← for agents · ? for shortcuts                                                   ⚠ 2 warnings · f2 to view
 """
+CLAUDE_355_SEM_EFFORT = "❯\n⏵⏵ auto mode on (shift+tab to cycle)"
+CLAUDE_355_MENU = """▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  Effort
+
+                        Faster                             Smarter
+                        ──────────▲───────────────────────────────      Ultracode  off
+                        low     medium     high     xhigh      max      tab to toggle
+
+                                      The default effort for this model
+
+
+  ←/→ to adjust · s to use this session only · enter to save · esc to cancel
+"""
+AGY_TAREFA_RUNNING = """─────────────────────────────────────────────────────
+>
+  ● [11:47:31] cd "..."; python -m unittest ... running
+─────────────────────────────────────────────────────
+? for shortcuts   auto · Gemini Hydrogen · medium · 1 task(s) · /tasks
+"""
+
+
+def claude_355_menu(coluna):
+    trilho = next(linha for linha in CLAUDE_355_MENU.splitlines() if "▲" in linha)
+    base = trilho.replace("▲", "─")
+    return CLAUDE_355_MENU.replace(trilho, base[:coluna] + "▲" + base[coluna + 1:])
+
+
 AGY_CINZA_LOW = """  Antigravity CLI 1.5.20
   luisgeovanixl@gmail.com (Google AI Pro)
   Gemini 4 Hydrogen (Low)
@@ -327,9 +354,10 @@ class TestEffort(unittest.TestCase):
 
     def test_claude_confirma_effort_por_mensagem_nova_sem_rodape(self):
         menu = "Effort\n‹ medium ›\ns use this session only · enter save · esc cancel"
+        baixo = menu.replace("medium", "low")
         final = "❯ /effort\nSet effort level to medium (this session only)\n❯"
         self.assertEqual(self.verificar(
-            "claude", "medium", "❯", (r"/effort\r", menu, 0), ("s", final, 0),
+            "claude", "medium", "❯", (r"/effort\r", baixo, 0), ("\x1b[C", menu, 0), ("s", final, 0),
         ), (final, "medium"))
 
     def test_claude_ignora_mensagens_que_nao_confirmam_a_troca(self):
@@ -351,8 +379,10 @@ class TestEffort(unittest.TestCase):
             ("❯", menu, f"{sessao}\n❯\n○ low · /effort", "low"),
         ):
             with self.subTest(antes=antes, aberto=aberto, final=final):
+                fechamento = (("\x1b", "❯", 0),) if menu in final else ()
                 self.assertEqual(self.verificar(
-                    "claude", "medium", antes, (r"/effort\r", aberto, 0), ("s", final, 0),
+                    "claude", "medium", antes, (r"/effort\r", aberto.replace(menu, menu.replace("medium", "low")), 0),
+                    ("\x1b[C", aberto, 0), ("s", final, 0), *fechamento,
                 ), (None, esperado))
 
     def test_claude_confirma_repeticao_do_mesmo_nivel_sem_rodape(self):
@@ -374,8 +404,57 @@ class TestEffort(unittest.TestCase):
                 inicial = confirmacao + tela
                 final = confirmacao + confirmacao + tela
                 self.assertEqual(self.verificar(
-                    "claude", "medium", inicial, (r"/effort\r", confirmacao + menu, 0), ("s", final, 0),
+                    "claude", "medium", inicial, (r"/effort\r", confirmacao + menu.replace("medium", "low"), 0),
+                    ("\x1b[C", confirmacao + menu, 0), ("s", final, 0),
                 ), (final, "medium"))
+
+    def test_claude_355_cinco_niveis_ja_corretos_saem_com_esc(self):
+        for nivel, coluna in (("low", 25), ("medium", 34), ("high", 44), ("xhigh", 54), ("max", 64)):
+            with self.subTest(nivel=nivel):
+                self.assertEqual(self.verificar(
+                    "claude", nivel, CLAUDE_355_SEM_EFFORT,
+                    (r"/effort\r", claude_355_menu(coluna), 0), ("\x1b", CLAUDE_355_SEM_EFFORT, 0),
+                ), (CLAUDE_355_SEM_EFFORT, nivel))
+
+    def test_claude_355_ajusta_e_confirma_so_para_sessao(self):
+        final = "❯ /effort\nSet effort level to high (this session only)\n" + CLAUDE_355_SEM_EFFORT
+        self.assertEqual(self.verificar(
+            "claude", "high", CLAUDE_355_SEM_EFFORT,
+            (r"/effort\r", CLAUDE_355_MENU, 0), ("\x1b[C", claude_355_menu(44), 0), ("s", final, 0),
+        ), (final, "high"))
+
+    def test_claude_355_fecha_menu_nas_falhas(self):
+        inicial = CLAUDE_355_SEM_EFFORT
+        fechar = ("\x1b", inicial, 0)
+        ilegivel = CLAUDE_355_MENU.replace("▲", "─")
+        trocar = (r"/effort\r", CLAUDE_355_MENU, 0)
+        mover = ("\x1b[C", claude_355_menu(44), 0)
+        for passos in (
+            ((r"/effort\r", ilegivel, 0), fechar),
+            ((r"/effort\r", "", 0), fechar),
+            ((r"/effort\r", CLAUDE_355_MENU, 1), fechar),
+            (trocar, ("\x1b[C", CLAUDE_355_MENU, 1), fechar),
+            (trocar, mover, ("s", claude_355_menu(44), 1), fechar),
+            (trocar, mover, ("s", claude_355_menu(44), 0), fechar),
+            (trocar, mover, ("s", "", 0), fechar),
+        ):
+            with self.subTest(teclas=[tecla for tecla, _, _ in passos]):
+                self.assertEqual(self.verificar("claude", "high", inicial, *passos), (None, None))
+
+    def test_alertas_agy_espera_tarefa_background_antes_de_indicar_ocioso(self):
+        with tempfile.TemporaryDirectory() as pasta:
+            alertas = batch.Alertas(Path(pasta) / "alertas.log", "R", 2, 10)
+            # The old signal sees an empty prompt even with a background task.
+            self.assertTrue(batch.prompt_ocioso(AGY_TAREFA_RUNNING))
+            sem_tarefa = AGY_TAREFA_RUNNING.replace("1 task(s)", "0 task(s)")
+            with (patch.object(batch.time, "monotonic", side_effect=[0, 121, 122, 243]),
+                  patch.object(alertas, "gravar") as gravar):
+                alertas.observar("Neblina", "T", AGY_TAREFA_RUNNING)
+                alertas.observar("Neblina", "T", AGY_TAREFA_RUNNING)
+                gravar.assert_not_called()
+                alertas.observar("Neblina", "T", sem_tarefa)
+                alertas.observar("Neblina", "T", sem_tarefa)
+                gravar.assert_called_once_with("OCIOSO_SEM_RELATORIO", "Neblina", "T", "prompt pronto há 2 min")
 
     def test_agy_162_slider_usa_marcador_e_confirma_no_rodape(self):
         trilho_low = "◉──────────○──────────○──────────○"
@@ -640,7 +719,8 @@ class TestEffort(unittest.TestCase):
         menu = "Effort\n‹ medium ›\ns use this session only · enter save · esc cancel"
         final = "Set effort level to medium (this session only)\n❯"
         self.assertEqual(self.verificar(
-            "claude", "medium", tela, (r"/effort\r", menu, 0), ("s", final, 0),
+            "claude", "medium", tela, (r"/effort\r", menu.replace("medium", "low"), 0),
+            ("\x1b[C", menu, 0), ("s", final, 0),
         ), (final, "medium"))
 
     def test_codex_rodape_terra_uma_e_duas_linhas(self):
