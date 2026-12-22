@@ -35,7 +35,7 @@ MAGI_CONTEXTO = {
 }
 sys.path.insert(0, str(SCRIPTS))
 from magi_estado import resolver_raiz
-from magi_lock import _validar_git, mensagem_commit_utf8
+from magi_lock import _alvo_e_escopo, _subcomando_sintatico, _validar_git, mensagem_commit_utf8
 
 MSG = (
     "BLOQUEADO pelo kit do Maestro: {motivo}. Pare. Não procure outra rota. "
@@ -518,15 +518,16 @@ def git_integracao(args, cwd):
 
 
 def git_validar_escrita(raiz, comando, caminhos, mensagem_utf8=None):
+    alvo, _ = _alvo_e_escopo(raiz, [comando], caminhos)
     motivo = git_integracao(comando[1:], raiz)
     if motivo:
         raise ValueError(motivo)
-    _validar_git(raiz, [comando], caminhos)
     if mensagem_commit_utf8([comando], mensagem_utf8) is not None:
         return
-    if comando[1] == "commit":
+    subcomando, subargs = _subcomando_sintatico(comando)
+    if subcomando == "commit":
         mensagem = False
-        args = iter(comando[2:])
+        args = iter(subargs)
         for arg in args:
             if arg in ("-m", "--message", "-F", "--file"):
                 valor = next(args)
@@ -535,7 +536,7 @@ def git_validar_escrita(raiz, comando, caminhos, mensagem_utf8=None):
             else:
                 continue
             mensagem = True
-            if arg in ("-F", "--file") and (valor == "-" or not leitura_permitida(valor, raiz)):
+            if arg in ("-F", "--file") and (valor == "-" or not leitura_permitida(valor, alvo)):
                 raise ValueError("arquivo de mensagem de commit fora das áreas de leitura")
         if not mensagem:
             raise ValueError("git commit exige uma mensagem explícita")
@@ -721,6 +722,11 @@ def checar_segmento(seg, cwd, raiz, pendente=False, tem_grafo=False, *,
         sub = args[pos]
         if sub in GIT_ESCRITA and not (sub == "stash" and args[pos + 1:pos + 2] in (["list"], ["show"])):
             if pos or not git_literais(originais, len(seg), shell) or resolver_raiz(cwd=cwd) != raiz:
+                if args[:1] == ["-C"] and len(args) >= 4:
+                    return (
+                        "git -C de escrita exige magi_lock.py "
+                        "(ex.: magi_lock.py run --recurso git --dono NOME -- git -C <worktree> ...)"
+                    )
                 return "git de escrita exige argumentos literais e a raiz deste projeto, sem opções globais"
             try:
                 comando = sugerir_git(args, cwd, raiz, caminhos_anteriores)
@@ -942,6 +948,11 @@ CASOS = [
     ("Bash", "git status --short && git diff --stat", True),
     ("Bash", "git diff src/app.ts", False),
     ("Bash", 'git commit -qm "feat: x"', False),
+    ("Bash", 'git -C .maestri/wt-rpr commit -m "feat: x"', False),
+    ("Bash", "git -C .maestri/wt-rpr push origin main", False),
+    ("Bash", f'python "{SCRIPTS / "magi_lock.py"}" run --recurso git --dono Maestro -- git -C . commit -m "feat: x"', True),
+    ("Bash", f'python "{SCRIPTS / "magi_lock.py"}" run --recurso git --dono Maestro -- git -C . push origin main', True),
+    ("Bash", f'python "{SCRIPTS / "magi_lock.py"}" run --recurso git --dono Maestro -- git -C .. commit -m "feat: x"', False),
     ("Bash", "git log --oneline -5", True),
     ("Bash", "git log -p -3", False),
     ("Bash", f'python "{SCRIPTS / "maestri_batch.py"}" - <<\'EOF\'\n### Prisma | T1\nrode npm run build; sed -i x\nEOF', True),

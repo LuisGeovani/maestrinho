@@ -88,12 +88,98 @@ def _validar_push(argumentos):
         raise ValueError("git push exige um remoto explícito.")
 
 
+def _worktrees_git(raiz):
+    try:
+        saida = _git_leitura(raiz, "worktree", "list", "--porcelain", "-z")
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise ValueError(
+            "Não foi possível listar as worktrees do repositório para validar -C."
+        ) from exc
+    worktrees = set()
+    for item in saida.split(b"\0"):
+        if item.startswith(b"worktree "):
+            caminho = Path(os.fsdecode(item[9:]))
+            if caminho.is_dir():
+                worktrees.add(caminho.resolve())
+    return worktrees
+
+
+def _subcomando_sintatico(comando):
+    if len(comando) >= 4 and comando[0] == "git" and comando[1] == "-C":
+        return comando[3], comando[4:]
+    if len(comando) >= 2 and comando[0] == "git":
+        return comando[1], comando[2:]
+    return None, []
+
+
+def _analisar_comando_git(raiz, comando):
+    if len(comando) < 2 or comando[0] != "git":
+        raise ValueError("A transação aceita somente comandos git explícitos.")
+    if comando[1] == "-C":
+        if len(comando) < 4 or not comando[2] or comando[2].startswith("-"):
+            raise ValueError(
+                "git -C exige <caminho> e <subcomando>; aceita apenas um único -C <caminho> "
+                "logo após git, apontando para a raiz do projeto ou uma worktree registrada."
+            )
+        caminho_c, subcomando, argumentos = comando[2], comando[3], comando[4:]
+        if subcomando.startswith("-"):
+            raise ValueError(
+                f"Opção global Git fora do contrato: {subcomando}. Aceita apenas um único "
+                "-C <caminho> logo após git, apontando para a raiz do projeto ou uma worktree registrada."
+            )
+        p = Path(caminho_c)
+        alvo = p if p.is_absolute() else Path(raiz) / p
+        try:
+            alvo = alvo.resolve(strict=True)
+        except OSError as exc:
+            raise ValueError(
+                f"Caminho de -C inválido ({caminho_c}); aceita apenas a raiz do projeto "
+                "ou uma worktree registrada neste repositório."
+            ) from exc
+        if alvo not in _worktrees_git(raiz):
+            raise ValueError(
+                f"Caminho de -C fora das worktrees registradas ({caminho_c}); aceita apenas "
+                "a raiz do projeto ou uma worktree registrada neste repositório."
+            )
+        try:
+            topo_alvo = Path(
+                os.fsdecode(_git_leitura(alvo, "rev-parse", "--show-toplevel").rstrip(b"\r\n"))
+            ).resolve()
+            comum_raiz = Path(
+                os.fsdecode(_git_leitura(raiz, "rev-parse", "--git-common-dir").rstrip(b"\r\n"))
+            )
+            comum_alvo = Path(
+                os.fsdecode(_git_leitura(alvo, "rev-parse", "--git-common-dir").rstrip(b"\r\n"))
+            )
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise ValueError(
+                f"Caminho de -C não é uma worktree Git válida ({caminho_c}); aceita apenas "
+                "a raiz do projeto ou uma worktree registrada neste repositório."
+            ) from exc
+        comum_raiz = (comum_raiz if comum_raiz.is_absolute() else Path(raiz) / comum_raiz).resolve()
+        comum_alvo = (comum_alvo if comum_alvo.is_absolute() else alvo / comum_alvo).resolve()
+        if topo_alvo != alvo or comum_alvo != comum_raiz:
+            raise ValueError(
+                f"Caminho de -C não pertence ao mesmo repositório ({caminho_c}); aceita apenas "
+                "a raiz do projeto ou uma worktree registrada neste repositório."
+            )
+        return alvo, subcomando, argumentos
+    if comando[1].startswith("-"):
+        raise ValueError(
+            f"Opção global Git fora do contrato: {comando[1]}. Aceita apenas um único "
+            "-C <caminho> logo após git, apontando para a raiz do projeto ou uma worktree registrada."
+        )
+    return Path(raiz).resolve(), comando[1], comando[2:]
+
+
 def mensagem_commit_utf8(comandos, mensagem_hex):
     """Validate the ASCII transport used for literal commit messages."""
     if mensagem_hex is None:
         return None
-    if (len(comandos) != 1 or comandos[0][:2] != ["git", "commit"]
-            or not set(comandos[0][2:]) <= {"-q", "--quiet"}):
+    if len(comandos) != 1:
+        raise ValueError("--mensagem-utf8 é exclusiva de um commit sem -m ou -F.")
+    subcomando, argumentos = _subcomando_sintatico(comandos[0])
+    if subcomando != "commit" or not set(argumentos) <= {"-q", "--quiet"}:
         raise ValueError("--mensagem-utf8 é exclusiva de um commit sem -m ou -F.")
     try:
         if not re.fullmatch(r"(?:[0-9a-fA-F]{2})+", mensagem_hex):
@@ -106,12 +192,16 @@ def mensagem_commit_utf8(comandos, mensagem_hex):
     return dados
 
 
-def _validar_git(raiz, comandos, caminhos):
-    escopo = {_caminho_git(raiz, caminho) for caminho in caminhos}
+def _alvo_e_escopo(raiz, comandos, caminhos):
+    alvo_comum = None
+    escopo = None
     for comando in comandos:
-        if len(comando) < 2 or comando[0] != "git":
-            raise ValueError("A transação aceita somente comandos git explícitos.")
-        subcomando, argumentos = comando[1], comando[2:]
+        alvo, subcomando, argumentos = _analisar_comando_git(raiz, comando)
+        if alvo_comum is None:
+            alvo_comum = alvo
+            escopo = {_caminho_git(alvo_comum, caminho) for caminho in caminhos}
+        elif alvo != alvo_comum:
+            raise ValueError("Transação Git não pode misturar pastas -C diferentes.")
         if subcomando == "commit":
             _validar_commit(argumentos)
         elif subcomando in ("add", "restore", "stash"):
@@ -125,12 +215,17 @@ def _validar_git(raiz, comandos, caminhos):
                 permitidas = all(opcao in ("--staged", "--worktree", "--source=HEAD") for opcao in opcoes)
             else:
                 permitidas = not opcoes
-            if not permitidas or not alvos or not {_caminho_git(raiz, a) for a in alvos} <= escopo:
+            if not permitidas or not alvos or not {_caminho_git(alvo_comum, a) for a in alvos} <= escopo:
                 raise ValueError(f"git {subcomando} fora do escopo declarado.")
         elif subcomando == "push":
             _validar_push(argumentos)
         else:
             raise ValueError(f"Subcomando Git fora do contrato: {subcomando}")
+    return alvo_comum or Path(raiz).resolve(), set() if escopo is None else escopo
+
+
+def _validar_git(raiz, comandos, caminhos):
+    _, escopo = _alvo_e_escopo(raiz, comandos, caminhos)
     return escopo
 
 
@@ -257,22 +352,24 @@ def _executar_protegido(raiz, comandos, dono, timeout, *, git=None):
         if pendente.exists():
             raise ValueError("ERRO: transação Git interrompida; reconcilie os processos e o índice antes de liberar.")
         if git is not None:
+            alvo, escopo = _alvo_e_escopo(raiz, comandos, git["caminhos"])
             esperados = git["head"], git["index"]
-            if (_head_git(raiz), index_git(raiz)) != esperados:
+            if (_head_git(alvo), index_git(alvo)) != esperados:
                 raise ValueError("ERRO: HEAD ou índice mudou antes da transação Git.")
-            escopo = _validar_git(raiz, comandos, git["caminhos"])
             ambiente = {**os.environ, "GIT_LITERAL_PATHSPECS": "1"}
         else:
-            escopo, ambiente = set(), None
+            alvo, escopo, ambiente = raiz, set(), None
         # A surviving marker prevents new writers after abnormal supervisor death,
         # even while Windows is still terminating job processes asynchronously.
         escrever_atomico(pendente, json.dumps({"dono": dono, "pid": os.getpid()}) + "\n")
         for comando in comandos:
-            if git is not None and comando[1] == "commit":
-                nomes = _git_leitura(raiz, "diff", "--cached", "--no-renames", "--name-only", "-z").split(b"\0")
-                if not {_caminho_git(raiz, os.fsdecode(p)) for p in nomes if p} <= escopo:
-                    pendente.unlink()
-                    raise ValueError("ERRO: o índice contém caminhos fora do escopo declarado.")
+            if git is not None:
+                subcomando, _ = _subcomando_sintatico(comando)
+                if subcomando == "commit":
+                    nomes = _git_leitura(alvo, "diff", "--cached", "--no-renames", "--name-only", "-z").split(b"\0")
+                    if not {_caminho_git(alvo, os.fsdecode(p)) for p in nomes if p} <= escopo:
+                        pendente.unlink()
+                        raise ValueError("ERRO: o índice contém caminhos fora do escopo declarado.")
             if mensagem is None:
                 codigo = _executar_arvore(raiz, comando, ambiente)
             else:
@@ -302,10 +399,10 @@ def executar_git(raiz, comandos, *, dono, head=None, index=None, caminhos=(), ti
     caminhos = list(caminhos)
     if not comandos:
         raise ValueError("A transação Git está vazia.")
-    _validar_git(raiz, comandos, caminhos)
+    alvo, _ = _alvo_e_escopo(raiz, comandos, caminhos)
     mensagem_commit_utf8(comandos, mensagem_utf8)
-    git = {"head": _head_git(raiz) if head is None else head,
-           "index": index_git(raiz) if index is None else index, "caminhos": caminhos,
+    git = {"head": _head_git(alvo) if head is None else head,
+           "index": index_git(alvo) if index is None else index, "caminhos": caminhos,
            "mensagem_utf8": mensagem_utf8}
     return _supervisor(raiz, comandos, dono, timeout, git=git)
 

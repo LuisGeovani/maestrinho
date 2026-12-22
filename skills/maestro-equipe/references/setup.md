@@ -177,8 +177,12 @@ The following three global Maestro presets (all with `--maestro on`) capture the
 - `.gitignore` with `.maestri/` (roles, dispatches, reports, context), `node_modules`, builds, `.env*` (except `!.env.example`), and `.worktrees/`; a producer edits it.
 - Small commits, only in the user's name. Commit and push belong to Maestro; reading git (`git status --short`, `git diff --stat`, `git log -5 --oneline`) stays direct, while git writes go through `magi_lock.py` (explicit paths, no `git add -A`):
   - `python <SKILL>/scripts/magi_lock.py run --recurso git --dono "<You>" --caminho "<arquivo>" -- git add -- "<arquivo>"`
-  - `python <SKILL>/scripts/magi_lock.py run --recurso git --dono "<You>" -- git commit -m "<tipo>(<escopo>): <descrição>"`
+  - `python <SKILL>/scripts/magi_lock.py run --recurso git --dono "<You>" --caminho "<arquivo>" -- git commit -m "<tipo>(<escopo>): <descrição>"`
   - `python <SKILL>/scripts/magi_lock.py run --recurso git --dono "<You>" -- git push origin main`
+  - In a registered worktree of the same repository, pass a single `-C <worktree>` right after `git` (paths in `--caminho` and after `--` are relative to that worktree):
+    - `python <SKILL>/scripts/magi_lock.py run --recurso git --dono "<You>" --caminho "<arquivo>" -- git -C <worktree> add -- "<arquivo>"`
+    - `python <SKILL>/scripts/magi_lock.py run --recurso git --dono "<You>" --caminho "<arquivo>" -- git -C <worktree> commit -m "<tipo>(<escopo>): <descrição>"`
+    - `python <SKILL>/scripts/magi_lock.py run --recurso git --dono "<You>" -- git -C <worktree> push origin <branch>`
 - Push and opening a PR require explicit authorization for that push or PR. A producer may only open a PR with `gh pr create` if the dispatch states the user authorized that PR and the branch was already pushed by Maestro.
 - In a shared repository, preserve changes outside the dispatch scope. Check paths against all active dispatches and identify the owner. Ask explicit user authorization before discarding. After authorization, check with `git diff --stat` and back up the affected change before discarding.
 - The Maestro kit blocks the Maestro from deleting files or running ad-hoc shell commands.

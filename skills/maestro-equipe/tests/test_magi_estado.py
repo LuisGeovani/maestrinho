@@ -410,6 +410,125 @@ class TestMagiEstado(unittest.TestCase):
         )
         self.assertEqual(ev3["seq"], 3)
 
+    def test_worktree_com_c_add_commit_push_remoto_bare_e_lock_unico(self):
+        identidade = {f"GIT_{papel}_{campo}": valor for papel in ("AUTHOR", "COMMITTER")
+                      for campo, valor in (("NAME", "Maestro"), ("EMAIL", "maestro@example.invalid"))}
+        env = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1", **identidade}
+        remoto = self.raiz / "remoto.git"
+        repo = self.raiz / "repo"
+        outro_repo = self.raiz / "outro-repo"
+        nao_registrada = repo / "pasta-solta"
+        wt = repo / ".maestri" / "wt-rpr"
+        repo.mkdir()
+        outro_repo.mkdir()
+        nao_registrada.mkdir(parents=True)
+        with patch.dict(os.environ, env):
+            subprocess.run(["git", "init", "--bare", "-q", str(remoto)], check=True, capture_output=True)
+            subprocess.run(["git", "init", "-q", "-b", "main"], cwd=repo, check=True, capture_output=True)
+            (repo / "base.txt").write_text("base\n", encoding="utf-8")
+            subprocess.run(["git", "add", "--", "base.txt"], cwd=repo, check=True, capture_output=True)
+            subprocess.run(["git", "commit", "-qm", "inicial"], cwd=repo, check=True, capture_output=True)
+            subprocess.run(["git", "remote", "add", "origin", str(remoto)], cwd=repo, check=True, capture_output=True)
+            subprocess.run(["git", "init", "-q"], cwd=outro_repo, check=True, capture_output=True)
+            subprocess.run(["git", "worktree", "add", "-b", "mvp-frontend", str(wt)],
+                           cwd=repo, check=True, capture_output=True)
+            self.addCleanup(subprocess.run, ["git", "worktree", "remove", "--force", str(wt)],
+                            cwd=repo, capture_output=True)
+
+            arquivo = wt / "app" / "pois.ts"
+            arquivo.parent.mkdir(parents=True)
+            arquivo.write_text("export const x = 1;\n", encoding="utf-8")
+
+            # (a) & (c): add, commit and push in .maestri/wt-rpr via magi_lock.py -C
+            self.assertEqual(magi_lock.executar_git(
+                repo, [["git", "-C", ".maestri/wt-rpr", "add", "--", "app/pois.ts"]],
+                dono="Melchior", caminhos=["app/pois.ts"],
+            ), 0)
+            self.assertEqual(magi_lock.executar_git(
+                repo, [["git", "-C", ".maestri/wt-rpr", "commit", "-q", "-m", "feat: pois"]],
+                dono="Melchior", caminhos=["app/pois.ts"],
+            ), 0)
+            self.assertEqual(magi_lock.executar_git(
+                repo, [["git", "-C", ".maestri/wt-rpr", "push", "origin", "mvp-frontend"]],
+                dono="Melchior",
+            ), 0)
+            log_remoto = subprocess.check_output(
+                ["git", "--git-dir", str(remoto), "log", "-1", "--format=%s", "mvp-frontend"],
+                encoding="utf-8",
+            ).strip()
+            self.assertEqual(log_remoto, "feat: pois")
+
+            # Shared lock between main repo and worktree
+            with estado.adquirir_lock(repo, "git", dono="Casper"):
+                self.assertEqual(magi_lock.executar_git(
+                    repo, [["git", "-C", ".maestri/wt-rpr", "push", "origin", "mvp-frontend"]],
+                    dono="Melchior", timeout=0.1,
+                ), 3)
+
+            # (b): refused cases
+            recusados = (
+                (["git", "-C", str(outro_repo), "commit", "-m", "x"], []),
+                (["git", "-C", "pasta-solta", "commit", "-m", "x"], []),
+                (["git", "-C", "../outro-repo", "commit", "-m", "x"], []),
+                (["git", "-C", ".maestri/wt-rpr", "-C", ".", "commit", "-m", "x"], []),
+                (["git", "-c", "user.name=X", "commit", "-m", "x"], []),
+                (["git", "--git-dir=.git", "commit", "-m", "x"], []),
+                (["git", "--work-tree=.", "commit", "-m", "x"], []),
+                (["git", "-C", ".maestri/wt-rpr", "push", "--force", "origin", "mvp-frontend"], []),
+                (["git", "-C", ".maestri/wt-rpr", "push", "-f", "origin", "mvp-frontend"], []),
+                (["git", "-C", ".maestri/wt-rpr", "push", "origin", ":mvp-frontend"], []),
+                (["git", "-C", ".maestri/wt-rpr", "push", "origin", "+mvp-frontend:mvp-frontend"], []),
+                (["git", "-C", ".maestri/wt-rpr", "add", "--", "../base.txt"], ["../base.txt"]),
+            )
+            for comando, caminhos in recusados:
+                with self.subTest(comando=comando), self.assertRaises(ValueError):
+                    magi_lock._validar_git(repo, [comando], caminhos)
+
+    def test_worktree_removida_e_recriada_ou_com_git_init_e_recusada(self):
+        import shutil
+        identidade = {f"GIT_{papel}_{campo}": valor for papel in ("AUTHOR", "COMMITTER")
+                      for campo, valor in (("NAME", "Maestro"), ("EMAIL", "maestro@example.invalid"))}
+        env = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1", **identidade}
+        repo = self.raiz / "repo-stale"
+        wt = repo / ".maestri" / "wt-velha"
+        repo.mkdir()
+        with patch.dict(os.environ, env):
+            subprocess.run(["git", "init", "-q", "-b", "main"], cwd=repo, check=True, capture_output=True)
+            (repo / "base.txt").write_text("base\n", encoding="utf-8")
+            subprocess.run(["git", "add", "--", "base.txt"], cwd=repo, check=True, capture_output=True)
+            subprocess.run(["git", "commit", "-qm", "inicial"], cwd=repo, check=True, capture_output=True)
+            subprocess.run(["git", "worktree", "add", "-b", "ramo-wt", str(wt)],
+                           cwd=repo, check=True, capture_output=True)
+
+            # Case 1: deleted worktree without prune, folder recreated
+            shutil.rmtree(wt)
+            wt.mkdir()
+            (repo / "n.txt").write_text("n\n", encoding="utf-8")
+            subprocess.run(["git", "add", "--", "n.txt"], cwd=repo, check=True, capture_output=True)
+            head_main = magi_lock._head_git(repo)
+            with self.assertRaises(ValueError):
+                magi_lock.executar_git(
+                    repo, [["git", "-C", ".maestri/wt-velha", "commit", "-m", "stale"]],
+                    dono="Melchior", caminhos=["n.txt"],
+                )
+            self.assertEqual(magi_lock._head_git(repo), head_main)
+
+            # Case 2: same folder after git init
+            subprocess.run(["git", "init", "-q", "-b", "alheio"], cwd=wt, check=True, capture_output=True)
+            (wt / "a.txt").write_text("a\n", encoding="utf-8")
+            subprocess.run(["git", "add", "--", "a.txt"], cwd=wt, check=True, capture_output=True)
+            subprocess.run(["git", "commit", "-qm", "alheio1"], cwd=wt, check=True, capture_output=True)
+            (wt / "a.txt").write_text("a2\n", encoding="utf-8")
+            subprocess.run(["git", "add", "--", "a.txt"], cwd=wt, check=True, capture_output=True)
+            head_wt = magi_lock._head_git(wt)
+            with self.assertRaises(ValueError):
+                magi_lock.executar_git(
+                    repo, [["git", "-C", ".maestri/wt-velha", "commit", "-m", "alheio2"]],
+                    dono="Melchior", caminhos=["a.txt"],
+                )
+            self.assertEqual(magi_lock._head_git(wt), head_wt)
+            self.assertEqual(magi_lock._head_git(repo), head_main)
+
 
 if __name__ == "__main__":
     unittest.main()

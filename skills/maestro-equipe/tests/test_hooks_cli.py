@@ -252,6 +252,68 @@ class TestHooksCli(unittest.TestCase):
             print(f'Git lock ({shell_nome}, {cwd.name}): git log -1 --format=%s → {commit}; '
                   f'git status --short -- "{arquivo.name}" → {estado!r}; git.lock exists')
 
+    def test_git_lock_worktree_com_c_permitido_apenas_pelo_lock(self):
+        identidade = {f"GIT_{papel}_{campo}": valor for papel in ("AUTHOR", "COMMITTER")
+                      for campo, valor in (("NAME", "Maestro"), ("EMAIL", "maestro@example.invalid"))}
+        with tempfile.TemporaryDirectory() as pasta, patch.dict(os.environ, {
+            "MAESTRO_PROJETO": "", "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1",
+            **identidade,
+        }):
+            cwd = Path(pasta).resolve()
+            subprocess.run(["git", "init", "-q", "-b", "main"], cwd=cwd, check=True, capture_output=True)
+            (cwd / "base.txt").write_text("base\n", encoding="utf-8")
+            subprocess.run(["git", "add", "--", "base.txt"], cwd=cwd, check=True, capture_output=True)
+            subprocess.run(["git", "commit", "-qm", "inicial"], cwd=cwd, check=True, capture_output=True)
+            wt = cwd / ".maestri" / "wt-rpr"
+            subprocess.run(["git", "worktree", "add", "-b", "mvp-frontend", str(wt)],
+                           cwd=cwd, check=True, capture_output=True)
+
+            prefixo = f"{MAGI_LOCK} run --recurso git --dono Melchior"
+            casos = (
+                (f"{prefixo} --caminho app/pois.ts -- git -C .maestri/wt-rpr add -- app/pois.ts", True),
+                (f'{prefixo} -- git -C .maestri/wt-rpr commit -m "feat: x"', True),
+                (f"{prefixo} -- git -C .maestri/wt-rpr push origin mvp-frontend", True),
+                (f'{prefixo} -- git -C .maestri/wt-rpr commit', False),
+                (f"{prefixo} -- git -C .maestri/wt-rpr push --force origin mvp-frontend", False),
+                (f"{prefixo} -- git -C ../fora commit -m x", False),
+                (f"{prefixo} -- git -c user.name=X commit -m x", False),
+                ('git -C .maestri/wt-rpr commit -m "direto"', False),
+                ("git -C .maestri/wt-rpr push origin mvp-frontend", False),
+            )
+            for cli in CLIS:
+                for cmd, permitir in casos:
+                    with self.subTest(cli=cli, comando=cmd):
+                        r = self.hook(cli, cwd, "PreToolUse", *shell(cli, cmd))
+                        self.assert_decisao(r, cli, permitir)
+                        if cmd == 'git -C .maestri/wt-rpr commit -m "direto"':
+                            motivo = json.loads(r.stdout)["reason"] if cli == "agy" else r.stderr
+                            self.assertIn("magi_lock.py", motivo)
+                            self.assertIn("git -C", motivo)
+
+            import importlib.util
+            spec = importlib.util.spec_from_file_location("guarda_teste_f", KIT / "guarda.py")
+            guarda_mod = importlib.util.module_from_spec(spec)
+            sys.path.insert(0, str(KIT))
+            spec.loader.exec_module(guarda_mod)
+
+            wt_fora = cwd / ".worktrees" / "wt1"
+            subprocess.run(["git", "worktree", "add", "-b", "wt1", str(wt_fora)],
+                           cwd=cwd, check=True, capture_output=True)
+            (cwd / ".maestri" / "despachos").mkdir(parents=True, exist_ok=True)
+            (cwd / ".maestri" / "despachos" / "msg.txt").write_text("ok\n", encoding="utf-8")
+            (cwd / "fora.txt").write_text("no\n", encoding="utf-8")
+            (wt_fora / "local.txt").write_text("no\n", encoding="utf-8")
+            casos_f = (
+                (f"{prefixo} -- git -C .worktrees/wt1 commit -F ../../.maestri/despachos/msg.txt", True),
+                (f"{prefixo} -- git -C .worktrees/wt1 commit -F local.txt", False),
+                (f"{prefixo} -- git -C .maestri/wt-rpr commit -F ../../fora.txt", False),
+            )
+            with patch.object(guarda_mod, "_temporarios", return_value=[]):
+                for cmd, permitir in casos_f:
+                    with self.subTest(comando=cmd):
+                        motivo = guarda_mod.checar_comando(cmd, str(cwd), cwd)
+                        self.assertEqual(motivo is None, permitir, motivo)
+
     def test_onze_formas_sensiveis_e_remoto_direto_sao_recusados(self):
         # The hook only classifies these commands. The payload values are inert fixtures.
         casos = [
