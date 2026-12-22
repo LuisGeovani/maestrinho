@@ -373,8 +373,12 @@ def retomar(raiz, terminal, sessao, *, delta, orcamento_s=None):
     if not delta or pend_mudou:
         secoes.append(f"PENDENCIAS: {_pendencias(raiz / SEC_PENDENCIAS)}\n")
     if not usar_roster:
-        equipe = [*diagnosticos, "Diretos: " + (", ".join(diretos) or "nenhum"),
-                  "Formação: " + (", ".join(esperados) or "nenhum terminal registrado")]
+        if roster_ok:
+            equipe = [*diagnosticos, "Diretos: " + (", ".join(diretos) or "nenhum"),
+                      "Formação: " + (", ".join(esperados) or "nenhum terminal registrado")]
+        else:
+            # Consulta expirada não prova que não há terminais: não imprimir "nenhum".
+            equipe = ["Equipe pendente: consulta expirou (não significa sem terminais; será repetida no próximo turno)."]
         teto = 200 if delta else 580
         secoes.append(_secao("EQUIPE:", [_texto(linha, teto - 12) for linha in equipe], teto))
     if not delta or locks_mudaram:

@@ -246,7 +246,8 @@ class TestRetomar(unittest.TestCase):
             texto, marca = retomar.retomar(self.raiz, "Maestro GPT", "sessao-lenta", delta=True, orcamento_s=0.4)
             decorrido = time.perf_counter() - t0
         self.assertLess(decorrido, 1.2)
-        self.assertIn("equipe pendente", texto)
+        self.assertIn("Equipe pendente: consulta expirou", texto)
+        self.assertNotIn("Diretos:", texto)
         self.assertIsNotNone(marca)
         seq, marcas = marca
         self.assertNotIn("roster", marcas["equipe_sig"])
@@ -257,6 +258,26 @@ class TestRetomar(unittest.TestCase):
         texto2, _ = retomar.retomar(self.raiz, "Maestro GPT", "sessao-lenta", delta=True, orcamento_s=1.0)
         self.assertIn("EQUIPE:", texto2)
         self.assertIn("0123456 Commit observado", texto2)
+
+    def test_consulta_expirada_nao_afirma_equipe_vazia(self):
+        self.listagem = LISTAGEM
+        pendente = "Equipe pendente: consulta expirou (não significa sem terminais; será repetida no próximo turno)."
+        with patch.object(retomar, "_com_prazo", return_value=(False, None)):
+            codigo, texto, erro = self._executar()
+        self.assertEqual((codigo, erro), (0, ""))
+        self.assertIn(f"EQUIPE:\n{pendente}\n", texto)
+        self.assertNotIn("Diretos:", texto)
+        self.assertNotIn("Formação:", texto)
+        self.assertNotIn("nenhum terminal registrado", texto)
+
+    def test_resposta_real_sem_cordas_mantem_diretos_e_formacao_nenhum(self):
+        self.listagem = 'You:\n  - name: "Maestro GPT", maestro: true\n'
+        self.equipe.write_text("| Terminal | Ferramenta |\n|---|---|\n", encoding="utf-8")
+        codigo, texto, erro = self._executar()
+        self.assertEqual((codigo, erro), (0, ""))
+        self.assertIn("Diretos: nenhum\n", texto)
+        self.assertIn("Formação: nenhum terminal registrado\n", texto)
+        self.assertNotIn("Equipe pendente", texto)
 
 
 if __name__ == "__main__":
