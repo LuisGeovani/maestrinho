@@ -1,14 +1,16 @@
 import io
 import json
+import os
 import tempfile
 import unittest
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
 import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import inventario
+import magi_estado
 
 
 class TestGraphifyInventario(unittest.TestCase):
@@ -408,16 +410,18 @@ class TestWorkspaceEFormacaoInventario(unittest.TestCase):
             encoding="utf-8",
         )
         saida = io.StringIO()
-        git_ok = type("P", (), {"returncode": 0, "stdout": str(self.raiz).encode("utf-8")})()
+        def git_ok(args, **_):
+            saida = str(self.raiz) if "--show-toplevel" in args else "true"
+            return inventario.subprocess.CompletedProcess(args, 0, saida.encode("utf-8"), b"")
         with (
             patch.object(sys, "argv", ["inventario.py", "--rapido"]),
             patch.object(inventario, "ler_cotas", return_value=([], [])),
             patch.object(inventario.shutil, "which", side_effect=lambda c: "maestri" if c == "maestri" else None),
             patch.object(inventario, "versao", return_value="1.0.0"),
             patch.object(inventario, "graphify_status", return_value=("Graphify: ok", [])),
-            patch.object(inventario, "nome_do_maestro", return_value=("Maestro", ["Cinza"])),
+            patch.object(inventario, "diagnosticar_equipe", return_value=("Maestro", ["Cinza"], ["Cinza"], [], "")),
             patch.object(inventario, "presets_com_caminho_fixo", return_value=["Presets: nenhum com caminho fixo"]),
-            patch.object(inventario.subprocess, "run", return_value=git_ok),
+            patch.object(inventario.subprocess, "run", side_effect=git_ok),
             patch.object(inventario.Path, "home", return_value=self.home),
             patch.dict(inventario.os.environ, {"MAESTRI_WORKSPACE_ID": "ws-geral"}),
             redirect_stdout(saida),
@@ -429,6 +433,96 @@ class TestWorkspaceEFormacaoInventario(unittest.TestCase):
         self.assertIn("FALTA: produtores sem papel/raiz (Cinza (sem roleId, --add-dir ../../.. != raiz); ver references/setup.md §2–4):", texto)
         self.assertIn('recrutar.py "Cinza" --replace --papel "Cinza" --ferramenta agy', texto)
         self.assertIn("Formação: ALERTA — nenhum terminal com perfil Volume", texto)
+
+
+class TestRaizERosterInventario(unittest.TestCase):
+    def test_pasta_de_papel_segue_raiz_definida_em_todos_os_subprocessos(self):
+        with tempfile.TemporaryDirectory() as pasta:
+            home = Path(pasta)
+            raiz = (home / "Criação em equipe").resolve()
+            equipe = raiz / ".maestri" / "equipe.md"
+            equipe.parent.mkdir(parents=True)
+            equipe.write_text("| Terminal | Perfis |\n|---|---|\n| Ágata | Volume |\n", encoding="utf-8")
+            papel = home / ".maestri" / "maestro-gpt"
+            papel.mkdir(parents=True)
+            stdout, stderr = io.StringIO(), io.StringIO()
+
+            def subprocesso(args, **opcoes):
+                self.assertEqual(opcoes["cwd"], raiz)
+                if args == ["maestri", "list"]:
+                    self.assertEqual(opcoes["timeout"], 3)
+                    saida = 'You:\n  - name: "Maestro GPT", maestro: true\nConnected agents:\n  - name: "Maestro"\n'
+                else:
+                    saida = "1.0.0" if "--version" in args else ""
+                return inventario.subprocess.CompletedProcess(args, 0, saida.encode("utf-8"), b"")
+
+            with (
+                patch.object(Path, "home", return_value=home),
+                patch.object(Path, "cwd", return_value=papel),
+                patch.dict(os.environ, {}, clear=True),
+                patch.object(inventario, "ler_cotas", return_value=([], [])),
+                patch.object(inventario.shutil, "which", side_effect=lambda nome: nome if nome == "maestri" else None),
+                patch.object(inventario.subprocess, "run", side_effect=subprocesso) as run,
+                redirect_stdout(stdout),
+                redirect_stderr(stderr),
+            ):
+                self.assertEqual(inventario.main(["--rapido"]), 2)
+                self.assertIn(magi_estado.ERRO_RAIZ, stderr.getvalue())
+                run.assert_not_called()
+                with patch.dict(os.environ, {"MAESTRO_PROJETO": str(raiz)}):
+                    self.assertEqual(inventario.main(["--rapido"]), 0)
+            texto = stdout.getvalue()
+            for trecho in ("== CLIs", "== Modelos", "== Graphify", "== Maestri", "== Cotas",
+                           "Você (nome para o ask back): Maestro GPT", "Conectados: Maestro",
+                           f"Grafo ({raiz}):", f"Formação anotada ({equipe}):",
+                           "FALTA conexão direta: Ágata", "montar_magi.py"):
+                self.assertIn(trecho, texto)
+            self.assertEqual(texto.count("PROXIMA ACAO:"), 1)
+
+    def test_diagnostico_cli_indisponivel_falha_e_zero_cordas(self):
+        mestre = 'You:\n  - name: "Maestro GPT", maestro: true\n'
+        with tempfile.TemporaryDirectory() as pasta:
+            raiz = Path(pasta)
+            casos = (
+                (FileNotFoundError(), (None, ""), "maestri indisponível", "MAESTRI_CLI"),
+                ("maestri", (None, "timeout"), "maestri list falhou", "Execute maestri list"),
+                ("maestri", (mestre, ""), "zero cordas", "botão Connect"),
+            )
+            for exe, retorno, esperado, proxima in casos:
+                with self.subTest(esperado=esperado):
+                    with (
+                        patch.object(inventario, "maestri_exe",
+                                     return_value=exe, side_effect=exe if isinstance(exe, Exception) else None),
+                        patch.object(inventario, "rodar", return_value=retorno),
+                    ):
+                        _, _, _, diagnosticos, acao = inventario.diagnosticar_equipe(raiz)
+                    self.assertIn(esperado, "\n".join(diagnosticos))
+                    self.assertIn(proxima, acao)
+
+    def test_so_maestro_marcado_recebe_alerta_de_conexao_direta(self):
+        with tempfile.TemporaryDirectory() as pasta:
+            raiz = Path(pasta)
+            conexoes = '\nConnected agents:\n  - name: "Outro Maestro", maestro: true\n'
+            casos = (("Ferro", ""), ("Maestro GPT", ""), ("Maestro GPT", ", maestro: true"))
+            for nome, flag in casos:
+                with self.subTest(nome=nome, flag=flag):
+                    listagem = f'You:\n  - name: "{nome}"{flag}' + conexoes
+                    with (
+                        patch.object(inventario, "maestri_exe", return_value="maestri"),
+                        patch.object(inventario, "rodar", return_value=(listagem, "")),
+                        patch.object(inventario, "nomes_da_equipe", return_value={"Ágata"}),
+                    ):
+                        _, diretos, esperados, avisos, acao = inventario.diagnosticar_equipe(raiz)
+                    self.assertEqual(diretos, ["Outro Maestro"])
+                    self.assertEqual(esperados, ["Ágata"])
+                    if flag:
+                        self.assertEqual(avisos, ["FALTA conexão direta: Ágata"])
+                        self.assertIn("montar_magi.py", acao)
+                    else:
+                        self.assertEqual(len(avisos), 1)
+                        self.assertIn("não está marcado como Maestro no Maestri", avisos[0])
+                        self.assertIn("marque-o no canvas", avisos[0])
+                        self.assertEqual(acao, "")
 
 
 if __name__ == "__main__":

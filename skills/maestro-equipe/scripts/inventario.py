@@ -9,6 +9,7 @@ Só leitura: roda comandos de listagem e lê caches locais.
 Também avisa, uma linha por preset, dos presets com --add-dir/--dir de caminho absoluto
 (precisa do terminal Maestro: usa `maestri preset list` e `maestri preset show`).
 """
+import argparse
 import json
 import os
 import re
@@ -20,6 +21,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from cotas import ler_cotas, modelos_codex_cache, resumo_linhas  # noqa: E402
+from magi_estado import resolver_raiz
+from montar_magi import maestri_exe, parsear_listagem
 
 CLIS = {
     "claude": "Claude Code",
@@ -45,18 +48,18 @@ OPENCODE_EXCLUIDOS_POLITICA = (
 CLAUDE_ALIASES = ("fable", "opus", "sonnet", "haiku")
 
 
-def rodar(args, timeout=30):
+def rodar(args, timeout=30, *, cwd=None):
     try:
-        p = subprocess.run(args, capture_output=True, stdin=subprocess.DEVNULL, timeout=timeout)
+        p = subprocess.run(args, capture_output=True, stdin=subprocess.DEVNULL, timeout=timeout, cwd=cwd)
     except (OSError, subprocess.TimeoutExpired) as e:
         return None, str(e)
     saida = p.stdout.decode("utf-8", "replace")
     erro = p.stderr.decode("utf-8", "replace")
-    return (saida if p.returncode == 0 else None), erro
+    return (saida, erro) if p.returncode == 0 else (None, erro or saida)
 
 
-def versao(exe):
-    saida, _ = rodar([exe, "--version"], timeout=20)
+def versao(exe, *, cwd=None):
+    saida, _ = rodar([exe, "--version"], timeout=20, cwd=cwd)
     if not saida:
         return "?"
     m = re.search(r"\d+\.\d+[\w.\-]*", saida)
@@ -80,8 +83,8 @@ def agrupar_por_effort(ids):
     return partes
 
 
-def modelos_agy(exe):
-    saida, erro = rodar([exe, "models"], timeout=60)
+def modelos_agy(exe, *, cwd=None):
+    saida, erro = rodar([exe, "models"], timeout=60, cwd=cwd)
     if not saida:
         return f"falhou ({(erro or '').strip()[:80]})"
     ids = [l.split("\t")[0].strip() for l in saida.splitlines() if "\t" in l]
@@ -111,8 +114,8 @@ def modelos_codex(modelos=None):
     return (", ".join(partes) or "cache vazio ou ilegível") + padrao
 
 
-def modelos_opencode(exe):
-    saida, erro = rodar([exe, "models"], timeout=90)
+def modelos_opencode(exe, *, cwd=None):
+    saida, erro = rodar([exe, "models"], timeout=90, cwd=cwd)
     if not saida:
         return f"falhou ({(erro or '').strip()[:80]})"
     ids = [l.strip() for l in saida.splitlines() if "/" in l and " " not in l.strip()]
@@ -120,23 +123,54 @@ def modelos_opencode(exe):
     return f"{len(ids)} modelos; grátis: {', '.join(gratis) if gratis else 'nenhum'}"
 
 
-def nome_do_maestro(exe):
-    saida, _ = rodar([exe, "list"], timeout=20)
-    if not saida:
-        return None, []
-    nome, agentes, secao = None, [], None
-    for linha in saida.splitlines():
-        if re.match(r"^\S.*:\s*$", linha):
-            secao = linha.strip().rstrip(":").lower()
+def nomes_da_equipe(raiz):
+    try:
+        texto = (raiz / ".maestri" / "equipe.md").read_text(encoding="utf-8-sig")
+    except (OSError, UnicodeError):
+        return set()
+    nomes, coluna = set(), None
+    for linha in texto.splitlines():
+        if not linha.lstrip().startswith("|"):
+            coluna = None
             continue
-        m = re.search(r'name:\s*"([^"]+)"', linha)
-        if not m:
-            continue
-        if secao == "you" and nome is None:
-            nome = m.group(1)
-        elif secao and secao != "you":
-            agentes.append(m.group(1))
-    return nome, agentes
+        campos = [c.strip(" *`\t") for c in linha.strip().strip("|").split("|")]
+        if coluna is None:
+            coluna = next((i for i, c in enumerate(campos)
+                           if c.casefold() in {"terminal", "agente", "nome", "produtor"}), None)
+        elif coluna < len(campos):
+            nome = campos[coluna]
+            if nome and "@" not in nome and not re.fullmatch(r":?-+:?", nome):
+                nomes.add(nome)
+    return nomes
+
+
+def diagnosticar_equipe(raiz):
+    """Returns identity, direct agents, expected roster, diagnostics and next step."""
+    esperados = nomes_da_equipe(raiz)
+    try:
+        exe = maestri_exe()
+    except FileNotFoundError:
+        return None, [], sorted(esperados), ["maestri indisponível."], "Verifique PATH e MAESTRI_CLI."
+    saida, _ = rodar([exe, "list"], timeout=3, cwd=raiz)
+    try:
+        topo = parsear_listagem(saida or "")
+    except ValueError:
+        topo = None
+    if topo is None or not topo.you_nome:
+        return (None, [], sorted(esperados), ["maestri list falhou ou retornou uma listagem sem identidade."],
+                "Execute maestri list em um terminal do Maestri.")
+    diretos = sorted(topo.conexoes_diretas)
+    esperados = (esperados | topo.produtores) - topo.maestros - {topo.you_nome}
+    if not topo.you_eh_maestro:
+        aviso = "Este terminal não está marcado como Maestro no Maestri. Se deveria ser Maestro, marque-o no canvas."
+        return topo.you_nome, diretos, sorted(esperados), [aviso], ""
+    if topo.zero_cordas_you and not topo.remotos_excluidos:
+        return (topo.you_nome, diretos, sorted(esperados), ["Maestro com zero cordas."],
+                "Ligue um terminal pelo botão Connect na tela do Maestri.")
+    faltam = sorted(esperados - topo.conexoes_diretas)
+    diagnosticos = [f"FALTA conexão direta: {nome}" for nome in faltam]
+    acao = "Execute montar_magi.py --mostrar a partir de um Maestro conectado." if faltam else ""
+    return topo.you_nome, diretos, sorted(esperados), diagnosticos, acao
 
 
 FLAG_DIR = re.compile(r"(?<![\w-])--(add-dir|dir)(?:\s+|=)(\"[^\"]*\"|'[^']*'|\S+)")
@@ -226,16 +260,17 @@ def comando_preset(detalhes):
     return detalhes.strip() if len(detalhes.strip().splitlines()) == 1 else ""
 
 
-def presets_com_caminho_fixo(exe, plano_claude="", medidores_agy=()):
+def presets_com_caminho_fixo(exe, plano_claude="", medidores_agy=(), *, cwd=None):
     """Relata caminhos fixos e os vínculos entre presets, CLIs e medidores."""
-    saida, erro = rodar([exe, "preset", "list"], timeout=20)
+    opcoes = {"cwd": cwd} if cwd is not None else {}
+    saida, erro = rodar([exe, "preset", "list"], timeout=20, **opcoes)
     texto = saida or ""
     if not texto.strip() or "not the Maestro" in texto or "not the Maestro" in (erro or ""):
         return ["Presets: não verificado (só o terminal Maestro lê os presets)"]
     suspeitos, vinculos = [], []
     nomes = list(dict.fromkeys(nomes_de_presets(texto)))
     for nome in nomes:
-        detalhes, _ = rodar([exe, "preset", "show", nome], timeout=20)
+        detalhes, _ = rodar([exe, "preset", "show", nome], timeout=20, **opcoes)
         if detalhes is None:
             continue
         comando = comando_preset(detalhes)
@@ -256,7 +291,7 @@ def presets_com_caminho_fixo(exe, plano_claude="", medidores_agy=()):
     return linhas
 
 
-def graphify_status(casa=None):
+def graphify_status(casa=None, *, cwd=None):
     casa = Path(casa) if casa is not None else Path.home()
     exe = shutil.which("graphify")
     if not exe:
@@ -271,7 +306,8 @@ def graphify_status(casa=None):
                     break
             if exe:
                 break
-    versao_graphify = versao(exe) if exe else "não instalado"
+    opcoes = {"cwd": cwd} if cwd is not None else {}
+    versao_graphify = versao(exe, **opcoes) if exe else "não instalado"
 
     opencode = (casa / ".config" / "opencode" / "skills" / "graphify").is_dir() or (
         casa / ".config" / "opencode" / "plugins" / "graphify.js"
@@ -295,15 +331,6 @@ def graphify_status(casa=None):
     return linha, faltam
 
 
-def _raiz_projeto():
-    p = subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True)
-    if p.returncode == 0:
-        topo = p.stdout.decode("utf-8", "replace").strip()
-        if topo:
-            return Path(topo), True
-    return Path.cwd(), False
-
-
 GRAPHIFY_IGNORAR_DIRS = {".git", "graphify-out", ".maestri", "node_modules", ".godot", "__pycache__"}
 
 
@@ -311,8 +338,8 @@ def _mais_novo_projeto(raiz: Path, eh_git: bool) -> float | None:
     mais_novo = None
     if eh_git:
         p = subprocess.run(
-            ["git", "-C", str(raiz), "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
-            capture_output=True,
+            ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
+            capture_output=True, cwd=raiz,
         )
         if p.returncode == 0:
             for item in p.stdout.decode("utf-8", "replace").split("\x00"):
@@ -337,13 +364,10 @@ def _mais_novo_projeto(raiz: Path, eh_git: bool) -> float | None:
 
 def graphify_projeto(raiz=None, *, eh_git=None) -> list[str]:
     """Verifica graphify-out/graph.json na raiz do projeto, frescor e regra no git."""
-    if raiz is None:
-        raiz, eh_git = _raiz_projeto()
-    else:
-        raiz = Path(raiz)
-        if eh_git is None:
-            p = subprocess.run(["git", "-C", str(raiz), "rev-parse", "--is-inside-work-tree"], capture_output=True)
-            eh_git = p.returncode == 0
+    raiz = resolver_raiz() if raiz is None else Path(raiz)
+    if eh_git is None:
+        saida, _ = rodar(["git", "rev-parse", "--is-inside-work-tree"], timeout=5, cwd=raiz)
+        eh_git = bool(saida and saida.strip() == "true")
 
     raiz_abs = raiz.resolve()
     grafo = raiz_abs / "graphify-out" / "graph.json"
@@ -365,7 +389,7 @@ def graphify_projeto(raiz=None, *, eh_git=None) -> list[str]:
     else:
         linhas.append(f"Grafo ({raiz_abs}): {estado} ({nos} nós)")
     if eh_git:
-        ign = subprocess.run(["git", "-C", str(raiz_abs), "check-ignore", "-q", "graphify-out/"], capture_output=True)
+        ign = subprocess.run(["git", "check-ignore", "-q", "graphify-out/"], capture_output=True, cwd=raiz_abs)
         linhas.append(f"graphify-out/ ignorado pelo git: {'sim' if ign.returncode == 0 else 'não'}")
     else:
         linhas.append("graphify-out/ ignorado pelo git: n/a (não é repositório git)")
@@ -708,18 +732,28 @@ def verificar_formacao_equipe(equipe_path):
     return []
 
 
-def main() -> int:
-    sys.stdout.reconfigure(encoding="utf-8")
-    rapido = "--rapido" in sys.argv
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--rapido", action="store_true")
+    parser.add_argument("--raiz", type=Path)
+    args = parser.parse_args(argv)
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8")
+    try:
+        raiz = resolver_raiz(args.raiz)
+    except ValueError as exc:
+        print(exc, file=sys.stderr)
+        return 2
+    rapido = args.rapido
     pools, avisos = ler_cotas()
     medidores_agy = {p["medidor"] for p in pools if p["provedor"].casefold() == "antigravity"}
     linhas = ["== CLIs"]
     achados = {}
     for cmd, rotulo in CLIS.items():
-        exe = shutil.which(cmd)
+        exe = shutil.which(cmd) or (os.environ.get("MAESTRI_CLI") if cmd == "maestri" else None)
         achados[cmd] = exe
-        linhas.append(f"{rotulo}: {versao(exe) if exe else 'NÃO instalado'}")
-    graphify, faltam_graphify = graphify_status()
+        linhas.append(f"{rotulo}: {versao(exe, cwd=raiz) if exe else 'NÃO instalado'}")
+    graphify, faltam_graphify = graphify_status(cwd=raiz)
     linhas.append(graphify)
     if faltam_graphify:
         linhas.append("Graphify: FALTA em " + ", ".join(faltam_graphify))
@@ -729,7 +763,7 @@ def main() -> int:
         linhas.append("Claude Code: aliases fable, opus, sonnet, haiku (versões em references/modelos.md)")
         vivos["claude"] = list(CLAUDE_ALIASES)
     if achados["agy"]:
-        saida_agy = "(pulado)" if rapido else modelos_agy(achados["agy"])
+        saida_agy = "(pulado)" if rapido else modelos_agy(achados["agy"], cwd=raiz)
         linhas.append("Antigravity: " + saida_agy)
         extraidos = None if rapido else _extrair_agy(saida_agy)
         if extraidos is None:
@@ -751,7 +785,7 @@ def main() -> int:
         else:
             vivos["codex"] = extraidos
     if achados["opencode"]:
-        saida_opencode = "(pulado)" if rapido else modelos_opencode(achados["opencode"])
+        saida_opencode = "(pulado)" if rapido else modelos_opencode(achados["opencode"], cwd=raiz)
         linhas.append("OpenCode: " + saida_opencode)
         extraidos, pagos_opencode = (None, 0) if rapido else _extrair_opencode(saida_opencode)
         if extraidos is None:
@@ -762,24 +796,26 @@ def main() -> int:
     linhas += comparar_catalogo(
         vivos, indisponiveis, pagos_opencode=pagos_opencode, opencode_listado=opencode_listado,
     )
-    raiz, eh_git = _raiz_projeto()
-    linhas += graphify_projeto(raiz, eh_git=eh_git)
+    linhas += graphify_projeto(raiz)
+    nome, agentes, _, diagnosticos, acao = diagnosticar_equipe(raiz)
+    linhas.append("== Maestri")
+    linhas.append(f"Você (nome para o ask back): {nome or '?'}")
+    linhas.append("Conectados: " + (", ".join(agentes) if agentes else "nenhum"))
+    linhas += diagnosticos
+    if acao:
+        linhas.append("PROXIMA ACAO: " + acao)
     if achados["maestri"]:
-        nome, agentes = nome_do_maestro(achados["maestri"])
-        linhas.append("== Maestri")
-        linhas.append(f"Você (nome para o ask back): {nome or '?'}")
-        linhas.append("Conectados: " + (", ".join(agentes) if agentes else "nenhum"))
         plano_claude = next((p["plano"].title() for p in pools if p["provedor"] == "Claude Code" and p["plano"]), "")
-        linhas += presets_com_caminho_fixo(achados["maestri"], plano_claude, medidores_agy)
+        linhas += presets_com_caminho_fixo(achados["maestri"], plano_claude, medidores_agy, cwd=raiz)
         linhas += verificar_produtores_workspace(raiz, agentes=agentes)
-        equipe = raiz / ".maestri" / "equipe.md"
-        if equipe.exists():
-            tabela = [l for l in equipe.read_text(encoding="utf-8").splitlines() if l.startswith("|") and "---" not in l]
-            linhas.append(f"Formação anotada ({equipe}):")
-            linhas += ["  " + l for l in tabela[1:13]]
-            linhas += verificar_formacao_equipe(equipe)
-        else:
-            linhas.append("Formação: sem .maestri/equipe.md (anote ao recrutar; o maestri list não mostra modelo)")
+    equipe = raiz / ".maestri" / "equipe.md"
+    if equipe.exists():
+        tabela = [l for l in equipe.read_text(encoding="utf-8-sig").splitlines() if l.startswith("|") and "---" not in l]
+        linhas.append(f"Formação anotada ({equipe}):")
+        linhas += ["  " + l for l in tabela[1:13]]
+        linhas += verificar_formacao_equipe(equipe)
+    else:
+        linhas.append("Formação: sem .maestri/equipe.md (anote ao recrutar; o maestri list não mostra modelo)")
     linhas.append("== Cotas")
     linhas += resumo_linhas(pools, avisos)
     print("\n".join(linhas))
