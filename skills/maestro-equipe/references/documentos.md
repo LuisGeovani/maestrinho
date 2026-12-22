@@ -30,7 +30,7 @@ Cota no início: <short cotas.py output>
 
 - **Overnight autonomy ("pode fazer tudo"):** write a plan with guard-rails (Claude Pro 5h > 80% or weekly > 75% → pause; pool ≥ 80% only irreplaceable; no push or global config without authorization), run round after round, commit each approved task, and close with `.maestri/entregas/relatorio-noite.md` plus updated `pendencias.md`.
 
-The baton `.maestri/quadro/maestro-ativo.md` is UTF-8 without BOM, five lines with final LF: `Versão: 1`, `Ativo: <Nome>`, `Anterior: <Nome|->`, `Geração: <N>`, `Atualizado em: <UTC>`. Only `passar_bastao.py` writes it; absence keeps legacy behavior. Initial generation is 1 with `Anterior: -`. The handoff appends `- Bastão g<N> | <UTC> | <Anterior> → <Ativo> | <motivo>` to `pendencias.md`; forced recovery includes `(forçado)`. The next board summary may overwrite it.
+MAGI coordination state lives in the append-only shared journal `.maestri/quadro/diario.jsonl` (serialized under `.maestri/quadro/locks/diario.lock` and read via `retomar.py`, with claims/handoffs/votes written via `magi_pedido.py`); active round, terminal, and git locks live in `.maestri/quadro/locks/`.
 
 ## Open items for resuming work (`.maestri/quadro/pendencias.md`; Maestro-only)
 

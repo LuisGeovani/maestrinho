@@ -83,9 +83,11 @@ Why wait: in tests, dispatching to a terminal that was still opening (right afte
 
 Never:
 - build JSON by hand or pass the prompt as a `maestri ask` argument with a Windows path: the CLI decodes `\n` and `\t` in arguments (`C:\novo` becomes a newline);
+- run `maestri ask --raw "/comando"` in Git Bash: Git Bash rewrites `/comando` into a Windows path — always run it in PowerShell;
+- treat a single terminal failure as an isolated glitch when `EFFORT pendente ... desconhecido` appears on every terminal of one tool: that means the tool changed its screen/footer format;
 - resend a prompt because `ask` took long: run `maestri check "Name"` once and wait.
 
-For N4, the active Maestro checks peer availability and writes one independent briefing per peer at `.maestri/contexto/<ID>-<claude|gpt|gemini>.md` (`prompts.md` §5). Send `maestri ask "<Par>" "<ID> consulta N4: .maestri/contexto/<ID>-<par>.md"`, with up to 300 s per peer. A peer checks requester and baton, answers in its own turn read-only, without ask back, response file, dispatch, git or state changes. Record timeouts as absent, not votes. Dispatch footers retain the dispatcher's `You:` even after a handoff.
+For N4, the coordinating Maestro checks peer availability and writes one independent briefing per peer at `.maestri/contexto/<ID>-<melchior|balthasar|casper>.md` (`prompts.md` §5). Send `maestri ask "<Par>" "<ID> consulta N4: .maestri/contexto/<ID>-<par>.md"`, with up to 300 s per peer. A peer checks the requester in `diario.jsonl` (`retomar.py`), answers in its own turn read-only, without ask back, response file, dispatch, git or state changes. Record timeouts as `ausente`, not `aprovar`/`rejeitar`, and log the vote via `magi_pedido.py voto`. Late producer notices are logged as `retorno` and reconciled by the current round owner by report path.
 
 ## 3. Return: report in file + short notice
 

@@ -6,12 +6,17 @@ Confirm changes to global configuration outside the workspace, including global 
 
 ```
 python <SKILL>/scripts/inventario.py      # CLIs, available models, your name in Maestri, quotas
-maestri list                              # who is already connected (do not re-recruit existing)
+python <SKILL>/scripts/retomar.py         # shared journal, open rounds, locks, roster diagnosis
+maestri list                              # who is already connected (without '@' = workspace; with '@' = outside)
 maestri preset list                       # presets (Maestro command)
 maestri role list                         # workspace roles
 ```
 
-Maestro commands (`preset`, `role`, `recruit`...) returning "This terminal is not the Maestro": Maestro mode is not enabled on **this** terminal. Ask the user to turn on the Maestro option on the right terminal in the canvas; the change may take a few seconds to take effect.
+Roster diagnosis (`inventario.py` / `retomar.py`):
+- **No ropes** (`zero cordas`): user connects this Maestro on the canvas manually (only manual canvas case).
+- **Missing direct ropes** (`FALTA conexão direta: <Nome>`): run `python <SKILL>/scripts/montar_magi.py --aplicar`.
+- **Terminal not marked as Maestro** (`maestro: true` missing on `You:`): ask the user to enable the Maestro option on this terminal in the canvas and wait a few seconds.
+- **Unresolved root from a role folder**: set `MAESTRO_PROJETO` to `<RAIZ>` or pass `--raiz <RAIZ>`.
 
 Plans and quotas come from `inventario.py` and `cotas.py`: do not ask. Ask only what cannot be discovered and changes the work, such as git rules of a shared repository (protected branch, who pushes). Free models that train on data (Big Pickle, Iceman, Flint, Inkling) stay out of the team; the other skill presets are approved.
 
@@ -43,7 +48,7 @@ Use the routing rules in `roteamento.md` for heavy models on N3 de risco, Consel
 
 Trim idle duplication above the minimum and record exclusive features under Profiles. When changing model or account, update `equipe.md` and resend context after a terminal restart. Check model IDs with `inventario.py`. Antigravity producers run in Turbo mode (`--dangerously-skip-permissions`, user decision 2026-12-09) while dispatch scope limits still bind; do not use `--yolo` on a producer.
 
-The Conselho uses three permanent `maestro: true` terminals on distinct pools: Claude Code Opus 5.5 (`opus`), Codex `gpt-6.2-sol` (provisional; Maestro models pending the model research), and Antigravity `gemini-4-neon`, all `medium`. The selected initial holder bootstraps the baton; the installer only prepares terminals. Within each workspace, connect every pair once: `maestri connect "Maestro" "Maestro GPT"`, `maestri connect "Maestro" "Maestro Gemini"`, `maestri connect "Maestro GPT" "Maestro Gemini"`. Connect each Maestro to every producer with `maestri connect "<Maestro>" "<Produtor>"`; verify with `maestri list` on each. Names may differ; identify terminals by `maestro: true`.
+The Conselho uses three permanent `maestro: true` terminals on distinct pools: **Melchior** (Claude Code `opus`), **Casper** (`gpt-6.3-astra`, fallback `gpt-6.2-sol`), and **Balthasar** (Antigravity `gemini-4-neon`), all `medium`. Any wired Maestro connects missing pairs via `python <SKILL>/scripts/montar_magi.py --aplicar` (never bands for producers; names without `@` belong to the workspace, with `@` are outside). Verify with `maestri list` on each. Names may differ; identify the caller by `maestro: true` in `You:`.
 
 ## 3. Roles
 
@@ -152,16 +157,16 @@ The following three global Maestro presets (all with `--maestro on`) capture the
 
 | CLI | Preset name | Default model | Standing instructions & hook scope |
 |---|---|---|---|
-| `claude` (default) | **Maestro** | `opus` | `--append-system-prompt-file` + `maestro/settings.gerado.json` (`.json.bak` on change) |
-| `codex` | **Maestro GPT** | `gpt-6.2-sol` (`medium`) | `~/.maestri/maestro-gpt/AGENTS.md` + `.codex/hooks.json`; skill linked at `$CODEX_HOME/skills/maestro-equipe` or `~/.agents/skills/maestro-equipe` |
-| `agy` | **Maestro Gemini** | `gemini-4-neon` (`medium`) | `~/.maestri/maestro-gemini/.agents/rules/maestro.md` + `.agents/hooks.json`; skill linked at `~/.gemini/config/skills/maestro-equipe` |
+| `claude` (default) | **Melchior** | `opus` | `--append-system-prompt-file` + `maestro/settings.gerado.json` (`.json.bak` on change) |
+| `codex` | **Casper** | `gpt-6.3-astra` (`medium`; fallback `gpt-6.2-sol`) | `~/.maestri/maestro-gpt/AGENTS.md` + `.codex/hooks.json`; skill linked at `$CODEX_HOME/skills/maestro-equipe` or `~/.agents/skills/maestro-equipe` |
+| `agy` | **Balthasar** | `gemini-4-neon` (`medium`) | `~/.maestri/maestro-gemini/.agents/rules/maestro.md` + `.agents/hooks.json`; skill linked at `~/.gemini/config/skills/maestro-equipe` |
 
-**Per-workspace Conselho checklist:** Open the global `Maestro`, `Maestro GPT`, and `Maestro Gemini` presets in the workspace; they take the workspace from the folder they open in via `MAESTRO_PROJETO`. Connections are per workspace: connect all three Maestros to each other and each to every producer (`maestri connect`); verify with `maestri list`. The first holder runs `python <SKILL>/scripts/passar_bastao.py --iniciar --para "<You>" --motivo "..."`; later handoffs use `python <SKILL>/scripts/passar_bastao.py --para "<successor>" --motivo "..."`.
+**Per-workspace Conselho checklist:** Open the global `Melchior`, `Casper`, and `Balthasar` presets in the workspace; they take the workspace from `MAESTRO_PROJETO`. Wire missing direct ropes with `python <SKILL>/scripts/montar_magi.py --aplicar` (names without `@` are in-workspace; `@` is outside); verify with `maestri list` and `python <SKILL>/scripts/retomar.py`. Whichever Maestro receives the user's message claims it with `python <SKILL>/scripts/magi_pedido.py assumir <ID>` and coordinates immediately.
 
 - **Hooks are the only hard block:** standing instructions (`sistema.md`, `AGENTS.md`, `maestro.md`) are advisory; `guarda.py` and `inicio.py` enforce the boundary. In Codex and Antigravity, the hook config is scoped to the Maestro role folder so producers never inherit it.
 - When the kit blocks a command, write dispatch, board, and context files only with the Maestro's file tool (Write/Edit), never via shell (`sed`, `cp`, redirection); use `maestri ask --raw` only for authorized cases (approving in-scope tool/file/shell permissions as in `references/comunicacao.md:169-172`, folder trust as in `setup.md:94`, or terminal maintenance) and announce it—never to work around blocked work.
 - **Codex hook trust:** Codex marks new or modified hooks for review and skips them until trusted. After running `instalar.py --cli codex` or updating hooks, open `/hooks` in the `Maestro GPT` terminal to review and trust the Maestro hooks before starting work, then verify discovery and blocking.
-- **Switching Maestro:** Before each round check `cotas.py`; at 80% in any applicable window or a veto, suspend new batches. Refresh readings older than one hour; unknown is not spare capacity. Choose a connected consenting peer below 80% in all relevant windows and without veto, with greatest minimum headroom (tie: Claude, GPT, Gemini); if none qualifies, record a pause. Finish the batch, reconcile reports and permissions, and record IDs, results, dependencies and next action in the board. The successor checks identity and availability via `inventario.py` and `maestri list`. The holder runs `python <SKILL>/scripts/passar_bastao.py --para "<Nome>" --motivo "<linha>"`, then notifies the successor with the board path. The successor checks baton, inventory, connections, pending work and quotas before dispatch; late notices retain the original recipient. If the holder loses the session, freeze dispatches; recovery via `--forcar --motivo "<linha>"` requires user authorization.
+- **Switching Maestro (MAGI handoff):** Before each round check `cotas.py`; at ≥ 80% in any applicable window or a veto, hand off or pause. Refresh readings older than one hour; unknown is not spare capacity. Choose a connected peer below 80% and without veto, with greatest minimum headroom (tie: Claude, GPT, Gemini). Drain your active batch, release OS locks, run `python <SKILL>/scripts/magi_pedido.py oferecer <ID> --para "<Nome>"`, and send the printed `maestri ask` line. The receiver syncs via `retomar.py`, checks `inventario.py`, `maestri list`, and `cotas.py`, runs `python <SKILL>/scripts/magi_pedido.py aceitar <ID> --geracao <N>`, and replies `<ID> assumido`. On 5 min timeout without acceptance, cancel with `python <SKILL>/scripts/magi_pedido.py cancelar <ID> --geracao <N>`. Late producer notices are logged as `retorno` and reconciled by the current owner by report path.
 - Re-run the installer if you move the skill (`--dry-run` prints every file and preset command without writing).
 - Keep `resumeSessionsOnRelaunch` disabled and Maestro's preset without `--continue`. In Claude Code and Codex, `SessionStart` fires on `startup`, `resume`, `clear`, and `compact` (`inicio.py` re-presents the checklist and resets session state in `.maestri/sessoes-maestro/`). In Antigravity (`agy`), `SessionStart` fires on new conversations, so keeping session resume disabled ensures every Maestro session runs the startup hook cleanly (`.maestri/` is covered by `.gitignore`).
 - Test: `python <SKILL>/maestro/guarda.py --teste`. Emergency: open the terminal with `MAESTRO_GUARDA=off`.
@@ -170,7 +175,11 @@ The following three global Maestro presets (all with `--maestro on`) capture the
 ## 9. Project Git
 
 - `.gitignore` with `.maestri/` (roles, dispatches, reports, context), `node_modules`, builds, `.env*` (except `!.env.example`), and `.worktrees/`; a producer edits it.
-- Small commits, only in the user's name. Commit and push belong to Maestro; push and opening a PR require explicit authorization for that push or PR. A producer may only open a PR with `gh pr create` if the dispatch states the user authorized that PR and the branch was already pushed by Maestro.
+- Small commits, only in the user's name. Commit and push belong to Maestro; reading git (`git status --short`, `git diff --stat`, `git log -5 --oneline`) stays direct, while git writes go through `magi_lock.py` (explicit paths, no `git add -A`):
+  - `python <SKILL>/scripts/magi_lock.py run --recurso git --dono "<You>" --caminho "<arquivo>" -- git add -- "<arquivo>"`
+  - `python <SKILL>/scripts/magi_lock.py run --recurso git --dono "<You>" -- git commit -m "<tipo>(<escopo>): <descrição>"`
+  - `python <SKILL>/scripts/magi_lock.py run --recurso git --dono "<You>" -- git push origin main`
+- Push and opening a PR require explicit authorization for that push or PR. A producer may only open a PR with `gh pr create` if the dispatch states the user authorized that PR and the branch was already pushed by Maestro.
 - In a shared repository, preserve changes outside the dispatch scope. Check paths against all active dispatches and identify the owner. Ask explicit user authorization before discarding. After authorization, check with `git diff --stat` and back up the affected change before discarding.
 - The Maestro kit blocks the Maestro from deleting files or running ad-hoc shell commands.
 - Dispatch cleanup of stray producer files to the Batedor, after explicit user authorization to delete.

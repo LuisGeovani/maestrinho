@@ -64,6 +64,7 @@ IDs = `<model>-<effort>` (e.g. `gemini-4-neon-high`). Higher effort spends more 
 | **Orchestrator (Argon)** `gemini-pro-orchestrator-argon` | the same, with Argon planning | — | fixed |
 | **Gemini 4 Argon** (30/09/2026) | Enterprise-only in December 2026; **middle-tier model** of the Gemini ladder: long, drafting/engineering tasks that need more care than Hydrogen, broad refactoring, a second Gemini voice when Neon is busy; AA II v5.0.2 51 high / 48 medium, DeepSWE 77,9%, dense multimodal (LVBench 91,7%); own weekly cap where offered | high-risk N3 (Neon beats Argon on quality `[incerto]`); trivial volume (spends the cap for nothing) | medium (starting point); high only if it adds hard reasoning + broad context; low on trivial work |
 | **Gemini 3.8 Flash** | triage and N0 classification of already-converted text; Enterprise only in December 2026 | terminal agent (TB 4.1 18%), code and source/fact verification | low/medium |
+| **Gemini Helium** (`gemini-helium`) `[incerto]` | known in the Antigravity picker | **not approved for dispatch until evaluated** | — |
 | **Gemini 4 Carbon** ($4/$20) | long tasks; AA II 60 high; official TB 4.1 64.5% | check entitlement: paid Pro or eligible trial, Ultra and Enterprise; slow | medium |
 | **Claude Opus 5.5 / Sonnet 5.5 on agy** | the same Anthropic models **without spending the Claude Pro** ("Claude and GPT" pool); **1st choice within the Claude family**, before Claude Code | — | medium (starting point); high only with evaluation |
 | **GPT-OSS 120B** | — | removed in December 2026 | do not route |
@@ -76,6 +77,7 @@ Current version: **GPT-6.2** (17/11/2026). Efforts in Codex: `low`, `medium`, `h
 
 | Modelo | Good at | Avoid | Effort |
 |---|---|---|---|
+| **gpt-6.3-astra** `[incerto]` | heavy tier (same weight `80` as `gpt-6.2-astra`): Conselho (`Casper`, fallback `gpt-6.2-sol`), N3 risk and escalation with evaluation | routine and use without a cost evaluation | `medium` in Conselho; `high` only with evaluation |
 | **gpt-6.2-astra** ($8/$40) | Conselho (GPT voice), N3 risk and escalation with evaluation | routine (Plus: estimated 6–50 msgs per 5 h) and use without a cost evaluation | medium/high only in Conselho, N3 risk or escalation with evaluation; xhigh only with real gain |
 | **gpt-6.2-sol** ($2/$10) | GPT middle tier: code from a specification, verification with shell and **diff review** (AA II 57 vs Astra 62, TB 4.1 61.5% vs 62.1%, one quarter of API price; AA II is secondary) | simple N0–N1 that fit in Luna or Terra | medium (default; `low` only on demand for simple code); high for difficult logic or difficult reviews |
 | **gpt-6.1-terra** ($1/$5) | fast writing, summaries, format conversion and vision | hard code (official TB 4.1 53.3%, AA TB 4.1 55.6%; AA II 51) | low on text triage; medium on text/vision |

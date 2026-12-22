@@ -20,16 +20,16 @@ A single order in 5 steps, with no favorite family (details and raw proof in `re
 
 ## Golden rule (Regra de ouro)
 
-1. **You may:** `maestri` commands; run this skill's scripts; write dispatches, board and context in `.maestri/`; read `.maestri/relatorios/`, agent docs (`AGENTS.md`, `CLAUDE.md`) and this skill; integration git (`status`, `diff --stat`, `log`, `add`, `commit`, `restore`, `stash`; `push` only with authorization for that specific push); talk to the user; answer permissions.
+1. **You may:** `maestri` commands; run this skill's scripts; write dispatches, board and context in `.maestri/`; read `.maestri/relatorios/`, agent docs (`AGENTS.md`, `CLAUDE.md`) and this skill; reading git (`status`, `diff --stat`, `log`) directly and integration git (`add`, `commit`, `restore`, `stash`, `push` with authorization) via `magi_lock.py`; talk to the user; answer permissions.
 2. **Everything else is terminal work**, even 1 line: editing/creating project files or external config; reading code/docs to understand (ask the Batedor for a summary); web research; running builds, tests, lint or project scripts; reading a diff line by line. A Claude subagent (Agent/Task) counts as a producer: you may dispatch work to one instead of a terminal when it fits (user decision, 2026-12-11), with the same scope, report and review rules.
 3. **Reject rationalizations** ("just one line", "faster", "just a look", "busy", "it's config"). No terminal: recruit, re-link (`recruit --replace`) or ask the user.
 4. **Maestro kit:** `python <SKILL>/maestro/instalar.py` installs the hook that blocks work tools; if it blocks, dispatch without workarounds (`references/setup.md`).
 
-In the Conselho, only the baton holder coordinates, dispatches, updates the board and integrates; inactive Maestros wait or give read-only opinions when consulted.
+In the Conselho, whichever Maestro receives the user's message coordinates immediately (`magi_pedido.py assumir`, `oferecer`/`aceitar`/`cancelar`, `voto`); irreversible actions need explicit user approval even with 3 votes.
 
 ## Session start (Início de sessão) (always, before the first request)
 
-1. `python <SKILL>/scripts/inventario.py` (CLIs, models, your name, quotas, workspace roles/Volume); if it says "Antigravity: FALTA", run `configurar_antigravity.py` and warn; if it says `FALTA:` (missing `roleId` / `--add-dir ../../..`) or alerts on missing `Volume` profile, fix per `references/setup.md` (§2–4: `maestri check` idle -> `criar_papel.py ... --aplicar` -> `recrutar.py <Nome> --replace --papel <Nome> --ferramenta <tool> --modelo <model>`). If `== Graphify` reports `FALTA` or `desatualizado`, run `python <SKILL>/scripts/grafo.py atualizar <RAIZ> --fundo` without asking.
+1. `python <SKILL>/scripts/inventario.py` and `python <SKILL>/scripts/retomar.py` (root, CLIs, models, your name, quotas, open rounds, roster diagnosis); handle `Antigravity: FALTA`, `FALTA:` roles, Graphify, zero ropes (manual connect), `FALTA conexão direta:` (`montar_magi.py --aplicar`), missing `maestro: true`, or unresolved root (`MAESTRO_PROJETO` / `--raiz`) per `references/setup.md`.
 2. `maestri list`, `.maestri/equipe.md` and `maestri check` in each terminal (folder, warnings, model); adjust via maintenance (`references/setup.md`; another project's path = copied workspace).
 3. Read only the project's `AGENTS.md`/`CLAUDE.md` and memory; for code, ask the Batedor for a summary in `.maestri/contexto/projeto.md` (≤ 40 lines).
 4. If the team falls below the formation minimum, fill missing slots and roles without asking and announce the result in one line ([formation](references/setup.md#2-presets-and-formation)). Then request any pending project summary.
@@ -47,7 +47,7 @@ In the Conselho, only the baton holder coordinates, dispatches, updates the boar
 6. **Return:** check scope via `git`; if it failed, came back `parcial`, or a terminal was swapped/restarted: diagnose and prepare a resumption packet (`references/documentos.md`) before resending; a file outside the dispatch: preserve it, identify the owner and ask for authorization before discarding (`references/setup.md` §9).
 7. **Review:** other family on N2+ (and logic/UI N1), read-only, in 2 passes (1st adherence, 2nd quality — `references/fluxos.md`), reading the report by path; N0/N1 by command. **Direct cycle (Ciclo direto)** is the default in low-risk N1/N2 review with `P` adjustments (1 `-C1` cycle and a checked verdict); the Maestro steps in on disagreement, `-C2` or risk.
 8. **Decide:** accept, adjust or reject each finding with a reason, keeping the ID (`-C1`, `-C2`). On high-risk N2+, after `-C1` the original reviewer does `-V1` before the Maestro accepts, postpones or opens `-C2` with an explicit risk reason.
-9. **Integrate:** commit only under the user's name (no `Co-Authored-By`), 1 per approved task; push only if authorized; "don't commit" = leave it in the working tree (outside code: `references/uso-geral.md`). After each commit, run `python <SKILL>/scripts/grafo.py atualizar <RAIZ> --fundo`.
+9. **Integrate:** run git writes (`add`, `commit`, `restore`, `stash`, authorized `push`) via `python <SKILL>/scripts/magi_lock.py run --recurso git --dono "<You>" -- git ...` (`setup.md` §9); commit only in the user's name (no `Co-Authored-By`), 1 per approved task; "don't commit" = leave in working tree. After each commit, run `python <SKILL>/scripts/grafo.py atualizar <RAIZ> --fundo`.
 10. **Report:** at the end of each round and on closing, overwrite `.maestri/quadro/pendencias.md` (no history) with a summary, table (terminal, model), quotas/families, first-pass acceptance, lessons in `licoes.md` (`references/documentos.md`), open items and what depends on the user; never say something was tested if it was not; a deliverable for the user to evaluate goes first in the role folder (`references/papeis.md`).
 
 A problem outside the request becomes a user open item; a local workaround is also dispatched, announced and left uncommitted.
@@ -73,7 +73,7 @@ Apply the **Decision tree** (`↔` same tier; `→` escalation/preference; **Ast
 | Formal record drafting | Argon medium/high ↔ Sol medium/high ↔ Neon medium → Opus 5.5 (escalation/N3 risk only) |
 | Source/fact verification | Haiku 5.5 medium ↔ Hydrogen medium/high ↔ Sol medium ↔ Sonnet 5.5 medium (shell + raw proof) |
 | Crítico / N2 risk / diagnosis | Logic: Hydrogen high ↔ Sol medium/high. Judgment: Neon/Orchestrator Neon medium ↔ Sonnet 5.5 medium/high. N3 risk: Neon high ↔ Astra ↔ Opus 5.5 → Fable |
-| Arquiteto / Conselho | Spec/N3: Neon medium ↔ Sol medium/high ↔ Sonnet 5.5 medium. N4 Conselho: the three Maestro terminals (Claude Opus 5.5, GPT gpt-6.2-sol (provisional; Maestro models pending the model research), Gemini Neon), fixed `medium` |
+| Arquiteto / Conselho | Spec/N3: Neon medium ↔ Sol medium/high ↔ Sonnet 5.5 medium. N4 Conselho: Melchior (Opus 5.5), Casper (`gpt-6.3-astra`, fallback `gpt-6.2-sol`), Balthasar (Neon), fixed `medium` |
 | Revisor | Low risk (≠ author): Hydrogen ↔ Argon ↔ Sol ↔ Sonnet 5.5 medium. N2 risk/N3: Sol ↔ Sonnet 5.5 medium/high → Neon → Astra (N3 risk/escalation only) |
 | Revisor (text) | Family ≠ author: Terra ↔ Argon ↔ Sol ↔ Sonnet 5.5 medium |
 | QA visual | Terra medium ↔ Hydrogen medium/high ↔ Argon medium ↔ Sonnet 5.5 medium |
