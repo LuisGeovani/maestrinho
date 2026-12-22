@@ -385,6 +385,8 @@ def _diario_travado(quadro, apos=0, limite=None):
     for arquivo in arquivos:
         completos, _, _ = _ler_segmento(arquivo)
         for evento in completos:
+            if not isinstance(evento, dict) or type(evento.get("seq")) is not int or not isinstance(evento.get("tipo"), str):
+                raise ValueError("Registro inválido no diário.")
             if evento["seq"] > apos:
                 eventos.append(evento)
                 if limite is not None and len(eventos) == limite:
@@ -556,7 +558,11 @@ def ler_delta(raiz, terminal: str, sessao: str, *, limite: int | None = None) ->
 def _claims(eventos):
     estados = {}
     for evento in eventos:
+        if not isinstance(evento, dict) or not isinstance(evento.get("tipo"), str):
+            raise ValueError("Registro inválido no diário.")
         if evento["tipo"] in ("claim", "handoff_oferta", "handoff_aceite", "handoff_cancelado"):
+            if not isinstance(evento.get("pedido"), str):
+                raise ValueError("Registro inválido no diário.")
             estados[evento["pedido"]] = evento
     return estados
 
@@ -626,4 +632,31 @@ def aceitar_handoff(raiz, pedido, destino, geracao) -> dict:
 
 def cancelar_handoff(raiz, pedido, dono, geracao) -> dict:
     return _handoff(raiz, pedido, dono, geracao, "handoff_cancelado")
+
+
+def registrar_voto_conselho(raiz, *, por: str, rodada: str, versao: int, mocao: str,
+                            irreversivel: bool, votos: dict[str, str], resultado: str) -> dict:
+    """Bind (rodada, versao) to one motion and reversibility atomically under diario.lock."""
+    if not all(isinstance(campo, str) and campo.strip() for campo in (por, rodada, mocao, resultado)):
+        raise ValueError("Voto do Conselho exige autor, rodada, moção e resultado.")
+    if type(versao) is not int or versao < 1 or type(irreversivel) is not bool:
+        raise ValueError("Versão ou classificação do voto inválida.")
+    with _lock_diario(raiz, por):
+        quadro = _quadro(raiz)
+        for evento in _diario_travado(quadro):
+            if (evento.get("tipo") == "voto_conselho"
+                    and evento.get("rodada") == rodada
+                    and evento.get("versao") == versao
+                    and (evento.get("mocao") != mocao
+                         or not isinstance(evento.get("irreversivel"), bool)
+                         or evento.get("irreversivel") != irreversivel)):
+                raise ConflitoClaim(
+                    f"Versão {versao} de {rodada} já vinculada a outra moção ou classificação."
+                )
+        return _anexar_travado(quadro, {
+            "tipo": "voto_conselho", "por": por, "rodada": rodada, "versao": versao,
+            "mocao": mocao, "irreversivel": irreversivel, "votos": votos,
+            "resultado": resultado,
+        })
+
 

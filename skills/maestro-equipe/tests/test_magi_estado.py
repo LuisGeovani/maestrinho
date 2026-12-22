@@ -383,6 +383,33 @@ class TestMagiEstado(unittest.TestCase):
             magi_lock._executar_protegido(self.raiz, [], "concorrente", timeout=2)
         self.assertTrue(marcador.exists())
 
+    def test_voto_conselho_vincula_mocao_por_versao_atomicamente(self):
+        ev1 = estado.registrar_voto_conselho(
+            self.raiz, por="Casper", rodada="DEC-1", versao=1, mocao="Alternativa A",
+            irreversivel=False, votos={"Casper": "aprovar", "Melchior": "aprovar"}, resultado="aprovado",
+        )
+        self.assertEqual(ev1["seq"], 1)
+        ev2 = estado.registrar_voto_conselho(
+            self.raiz, por="Melchior", rodada="DEC-1", versao=1, mocao="Alternativa A",
+            irreversivel=False, votos={"Casper": "aprovar", "Melchior": "aprovar"}, resultado="aprovado",
+        )
+        self.assertEqual(ev2["seq"], 2)
+        with self.assertRaises(estado.ConflitoClaim):
+            estado.registrar_voto_conselho(
+                self.raiz, por="Balthasar", rodada="DEC-1", versao=1, mocao="Alternativa B",
+                irreversivel=False, votos={"Balthasar": "aprovar"}, resultado="sem_quorum",
+            )
+        with self.assertRaises(estado.ConflitoClaim):
+            estado.registrar_voto_conselho(
+                self.raiz, por="Balthasar", rodada="DEC-1", versao=1, mocao="Alternativa A",
+                irreversivel=True, votos={"Balthasar": "aprovar"}, resultado="sem_unanimidade",
+            )
+        ev3 = estado.registrar_voto_conselho(
+            self.raiz, por="Balthasar", rodada="DEC-1", versao=2, mocao="Alternativa B",
+            irreversivel=False, votos={"Balthasar": "aprovar"}, resultado="sem_quorum",
+        )
+        self.assertEqual(ev3["seq"], 3)
+
 
 if __name__ == "__main__":
     unittest.main()
