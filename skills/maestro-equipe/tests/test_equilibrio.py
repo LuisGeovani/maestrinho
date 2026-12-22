@@ -235,7 +235,7 @@ class TestEquilibrio(unittest.TestCase):
         self.assertIn("semanal 30%", resumo_claude)
         codigo, saida, _, enviar = self.rodar_lote("--sem-rodape")
         self.assertEqual(codigo, 0)
-        self.assertEqual(set(enviar.call_args.args[1]), {"Prumo", "Malho"})
+        self.assertEqual({a for chamada in enviar.call_args_list for a in chamada.args[1]}, {"Prumo", "Malho"})
         self.assertIn("aviso: Claude Code/Limites do plano: unknown", saida)
 
     def test_claude_com_reset_valido_retem_codex_e_gemini(self):
@@ -250,7 +250,7 @@ class TestEquilibrio(unittest.TestCase):
         self.preparar_comparacao_com_claude(idade=2)
         codigo, saida, _, enviar = self.rodar_lote("--sem-rodape")
         self.assertEqual(codigo, 0)
-        self.assertEqual(set(enviar.call_args.args[1]), {"Prumo", "Malho"})
+        self.assertEqual({a for chamada in enviar.call_args_list for a in chamada.args[1]}, {"Prumo", "Malho"})
         self.assertIn("aviso: Claude Code/Limites do plano: unknown (last reading was 2.0 h ago)", saida)
 
         dados = json.loads(self.status.read_text(encoding="utf-8"))
@@ -433,7 +433,7 @@ class TestEquilibrio(unittest.TestCase):
                     self.assertEqual(codigo, 0)
                     self.assertIn(aviso, saida)
                     self.assertNotIn("RETIDO (equilíbrio)", saida)
-                    self.assertEqual(len(enviar.call_args.args[1]), 7)
+                    self.assertEqual(sum(len(chamada.args[1]) for chamada in enviar.call_args_list), 7)
 
     def test_status_ignora_entradas_invalidas_e_preserva_pools_validos(self):
         self.cotas_do_caso()
@@ -453,14 +453,14 @@ class TestEquilibrio(unittest.TestCase):
         self.assertEqual(codigo, 0)
         self.assertIn("aviso: could not read quota data: estrutura inesperada", saida)
         self.assertNotIn("RETIDO (equilíbrio)", saida)
-        self.assertEqual(len(enviar.call_args.args[1]), 7)
+        self.assertEqual(sum(len(chamada.args[1]) for chamada in enviar.call_args_list), 7)
 
     def test_oserror_ao_gravar_log_so_avisa(self):
         self.cotas_do_caso(idade_claude=2)
         self.log.mkdir()  # Tentar abrir um diretório para escrita produz OSError.
         codigo, saida, _, enviar = self.rodar_lote("--sem-rodape")
         self.assertEqual(codigo, 0)
-        self.assertEqual(len(enviar.call_args.args[1]), 7)
+        self.assertEqual(sum(len(chamada.args[1]) for chamada in enviar.call_args_list), 7)
         self.assertIn("aviso: could not log deliveries in distribuicao.log", saida)
         self.assertIn("Distribuição do lote: Claude 2 · GPT 1 · Gemini 2 · aberto 1 · desconhecido 1", saida)
 
@@ -496,7 +496,7 @@ class TestEquilibrio(unittest.TestCase):
         self.cotas_do_caso(idade_claude=2)
         codigo, saida, esperar, enviar = self.rodar_lote("--sem-rodape", falhas={"Ferro": "rejeitado"})
         self.assertEqual(codigo, 1)
-        prompts = enviar.call_args.args[1]
+        prompts = {a for chamada in enviar.call_args_list for a in chamada.args[1]}
         self.assertEqual(set(prompts), {"Tocha", "Vela", "Prumo", "Malho", "Ferro", "Pavio", "Ausente"})
         self.assertEqual(esperar.call_count, len(prompts))
         esperado = "Claude 2 · GPT 1 · Gemini 1 · aberto 1 · desconhecido 1"
@@ -526,7 +526,7 @@ class TestEquilibrio(unittest.TestCase):
         self.cotas_do_caso()
         codigo, saida, _, enviar = self.rodar_lote("--sem-rodape")
         self.assertEqual(codigo, 1)
-        self.assertNotIn("Tocha", enviar.call_args.args[1])
+        self.assertNotIn("Tocha", {a for chamada in enviar.call_args_list for a in chamada.args[1]})
         self.assertIn(RETENCAO, saida)
         self.assertIn("Distribuição do lote: " + DISTRIBUICAO, saida)
         self.assertNotIn("\tT1\t", self.log.read_text(encoding="utf-8"))
@@ -535,7 +535,8 @@ class TestEquilibrio(unittest.TestCase):
         self.cotas_do_caso()
 
         def gravar_relatorios(exe, pendentes, inicio, minutos, **_):
-            self.assertEqual(len(self.log.read_text(encoding="utf-8").splitlines()), 5)
+            if "Ferro" in pendentes and self.log.exists():
+                self.assertNotIn("\tFerro\t", self.log.read_text(encoding="utf-8"))
             for caminho, _ in pendentes.values():
                 caminho.write_text("STATUS: pronto", encoding="utf-8")
             return set()
@@ -639,7 +640,8 @@ class TestEquilibrio(unittest.TestCase):
         self.cotas_do_caso(idade_claude=2)
 
         def gravar_relatorios(exe, pendentes, inicio, minutos, **_):
-            self.assertNotIn("\tT5\t", self.log.read_text(encoding="utf-8"))
+            if "Ferro" in pendentes and self.log.exists():
+                self.assertNotIn("\tT5\t", self.log.read_text(encoding="utf-8"))
             for caminho, _ in pendentes.values():
                 caminho.write_text("STATUS: pronto", encoding="utf-8")
             return set()
@@ -1073,6 +1075,28 @@ class TestEquilibrio(unittest.TestCase):
                 )
                 self.assertEqual(retidas, [])
                 self.assertEqual(aceitas["A"][4], custo)
+
+    def test_agy_162_valida_alias_divergencia_e_modelo_desconhecido(self):
+        pools = self.cotas_do_caso()
+        rodape = "? for shortcuts    auto · Gemini {} · medium"
+
+        def avaliar(nome, rota):
+            self.preset.return_value = (rodape.format(nome), "")
+            return self.avaliar(f"### A | C1\nTamanho: P\nRoteamento: {rota} medium\n", pools)
+
+        aceitas, retidas, _ = avaliar("Hydrogen", "gemini-4-hydrogen")
+        self.assertEqual(retidas, [])
+        self.assertEqual(aceitas["A"][1:5], ("Gemini", "Gemini Models", "", 30))
+        aceitas, retidas, _ = avaliar("Neon", "gemini-4-hydrogen")
+        self.assertFalse(aceitas)
+        self.assertEqual(retidas, ["RETIDO (modelo divergente): A roda neon, não gemini-4-hydrogen."])
+        aceitas, retidas, avisos = avaliar("Helium", "gemini-4-hydrogen")
+        self.assertEqual(retidas, [])
+        self.assertIsNone(aceitas["A"][4])
+        self.assertIn("model not identified", avisos)
+        aceitas, retidas, _ = avaliar("Helium", "Gemini Helium")
+        self.assertFalse(aceitas)
+        self.assertTrue(retidas[0].startswith("RETIDO (modelo desconhecido): Gemini Helium;"), retidas)
 
     def test_rodape_claude_sem_modelo_depende_da_formacao(self):
         pools = self.cotas_do_caso()

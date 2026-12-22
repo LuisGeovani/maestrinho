@@ -89,6 +89,38 @@ AGY_CINZA_MENU_MEDIUM = """> /model
 AGY_CINZA_APOS_ESC = AGY_CINZA_LOW.replace(
     "\n ┃ Gemini 4 Carbon", "\n> /model\n  ⎿  Exited /model command\n\n ┃ Gemini 4 Carbon",
 )
+AGY_162_OCIOSO = """  Antigravity CLI 1.6.2
+  Gemini Hydrogen (Medium)
+
+ ┃ Introducing Gemini Helium
+ ┃ The next evolution of Gemini models for efficient, fast tasks.
+ ┃ esc to dismiss
+─────────────────────────────────────────────────────────────────────────────────────────────
+> Auto mode: edits & safe commands auto-approved (shift+tab to cycle)
+─────────────────────────────────────────────────────────────────────────────────────────────
+? for shortcuts                                                                auto · Gemini Hydrogen · medium
+"""
+AGY_162_MENU = """Switch Model
+
+  Search:\x20\x20
+          ────────────────────
+
+  Gemini Neon
+  Gemini Carbon
+  Gemini Helium
+> Gemini Hydrogen   (current)
+  Orchestrator
+  Claude Opus 5.5
+  Claude Sonnet 5.5
+
+  Effort  ◂      ◉──────────○──────────○──────────○      ▸
+                low      medium      high       xhigh\x20\x20\x20
+            Faster responses, lighter reasoning — great for simpler tasks
+
+Keyboard: ↑/↓ Navigate  ←/→ Effort  enter Select  esc Go Back
+
+                                                                                 auto · Gemini Hydrogen · low
+"""
 CAPTURAS_REAIS = (
     ("Seixo caminho completo", "codex",
      r"  GPT-6.1 Terra medium · ~\Documents\Desenvolvimento Web\maestrinho\.maestri\roles\18e898a0-4995-43ac-b407-b60b34e2ef18",
@@ -345,6 +377,58 @@ class TestEffort(unittest.TestCase):
                     "claude", "medium", inicial, (r"/effort\r", confirmacao + menu, 0), ("s", final, 0),
                 ), (final, "medium"))
 
+    def test_agy_162_slider_usa_marcador_e_confirma_no_rodape(self):
+        trilho_low = "◉──────────○──────────○──────────○"
+        trilho_medium = "●━━━━━━━━━━◉──────────○──────────○"
+        trilho_high = "●━━━━━━━━━━●━━━━━━━━━━◉──────────○"
+
+        def menu(trilho, rodape):
+            return AGY_162_MENU.replace(trilho_low, trilho).replace(" · low", f" · {rodape}")
+
+        for anterior, pedido, teclas in (
+            ("low", "medium", (("\x1b[C", trilho_medium),)),
+            ("low", "high", (("\x1b[C", trilho_medium), ("\x1b[C", trilho_high))),
+            ("high", "low", (("\x1b[D", trilho_medium), ("\x1b[D", trilho_low))),
+        ):
+            with self.subTest(anterior=anterior, pedido=pedido):
+                inicial = AGY_162_OCIOSO.replace(" · medium", f" · {anterior}")
+                final = AGY_162_OCIOSO.replace(" · medium", f" · {pedido}")
+                inicio = trilho_low if anterior == "low" else trilho_high
+                passos = [(r"/model\r", menu(inicio, anterior), 0)]
+                passos.extend((tecla, menu(trilho, anterior), 0) for tecla, trilho in teclas)
+                passos.append((r"\r", final, 0))
+                self.assertEqual(self.verificar("agy", pedido, inicial, *passos), (final, pedido))
+
+    def test_agy_162_banner_alvo_nao_substitui_rodape_antigo_apos_troca(self):
+        inicial = AGY_162_OCIOSO.replace(" · medium", " · low")
+        menu_medium = AGY_162_MENU.replace("◉──────────○", "●━━━━━━━━━━◉", 1)
+        self.assertEqual(self.verificar(
+            "agy", "medium", inicial, (r"/model\r", AGY_162_MENU, 0),
+            ("\x1b[C", menu_medium, 0), (r"\r", inicial, 0),
+        ), (None, "low"))
+
+    def test_agy_162_effort_ja_confirmado_nao_envia_tecla(self):
+        for tela in (AGY_162_OCIOSO, AGY_162_OCIOSO.replace("? for shortcuts", "")):
+            self.assertEqual(self.verificar("antigravity", "medium", tela), (tela, "medium"))
+
+    def test_agy_ignora_texto_identico_ao_rodape_na_conversa(self):
+        for texto in ("Gemini Hydrogen · high", "auto · Gemini Hydrogen · high"):
+            with self.subTest(texto=texto):
+                conversa = f"{texto}\n>\n"
+                self.assertIsNone(batch.effort_atual(conversa, "agy"))
+                for rodape in ("? for shortcuts    auto · Gemini Hydrogen · low",
+                               "Gemini 4 Hydrogen (Low) auto shift+tab"):
+                    self.assertEqual(batch.effort_atual(conversa + rodape, "agy"), "low")
+
+    def test_banner_agy_sem_rodape_informa_effort_sem_confirmar_envio(self):
+        for nome in ("Gemini Hydrogen", "Gemini 4 Hydrogen"):
+            tela = f"  Antigravity CLI 1.6.2\n  {nome} (Medium)\n>\n"
+            with self.subTest(nome=nome):
+                self.assertEqual(batch.effort_atual(tela, "agy", aceitar_banner=True), "medium")
+                self.assertIsNone(batch.effort_atual(tela, "agy"))
+                self.assertEqual(list(batch._modelos_rodape(tela)), [nome])
+                self.assertEqual(self.verificar("agy", "medium", tela), (None, None))
+
     def test_antigravity_le_a_posicao_do_slider_em_cada_passo(self):
         inicial = "›\n  auto · Gemini 4 Hydrogen · high"
         final = "›\n  auto · Gemini 4 Hydrogen · low"
@@ -516,8 +600,7 @@ class TestEffort(unittest.TestCase):
                 self.assertIn(alerta, saida.getvalue())
                 self.assertIn(alerta, log)
             self.assertEqual(cinza.tela, AGY_CINZA_APOS_ESC)
-            self.assertEqual(len(envios), 1)
-            self.assertEqual(list(envios[0]), ["Certo", "Grátis"])
+            self.assertCountEqual([list(lote) for lote in envios], [["Certo"], ["Grátis"]])
             self.assertIn("Grátis (E3) custo 0 (P)", saida.getvalue())
             self.assertNotIn("EFFORT pendente Grátis", saida.getvalue())
 

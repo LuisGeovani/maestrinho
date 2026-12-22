@@ -232,19 +232,19 @@ class TestCanais(unittest.TestCase):
             log = raiz / ".maestri" / "canais.log"
 
             def enviar_tudo(exe, prompts, timeout, *, relatorios, **kwargs):
-                self.assertEqual(set(prompts), {"Revisor", "Outro"})
-                registros = [json.loads(linha) for linha in log.read_text(encoding="utf-8").splitlines()]
-                self.assertEqual([(r["id"], r["de"], r["para"], r["status"]) for r in registros], [
-                    ("CAN-1", "Revisor", "Autor", "criada"),
-                    ("CAN-1", "Revisor", "Fonte", "existente"),
-                ])
-                self.assertTrue(all(r["hora"].endswith("+00:00") for r in registros))
-                conversas = raiz / ".maestri" / "conversas"
-                conversas.mkdir()
-                (conversas / "CAN-1.md").write_text(
-                    "".join(f"## PERGUNTA {n} | Revisor -> Autor | 10:00\n" for n in range(1, 4)),
-                    encoding="utf-8",
-                )
+                if "Revisor" in prompts:
+                    registros = [json.loads(linha) for linha in log.read_text(encoding="utf-8").splitlines()]
+                    self.assertEqual([(r["id"], r["de"], r["para"], r["status"]) for r in registros], [
+                        ("CAN-1", "Revisor", "Autor", "criada"),
+                        ("CAN-1", "Revisor", "Fonte", "existente"),
+                    ])
+                    self.assertTrue(all(r["hora"].endswith("+00:00") for r in registros))
+                    conversas = raiz / ".maestri" / "conversas"
+                    conversas.mkdir()
+                    (conversas / "CAN-1.md").write_text(
+                        "".join(f"## PERGUNTA {n} | Revisor -> Autor | 10:00\n" for n in range(1, 4)),
+                        encoding="utf-8",
+                    )
                 for arq, _ in relatorios.values():
                     arq.write_text("STATUS: pronto", encoding="utf-8")
                 return {agente: (None, None) for agente in prompts}
@@ -260,7 +260,7 @@ class TestCanais(unittest.TestCase):
             ])
             self.assertIn("conexões criadas (permanecem no canvas; remova manualmente se quiser): Revisor ↔ Autor\n", saida)
             self.assertIn("CANAL estourou teto", saida)
-            enviar.assert_called_once()
+            self.assertCountEqual([list(c.args[1]) for c in enviar.call_args_list], [["Revisor"], ["Outro"]])
 
     def test_batch_bloqueia_secao_quando_connect_falha_e_lista_ligacao_parcial(self):
         casos = [
@@ -300,10 +300,11 @@ class TestCanais(unittest.TestCase):
                 encoding="utf-8",
             )
             log = raiz / ".maestri" / "alertas.log"
-            sondou = threading.Event()
             primeira_sondagem = batch.vigiar_envio
 
             def vigiar(exe, relatorios, desde, ferramentas, maestro, canais, alertas, terminou, **kwargs):
+                sondou = threading.Event()
+
                 class PrimeiraSondagem:
                     is_set = terminou.is_set
 
@@ -327,10 +328,12 @@ class TestCanais(unittest.TestCase):
                     alerta_gravado.set()
 
             def enviar_tudo(exe, prompts, timeout, *, relatorios, **kwargs):
-                self.assertTrue(alerta_gravado.wait(2))
-                self.assertIn("teste PERMISSAO_PENDENTE Revisor ID0:", log.read_text(encoding="utf-8"))
+                if "Revisor" in prompts:
+                    self.assertTrue(alerta_gravado.wait(2))
+                    self.assertIn("teste PERMISSAO_PENDENTE Revisor ID0:", log.read_text(encoding="utf-8"))
                 for agente, status in zip(nomes, ("pronto", "parcial", "bloqueado")):
-                    relatorios[agente][0].write_text(f"STATUS: {status}", encoding="utf-8")
+                    if agente in relatorios:
+                        relatorios[agente][0].write_text(f"STATUS: {status}", encoding="utf-8")
                 return {agente: (None, None) for agente in prompts}
 
             def tela(exe, agente):
@@ -341,5 +344,5 @@ class TestCanais(unittest.TestCase):
                 codigo, _, cli, _ = self.rodar_batch(raiz, enviar_tudo=enviar_tudo, sondar_tela=tela)
             self.assertEqual(codigo, 1)
             cli.assert_not_called()
-            self.assertEqual(log.read_text(encoding="utf-8").splitlines()[-1][9:],
+            self.assertEqual(log.read_text(encoding="utf-8").splitlines()[-1][9:].split(" | tentativa ")[0],
                              "teste FIM - -: pronto 1 | parcial 1 | bloqueado 1 | sem relatório 1")

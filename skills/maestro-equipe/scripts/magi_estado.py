@@ -33,7 +33,7 @@ TIPOS = frozenset((
 LIMITE_ROTACAO = 2000
 TIMEOUT_DIARIO = 6
 _RE_ARQUIVO = re.compile(r"diario-\d{8}-\d{6}-(\d+)\.jsonl")
-_RE_RECURSO = re.compile(r"(?:diario|git|(?:rodada|terminal|cursor)-[a-z0-9][a-z0-9-]{0,99})")
+_RE_RECURSO = re.compile(r"(?:diario|git|lideres|(?:rodada|terminal|cursor)-[a-z0-9][a-z0-9-]{0,99})")
 _RE_NOME = r'"(?:\\.|[^"\\])*"'
 _ativos = threading.local()
 
@@ -188,7 +188,7 @@ def recurso_rodada(identificador: str) -> str:
 
 def _ordem(recurso):
     prefixo = recurso.split("-", 1)[0]
-    return ("rodada", "terminal", "git", "cursor", "diario").index(prefixo), recurso
+    return ("rodada", "terminal", "lideres", "git", "cursor", "diario").index(prefixo), recurso
 
 
 def _travar(fd):

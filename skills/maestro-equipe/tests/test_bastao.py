@@ -127,18 +127,25 @@ class TestTravaBatch(unittest.TestCase):
             self.assertEqual(codigo, 0, out + err)
             self.assertIn('maestri ask "Maestro Claude"', enviados["Autor"])
 
-    def test_maestro_inativo_recusado_com_mensagem_exata_sem_alertas(self):
+    def test_maestro_fora_do_bastao_envia(self):
         with tempfile.TemporaryDirectory() as pasta:
             raiz = Path(pasta)
             _escrever_bastao(raiz, ativo="Maestro GPT")
             despacho = self._despacho_minimo(raiz)
             listagem = _listagem("Maestro Claude", you_maestro=True, conectados=[("Autor", False), ("Maestro GPT", True)])
-            with patch.object(batch, "enviar_tudo") as enviar_mock:
-                codigo, out, err = self._rodar_batch(raiz, [str(despacho)], listagem, enviar=enviar_mock)
-            self.assertEqual(codigo, 2)
-            self.assertEqual(err.strip(), "ERRO: despacho recusado: Maestro Claude não é o Maestro ativo (Maestro GPT).")
-            self.assertFalse((raiz / ".maestri" / "alertas.log").exists())
-            enviar_mock.assert_not_called()
+            codigo, out, err = self._rodar_batch(raiz, [str(despacho), "--sem-rodape"], listagem)
+            self.assertEqual(codigo, 0, out + err)
+            self.assertIn("Autor (T1): terminou", out)
+
+    def test_produtor_sem_sub_rodada_e_recusado(self):
+        with tempfile.TemporaryDirectory() as pasta:
+            raiz = Path(pasta)
+            despacho = self._despacho_minimo(raiz)
+            listagem = _listagem("Produtor", you_maestro=False, conectados=[("Autor", False)])
+            codigo, out, err = self._rodar_batch(raiz, [str(despacho)], listagem)
+            self.assertEqual(codigo, 1)
+            self.assertIn("NÃO ENVIADO, 'Produtor' não está registrado", out)
+            self.assertFalse((raiz / ".maestri" / "quadro" / "locks").exists())
 
     def test_override_forjado_recusado(self):
         with tempfile.TemporaryDirectory() as pasta:
@@ -193,78 +200,37 @@ class TestTravaBatch(unittest.TestCase):
                 codigo = batch.main()
             self.assertEqual(codigo, 0, stdout.getvalue())
 
-    def test_bastao_invalido_recusado(self):
+    def test_bastao_invalido_e_ausente_nao_afetam_envio(self):
         with tempfile.TemporaryDirectory() as pasta:
             raiz = Path(pasta)
             arq = bastao.caminho_bastao(raiz)
-            arq.parent.mkdir(parents=True, exist_ok=True)
-            arq.write_text("corrompido\n", encoding="utf-8")
+            arq.parent.mkdir(parents=True)
             despacho = self._despacho_minimo(raiz)
             listagem = _listagem("Maestro Claude", you_maestro=True, conectados=[("Autor", False)])
-            codigo, _, err = self._rodar_batch(raiz, [str(despacho)], listagem)
-            self.assertEqual(codigo, 2)
-            self.assertEqual(err.strip(), bastao.ERRO_BASTAO_INVALIDO)
+            for conteudo in (None, b"corrompido", b"\xff\xfe"):
+                with self.subTest(conteudo=conteudo):
+                    if conteudo is not None:
+                        arq.write_bytes(conteudo)
+                    codigo, out, err = self._rodar_batch(raiz, [str(despacho), "--sem-rodape"], listagem)
+                    self.assertEqual(codigo, 0, out + err)
+                    self.assertFalse(err)
 
-    def test_mostrar_e_stdin_passam_pela_trava(self):
+    def test_mostrar_e_stdin_ignoram_bastao(self):
         with tempfile.TemporaryDirectory() as pasta:
             raiz = Path(pasta)
             _escrever_bastao(raiz, ativo="Maestro GPT")
             despacho = self._despacho_minimo(raiz)
             listagem = _listagem("Maestro Claude", you_maestro=True, conectados=[("Autor", False)])
+            antes = set(raiz.rglob("*"))
+            codigo, out, err = self._rodar_batch(raiz, [str(despacho), "--mostrar"], listagem)
+            self.assertEqual(codigo, 0, out + err)
+            self.assertIn("RELATORIO", out)
+            self.assertEqual(set(raiz.rglob("*")), antes)
 
-            codigo_mostrar, _, err_mostrar = self._rodar_batch(raiz, [str(despacho), "--mostrar"], listagem)
-            self.assertEqual(codigo_mostrar, 2)
-            self.assertIn("Maestro Claude não é o Maestro ativo (Maestro GPT)", err_mostrar)
-
-            conteudo_stdin = despacho.read_text(encoding="utf-8")
-            codigo_stdin, _, err_stdin = self._rodar_batch(raiz, ["-"], listagem, stdin_texto=conteudo_stdin)
-            self.assertEqual(codigo_stdin, 2)
-            self.assertIn("Maestro Claude não é o Maestro ativo (Maestro GPT)", err_stdin)
-
-    def test_sem_rodape_passa_pela_trava_com_bastao_presente(self):
-        with tempfile.TemporaryDirectory() as pasta:
-            raiz = Path(pasta)
-            _escrever_bastao(raiz, ativo="Maestro GPT")
-            despacho = raiz / "sem_rodape.md"
-            despacho.write_text("### Autor\nAção: aviso simples.\n", encoding="utf-8")
-
-            listagem_inativo = _listagem("Maestro Claude", you_maestro=True, conectados=[("Autor", False)])
-            codigo_in, _, err_in = self._rodar_batch(raiz, [str(despacho), "--sem-rodape"], listagem_inativo)
-            self.assertEqual(codigo_in, 2)
-            self.assertIn("Maestro Claude não é o Maestro ativo (Maestro GPT)", err_in)
-
-            listagem_ativo = _listagem("Maestro GPT", you_maestro=True, conectados=[("Autor", False)])
-            codigo_at, out_at, err_at = self._rodar_batch(
-                raiz, [str(despacho), "--sem-rodape", "--mostrar"], listagem_ativo
+            codigo, out, err = self._rodar_batch(
+                raiz, ["-", "--sem-rodape"], listagem, stdin_texto=despacho.read_text(encoding="utf-8"),
             )
-            self.assertEqual(codigo_at, 0, out_at + err_at)
-
-    def test_bastao_ilegivel_diretorio_utf8_invalido_e_symlink_quebrado(self):
-        with tempfile.TemporaryDirectory() as pasta:
-            raiz = Path(pasta)
-            arq = bastao.caminho_bastao(raiz)
-            arq.parent.mkdir(parents=True, exist_ok=True)
-            arq.mkdir()
-            despacho = self._despacho_minimo(raiz)
-            listagem = _listagem("Maestro Claude", you_maestro=True, conectados=[("Autor", False)])
-            codigo_dir, _, err_dir = self._rodar_batch(raiz, [str(despacho)], listagem)
-            self.assertEqual(codigo_dir, 2)
-            self.assertEqual(err_dir.strip(), bastao.ERRO_BASTAO_INVALIDO)
-
-            arq.rmdir()
-            arq.write_bytes(b"\xff\xfe\xfd")
-            codigo_utf8, _, err_utf8 = self._rodar_batch(raiz, [str(despacho)], listagem)
-            self.assertEqual(codigo_utf8, 2)
-            self.assertEqual(err_utf8.strip(), bastao.ERRO_BASTAO_INVALIDO)
-
-            arq.unlink()
-            try:
-                os.symlink(raiz / "inexistente.md", arq)
-            except OSError:
-                return
-            codigo_sym, _, err_sym = self._rodar_batch(raiz, [str(despacho)], listagem)
-            self.assertEqual(codigo_sym, 2)
-            self.assertEqual(err_sym.strip(), bastao.ERRO_BASTAO_INVALIDO)
+            self.assertEqual(codigo, 0, out + err)
 
 
 class TestPassarBastao(unittest.TestCase):
@@ -424,36 +390,6 @@ class TestPassarBastao(unittest.TestCase):
 
 
 class TestResolverRaiz(unittest.TestCase):
-    def _rodar_batch_sem_raiz(self, cwd: Path, despacho: Path, listagem: str, env_extra: dict):
-        you_nome, _, _ = bastao.maestros_na_listagem(listagem)
-        conectados = batch.agentes_list(listagem)
-        argv = ["maestri_batch.py", str(despacho), "--espera", "0"]
-        stdout = io.StringIO()
-        stderr = io.StringIO()
-        old_cwd = Path.cwd()
-        os.chdir(cwd)
-        try:
-            with (
-                patch.dict(os.environ, env_extra, clear=False),
-                patch.object(sys, "argv", argv),
-                patch.object(batch, "maestri_exe", return_value="maestri"),
-                patch.object(batch, "ler_list", return_value=(you_nome, conectados, listagem)),
-                patch.object(batch, "ler_cotas", return_value=([], [])),
-                patch.object(batch, "destino_do_agente", return_value=("GPT", "Codex", "luna")),
-                patch.object(batch, "avisar_criterios"),
-                patch.object(batch, "esperar_pronto", return_value=None),
-                patch.object(batch, "garantir_effort", return_value=("", "low")),
-                patch.object(batch, "sondar_tela", return_value=""),
-                patch.object(batch, "enviar_tudo") as enviar_mock,
-                redirect_stdout(stdout),
-                redirect_stderr(stderr),
-            ):
-                with patch.object(sys.stdout, "reconfigure", create=True):
-                    codigo = batch.main()
-        finally:
-            os.chdir(old_cwd)
-        return codigo, stdout.getvalue(), stderr.getvalue(), enviar_mock
-
     def test_env_var_vence(self):
         with tempfile.TemporaryDirectory() as pasta:
             base = Path(pasta).resolve()
@@ -513,31 +449,7 @@ class TestResolverRaiz(unittest.TestCase):
             listagem = _listagem("Maestro GPT", you_maestro=True, conectados=[("Autor", False), ("Maestro Claude", True)])
             with patch.dict(os.environ, {"MAESTRO_PROJETO": "", "MAESTRI_WORKSPACE_PATH": ""}):
                 self.assertEqual(bastao.resolver_raiz(cwd=papel), proj)
-            codigo, _, err, enviar_mock = self._rodar_batch_sem_raiz(
-                papel, despacho, listagem, {"MAESTRO_PROJETO": "", "MAESTRI_WORKSPACE_PATH": ""}
-            )
-            self.assertEqual(codigo, 2)
-            self.assertEqual(err.strip(), "ERRO: despacho recusado: Maestro GPT não é o Maestro ativo (Maestro Claude).")
-            enviar_mock.assert_not_called()
 
-    def test_pasta_global_com_maestro_projeto_recusa_nao_titular(self):
-        with tempfile.TemporaryDirectory() as pasta:
-            base = Path(pasta).resolve()
-            fake_home = base / "home"
-            pasta_gpt = fake_home / ".maestri" / "maestro-gpt"
-            pasta_gpt.mkdir(parents=True)
-            proj = base / "outro-projeto"
-            proj.mkdir()
-            _escrever_bastao(proj, ativo="Maestro Claude")
-            despacho = TestTravaBatch()._despacho_minimo(proj)
-            listagem = _listagem("Maestro GPT", you_maestro=True, conectados=[("Autor", False), ("Maestro Claude", True)])
-            with patch.object(Path, "home", return_value=fake_home):
-                codigo, _, err, enviar_mock = self._rodar_batch_sem_raiz(
-                    pasta_gpt, despacho, listagem, {"MAESTRO_PROJETO": str(proj), "MAESTRI_WORKSPACE_PATH": ""}
-                )
-            self.assertEqual(codigo, 2)
-            self.assertEqual(err.strip(), "ERRO: despacho recusado: Maestro GPT não é o Maestro ativo (Maestro Claude).")
-            enviar_mock.assert_not_called()
 
 
 if __name__ == "__main__":

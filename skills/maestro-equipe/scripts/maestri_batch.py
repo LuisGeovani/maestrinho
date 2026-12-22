@@ -34,16 +34,19 @@ import re
 import shutil
 import subprocess
 import sys
-import tempfile
 import threading
 import time
 import unicodedata
-from concurrent.futures import ThreadPoolExecutor
-from contextlib import suppress
+from concurrent.futures import Future, ThreadPoolExecutor
+from contextlib import ExitStack, suppress
 from datetime import datetime, timezone
 from pathlib import Path
+from uuid import uuid4
 
-from bastao import ERRO_IDENTIDADE_MAESTRO, ler_bastao, maestros_na_listagem, resolver_raiz
+from bastao import ERRO_IDENTIDADE_MAESTRO
+from magi_estado import (
+    LockOcupado, adquirir_lock, append_diario, escrever_atomico, listar_locks, recurso_rodada, recurso_terminal, resolver_raiz,
+)
 from cotas import LIMIAR_VETO, LOG_DISTRIBUICAO, formatar_distribuicao, ler_cotas, reset_veto
 from destravar import (
     RE_ASK, RE_ATIVIDADE_CAUDA, RE_PROMPT_VAZIO, assinatura_banner, banner_abertura, classificar_comando,
@@ -55,6 +58,7 @@ from inventario import (
 )
 
 LIMITE_JSON = 24000
+ESPERA_LOCK_TERMINAL = 15
 LIMIAR_EQUILIBRIO = 15
 LIMIAR_CUSTO = 100
 PESOS_MODELO = {
@@ -111,7 +115,7 @@ RE_MODELO_PESO = re.compile(
 EFFORT_RODAPE = "|".join(PESOS_EFFORT)
 RE_EFFORT_ROTEAMENTO = re.compile(rf"\s+({EFFORT_RODAPE})$", re.I)
 MODELO_AGY = (
-    r"gemini[-\s]\d+(?:\.\d+)?[-\s](?:neon|hydrogen|argon|flash|carbon)"
+    r"gemini[-\s]+(?:\d+(?:\.\d+)?[-\s]+)?(?:neon|hydrogen|argon|flash|carbon)"
     r"|gemini-pro-orchestrator-(?:neon|g1-pro)"
 )
 MODELO_CODEX_RODAPE = r"gpt[-\s]+\d+(?:\.\d+)?[-\s]+(?:luna|terra|sol|astra)"
@@ -119,15 +123,18 @@ MODELO_CLAUDE = r"claude[-\s]+(?:opus|sonnet|haiku|fable)(?:[-\s]+\d+(?:\.\d+)?)
 MODELO_RODAPE = rf"{MODELO_AGY}|{MODELO_CODEX_RODAPE}|{MODELO_CLAUDE}|[\w./-]+-free"
 CONTEXTO_CODEX_RODAPE = r"\d+%\s+(?:context\s+)?left"
 CAMINHO_CODEX_RODAPE = r"(?:[a-z]:[\\/]|~[\\/]|\.{1,2}[\\/]|/|\\\\)[^·]*"
+PREFIXO_RODAPE_AGY = r"(?:\? for shortcuts\s+|esc to cancel\s+)?auto\s*·\s*"
 TAREFAS_RODAPE_AGY = r"\s*·\s*(\d+ task\(s\))\s*·\s*/tasks"
+RE_RODAPE_AGY_GEMINI = re.compile(
+    rf"{PREFIXO_RODAPE_AGY}({MODELO_AGY})\s*·\s*({EFFORT_RODAPE})(?:{TAREFAS_RODAPE_AGY})?", re.I,
+)
+RE_RODAPE_AGY_LEGADO = re.compile(
+    rf"({MODELO_AGY})\s+\(({EFFORT_RODAPE})\)\s+auto(?:\s+mode)?(?:\s+shift\+tab)?", re.I,
+)
 RE_RODAPES = (
     re.compile(rf"({MODELO_RODAPE})\s*·\s*({EFFORT_RODAPE})", re.I),
-    re.compile(
-        rf"(?:\? for shortcuts\s{{2,}}|esc to cancel\s{{2,}})?"
-        rf"auto\s*·\s*({MODELO_AGY})\s*·\s*({EFFORT_RODAPE})(?:{TAREFAS_RODAPE_AGY})?",
-        re.I,
-    ),
-    re.compile(rf"({MODELO_AGY})\s+\(({EFFORT_RODAPE})\)\s+auto(?:\s+mode)?(?:\s+shift\+tab)?", re.I),
+    RE_RODAPE_AGY_GEMINI,
+    RE_RODAPE_AGY_LEGADO,
     re.compile(
         rf"({MODELO_CODEX_RODAPE})\s+({EFFORT_RODAPE})\s*·\s*"
         rf"(?:{CONTEXTO_CODEX_RODAPE}|(?:{CONTEXTO_CODEX_RODAPE}\s*·\s*)?"
@@ -135,6 +142,8 @@ RE_RODAPES = (
         re.I,
     ),
 )
+RE_INICIO_RODAPE_AGY = re.compile(PREFIXO_RODAPE_AGY, re.I)
+RE_BANNER_AGY = re.compile(rf"\s*({MODELO_AGY})\s+\(({EFFORT_RODAPE})\)\s*", re.I)
 RE_RODAPE_OPENCODE_GRATIS = re.compile(r"┃\s+Build\s*·\s*[\w. -]+\s+Free\s+OpenCode", re.I)
 RE_EFFORT_CODEX = re.compile(
     rf"({MODELO_CODEX_RODAPE})\s+({EFFORT_RODAPE})(?:\s*·[^\n]*)?", re.I,
@@ -149,8 +158,7 @@ RE_ATUALIZACAO_CODEX = re.compile(
     r"[ \t\n]*enter continue[ \t]*·[ \t]*esc skip[ \t\n]*\Z",
 )
 RE_EFFORT_AGY_CLAUDE = re.compile(
-    rf"(?:\? for shortcuts\s{{2,}}|esc to cancel\s{{2,}})?auto\s*·\s*"
-    rf"({MODELO_CLAUDE})\s*·\s*({EFFORT_RODAPE})(?:{TAREFAS_RODAPE_AGY})?", re.I,
+    rf"{PREFIXO_RODAPE_AGY}({MODELO_CLAUDE})\s*·\s*({EFFORT_RODAPE})(?:{TAREFAS_RODAPE_AGY})?", re.I,
 )
 RE_TAREFAS_AGY = re.compile(TAREFAS_RODAPE_AGY + r"\s*$", re.I | re.M)
 RE_EFFORT_CLAUDE_RODAPE = re.compile(rf"[○◯◐●◉◌◑◒◔◕◍]\s*({EFFORT_RODAPE})\s*·\s*/effort\b", re.I)
@@ -484,7 +492,7 @@ class Alertas:
         self.ocioso_min, self.parado_min = ocioso_min, parado_min
         self.permissoes, self.telas = {}, {}
         self.contagens = dict.fromkeys(("pronto", "parcial", "bloqueado", "sem relatório"), 0)
-        self.marca_envio = f"{os.getpid()}-{time.time_ns()}"
+        self.marca_envio = uuid4().hex
         self.inicio_envios = None
         self.inicio_gravado = False
         self.trava = threading.Lock()
@@ -590,7 +598,7 @@ class Alertas:
         if not self.inicio_gravado:
             return
         detalhe = " | ".join(f"{status} {n}" for status, n in self.contagens.items())
-        self.gravar("FIM", "-", "-", detalhe)
+        self.gravar("FIM", "-", "-", f"{detalhe} | tentativa {self.marca_envio}")
 
 
 def tratar_permissao(exe, agente, pedido, log, *, maestro=None, pares=(), tarefa=None, autorizar_sub=None):
@@ -1120,38 +1128,44 @@ def rodape_lider(ident, equipe, raiz):
     return "\n".join(linhas)
 
 
-def registrar_lideres(raiz, registros):
+def _ler_registros_lideres(caminho):
+    # On Windows, a concurrent atomic replacement can briefly deny a read.
+    limite = time.monotonic() + 1
+    while True:
+        try:
+            return json.loads(caminho.read_text(encoding="utf-8-sig"))
+        except PermissionError as exc:
+            # Python's Windows CRT file open can expose only errno, without winerror.
+            temporario = os.name == "nt" and (
+                getattr(exc, "winerror", None) in (5, 32, 33) or exc.errno == errno.EACCES
+            )
+            if not temporario or time.monotonic() >= limite:
+                raise
+            time.sleep(0.025)
+
+
+def registrar_lideres(raiz, registros, *, dono, rodada):
     if not registros:
         return None
     caminho = raiz / ".maestri" / "lideres.json"
-    temporario = None
     try:
-        if caminho.exists():
-            conteudo = json.loads(caminho.read_text(encoding="utf-8-sig"))
+        with adquirir_lock(raiz, "lideres", dono=dono, rodada=rodada, timeout=15):
+            try:
+                conteudo = _ler_registros_lideres(caminho)
+            except FileNotFoundError:
+                conteudo = {}
             if not isinstance(conteudo, dict):
                 return f"{caminho} deve conter um objeto JSON"
-        else:
-            conteudo = {}
-        conteudo.update(registros)
-        caminho.parent.mkdir(parents=True, exist_ok=True)
-        with tempfile.NamedTemporaryFile(mode="w", dir=caminho.parent, prefix="lideres-",
-                                         encoding="utf-8", delete=False) as arquivo:
-            temporario = Path(arquivo.name)
-            json.dump(conteudo, arquivo, ensure_ascii=False, indent=2)
-            arquivo.write("\n")
-        temporario.replace(caminho)
-    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+            conteudo.update(registros)
+            escrever_atomico(caminho, json.dumps(conteudo, ensure_ascii=False, indent=2) + "\n")
+    except (OSError, UnicodeError, json.JSONDecodeError, LockOcupado) as exc:
         return f"falha ao gravar {caminho}: {exc}"
-    finally:
-        if temporario is not None:
-            with suppress(OSError):
-                temporario.unlink(missing_ok=True)
     return None
 
 
 def ler_lider_sub(raiz, terminal, arquivo):
     try:
-        dados = json.loads((raiz / ".maestri" / "lideres.json").read_text(encoding="utf-8-sig"))
+        dados = _ler_registros_lideres(raiz / ".maestri" / "lideres.json")
     except (OSError, UnicodeError, json.JSONDecodeError):
         dados = {}
     entrada = dados.get(terminal) if isinstance(dados, dict) else None
@@ -1365,10 +1379,18 @@ def _ler_tela_limpa(exe, agente, telas):
     return telas[agente]
 
 
+def _linha_rodape_agy(linhas):
+    return next((linha for linha in reversed(linhas[-6:]) if RE_INICIO_RODAPE_AGY.match(linha)), "")
+
+
+def _banner_agy(linhas):
+    return next((m for linha in linhas[:12] if (m := RE_BANNER_AGY.fullmatch(linha))), None)
+
+
 def _modelos_rodape(limpa):
     """Lê modelos em linhas de status completas, da última para a primeira."""
-    cauda = [linha.strip() for linha in limpa.splitlines() if linha.strip()][-6:]
-    for linha in reversed(cauda):
+    linhas = [linha.strip() for linha in limpa.splitlines() if linha.strip()]
+    for linha in reversed(linhas[-6:]):
         if RE_RODAPE_OPENCODE_GRATIS.fullmatch(linha):
             yield "opencode grátis"
             continue
@@ -1376,6 +1398,8 @@ def _modelos_rodape(limpa):
             if modelo := formato.fullmatch(linha):
                 yield modelo.group(1)
                 break
+    if not _linha_rodape_agy(linhas) and (banner := _banner_agy(linhas)):
+        yield banner[1]
 
 
 def _rodapes_codex(linhas):
@@ -1402,10 +1426,12 @@ def effort_atual(texto, cli, *, aceitar_banner=False):
         inicio = max((i + 1 for i, linha in enumerate(linhas) if RE_PROMPT_VAZIO.fullmatch(linha)), default=0)
         if rodape := next(_rodapes_codex(linhas), None):
             return rodape[2].lower()
-    cauda = linhas[inicio or -6:]
     formatos = RE_RODAPES
     if cli == "agy":
-        formatos = (*formatos, RE_EFFORT_AGY_CLAUDE)
+        formatos = (RE_RODAPE_AGY_GEMINI, RE_RODAPE_AGY_LEGADO, RE_EFFORT_AGY_CLAUDE)
+        inicio = max((i + 1 for i, linha in enumerate(linhas)
+                      if RE_PROMPT_VAZIO.fullmatch(RE_GUIA_PROMPT_AGY.sub(r"\1", linha))), default=0)
+    cauda = linhas[inicio or -6:]
     modelos = {"codex": MODELO_CODEX_RODAPE, "agy": rf"{MODELO_AGY}|{MODELO_CLAUDE}", "claude": MODELO_CLAUDE}
     for linha in reversed(cauda):
         if cli == "claude" and (achado := RE_EFFORT_CLAUDE_RODAPE.search(linha)):
@@ -1414,6 +1440,9 @@ def effort_atual(texto, cli, *, aceitar_banner=False):
             if achado := formato.fullmatch(linha):
                 if cli in modelos and re.fullmatch(modelos[cli], achado[1], re.I):
                     return achado[2].lower()
+    if cli == "agy" and aceitar_banner and not _linha_rodape_agy(linhas):
+        if banner := _banner_agy(linhas):
+            return banner[2].lower()
     if cli == "claude" and aceitar_banner:
         return next((m[1].lower() for linha in texto.splitlines()[:12]
                      if (m := RE_EFFORT_CLAUDE_BANNER.match(linha))), None)
@@ -1676,6 +1705,8 @@ def garantir_effort(exe, agente, cli, pedido, *, inferir_codex=False):
             "caixa de entrada com texto (pode ser sugestão do Claude Code); desative sugestões no papel ou limpe a caixa"
         )
     if atual == pedido:
+        if cli == "agy" and effort_atual(texto, cli) != pedido:
+            return None, None
         return texto, atual
     if not ocioso(texto):
         return None, atual
@@ -1699,7 +1730,12 @@ def _modelo_rodape_agy(exe, agente, telas=None):
     limpa = _ler_tela_limpa(exe, agente, telas if telas is not None else {})
     for modelo in _modelos_rodape(limpa):
         if RE_MODELO_AGY_TELA.fullmatch(modelo):
-            return re.sub(r"[^\w]+", "-", modelo.casefold()).strip("-")
+            ident = re.sub(r"[^\w.]+", "-", modelo.casefold()).strip("-")
+            if re.fullmatch(r"gemini-[a-z]+", ident):
+                _, nome = ident.split("-")
+                versao = "3.8" if nome == "flash" else "4"
+                return f"gemini-{versao}-{nome}"
+            return ident
     return ""
 
 
@@ -1868,7 +1904,7 @@ def autorizador_sub(raiz, registros, destino, alertas):
             return False
         caminho = raiz / ".maestri" / "lideres.json"
         try:
-            disco = json.loads(caminho.read_text(encoding="utf-8-sig"))
+            disco = _ler_registros_lideres(caminho)
             entrada = disco.get(agente) if isinstance(disco, dict) else None
         except (OSError, UnicodeError, json.JSONDecodeError):
             entrada = None
@@ -2499,24 +2535,36 @@ def main() -> int:
     ap.add_argument("--parado-min", type=int, default=10, help="minutos de tela idêntica para alertar")
     args = ap.parse_args()
 
-    raiz = resolver_raiz(args.raiz)
-    if args.mostrar:
-        return despachar(args, raiz, None)
-    rodada = f"stdin-{datetime.now():%H%M%S}" if args.arquivo == "-" else Path(args.arquivo).stem
-    alertas = Alertas(raiz / ".maestri" / "alertas.log", rodada, args.ocioso_min, args.parado_min)
     try:
+        raiz = resolver_raiz(args.raiz)
+    except ValueError as exc:
+        print(exc, file=sys.stderr)
+        return 2
+
+    # Imported CLI helpers also inherit the resolved project directory.
+    anterior = Path.cwd()
+    os.chdir(raiz)
+    try:
+        rodada = f"stdin-{uuid4().hex}" if args.arquivo == "-" else Path(args.arquivo).stem
+        alertas = None if args.mostrar else Alertas(
+            raiz / ".maestri" / "alertas.log", rodada, args.ocioso_min, args.parado_min,
+        )
         return despachar(args, raiz, alertas)
     finally:
-        sys.stdout.flush()
-        alertas.fim()
+        os.chdir(anterior)
 
 
 def despachar(args, raiz, alertas):
+    with ExitStack() as rodada:
+        return _despachar(args, raiz, alertas, rodada)
+
+
+def _despachar(args, raiz, alertas, rodada):
     if args.arquivo == "-":
         # binário: o texto utf-8 do pipe não passa pelo cp1252 do console no Windows
         texto = sys.stdin.buffer.read().decode("utf-8-sig", "replace")
     else:
-        texto = Path(args.arquivo).read_text(encoding="utf-8-sig")
+        texto = (raiz / args.arquivo).read_text(encoding="utf-8-sig")
     comum, secoes = ler_despacho(texto)
     comum, plano = separar_plano(comum)
     if not secoes:
@@ -2549,36 +2597,14 @@ def despachar(args, raiz, alertas):
     if not tem_graphify:
         print(f'aviso: grafo ausente em {raiz}; rode graphify update "{raiz}"')
 
-    try:
-        estado_bastao = ler_bastao(raiz)
-    except ValueError as exc:
-        print(str(exc), file=sys.stderr)
-        return 2
-
     exe = maestri_exe()
     achado, conectados, listagem = ler_list(exe, obrigatoria=not (args.mostrar and args.maestro))
     previa_sem_lista = args.mostrar and args.maestro and achado is None and not listagem
+    maestro = achado or (args.maestro if previa_sem_lista else None)
 
-    if estado_bastao is not None:
-        you_nome, you_eh_maestro, _ = maestros_na_listagem(listagem)
-        if you_nome is None:
-            print(ERRO_IDENTIDADE_MAESTRO, file=sys.stderr)
-            return 2
-        if you_eh_maestro:
-            if args.maestro and args.maestro != you_nome:
-                print(ERRO_IDENTIDADE_MAESTRO, file=sys.stderr)
-                return 2
-            maestro = you_nome
-            if you_nome != estado_bastao["ativo"]:
-                print(
-                    f"ERRO: despacho recusado: {you_nome} não é o Maestro ativo ({estado_bastao['ativo']}).",
-                    file=sys.stderr,
-                )
-                return 2
-        else:
-            maestro = args.maestro or achado
-    else:
-        maestro = args.maestro or achado
+    if args.maestro and achado and args.maestro != achado:
+        print(ERRO_IDENTIDADE_MAESTRO, file=sys.stderr)
+        return 2
 
     if not maestro:
         print("ERRO: não achei o seu nome em `maestri list` (seção You:). Passe --maestro \"Nome\".")
@@ -2593,6 +2619,15 @@ def despachar(args, raiz, alertas):
             return 1
 
     if alertas:
+        try:
+            rodada.enter_context(adquirir_lock(
+                raiz, recurso_rodada(alertas.rodada), dono=maestro, rodada=alertas.rodada,
+            ))
+        except LockOcupado as exc:
+            print(exc, file=sys.stderr)
+            return 2
+        rodada.callback(alertas.fim)
+        rodada.callback(sys.stdout.flush)
         alertas.contagens["sem relatório"] = len(secoes)
         alertas.gravar("INICIO", "-", "-", f"{len(secoes)} seções")
 
@@ -2751,21 +2786,63 @@ def despachar(args, raiz, alertas):
             falhou, enviados, criadas, concluidos = executar([chave])
             envios.extend(enviados)
             conexoes.extend(criadas)
-            if falhou or agente not in concluidos:
+            if falhou or (len(fila) > 1 and agente not in concluidos):
                 anterior_falhou = ident
         return anterior_falhou is not None, envios, conexoes, set()
 
-    independentes = [fila[0] for fila in filas.values() if len(fila) == 1 and fila[0] in prompts]
-    sequenciais = [fila for fila in filas.values() if len(fila) > 1]
-    if not sequenciais:
-        resultados = [executar(independentes)] if independentes else []
-    else:
+    filas_ativas = sorted(
+        (fila for fila in filas.values() if any(chave in prompts for chave in fila)),
+        key=lambda fila: recurso_terminal(fila[0][0]),
+    )
+    if any(len(fila) > 1 for fila in filas_ativas):
         print(f"Filas por terminal: --espera de até {args.espera} min por etapa.", flush=True)
-        with ThreadPoolExecutor(max_workers=len(sequenciais) + bool(independentes)) as executor:
-            futuros = [executor.submit(executar_fila, fila) for fila in sequenciais]
-            if independentes:
-                futuros.append(executor.submit(executar, independentes))
-            resultados = [futuro.result() for futuro in futuros]
+
+    iniciar = threading.Event()
+    cancelar = threading.Event()
+    prazo = time.monotonic() + ESPERA_LOCK_TERMINAL
+
+    def executar_protegido(fila, adquirido):
+        terminal = fila[0][0]
+        recurso = recurso_terminal(terminal)
+        try:
+            try:
+                lock = adquirir_lock(
+                    raiz, recurso, dono=maestro, rodada=alertas.rodada,
+                    timeout=max(0, prazo - time.monotonic()),
+                )
+            except LockOcupado as exc:
+                atual = {}
+                with suppress(OSError):
+                    atual = next((l for l in listar_locks(raiz) if l["recurso"] == recurso), {})
+                motivo = f"{exc} Rodada: {atual.get('rodada') or 'desconhecida'}."
+                for chave in fila:
+                    imprimir(f"== {terminal} ({ids[chave] or '-'}): NÃO ENVIADO, {motivo}")
+                adquirido.set_result(None)
+                return True, [], [], set()
+        except BaseException as exc:
+            adquirido.set_exception(exc)
+            raise
+        with lock:
+            adquirido.set_result(None)
+            iniciar.wait()
+            if not cancelar.is_set():
+                return executar_fila(fila)
+
+    # Each worker owns one lock and releases it when its own queue ends.
+    # Complete sorted acquisition before the first terminal mutation.
+    futuros = []
+    with ThreadPoolExecutor(max_workers=max(1, len(filas_ativas))) as executor:
+        try:
+            for fila in filas_ativas:
+                adquirido = Future()
+                futuros.append(executor.submit(executar_protegido, fila, adquirido))
+                adquirido.result()
+        except BaseException:
+            cancelar.set()
+            raise
+        finally:
+            iniciar.set()
+        resultados = [futuro.result() for futuro in futuros]
     resumir_conexoes_criadas([conexao for _, _, grupo, _ in resultados for conexao in grupo])
     imprimir_equilibrio(retencoes, (envio for _, grupo, _, _ in resultados for envio in grupo),
                         custos=custos_todas, formacao=formacao, familias_formacao=familias_formacao)
@@ -2774,6 +2851,16 @@ def despachar(args, raiz, alertas):
 
 def executar_lote(args, raiz, alertas, exe, maestro, ferramentas, destino_lider, tem_graphify,
                   trava_conexoes, imprimir, ids, prompts, efforts, canais, equipes, aceitas):
+    def evento(tipo, agente, resumo, ref):
+        try:
+            append_diario(raiz, {
+                "tipo": tipo, "por": maestro, "rodada": alertas.rodada,
+                "tentativa": alertas.marca_envio, "tarefa": ids[agente], "terminal": agente,
+                "resumo": resumo, "ref": ref,
+            })
+        except (OSError, ValueError, LockOcupado) as exc:
+            imprimir(f"aviso: diário MAGI ({tipo}, {ids[agente] or agente}): {exc}", file=sys.stderr)
+
     pasta = raiz / ".maestri" / "relatorios"
     bloqueios, concluidos = {}, set()
     pasta.mkdir(parents=True, exist_ok=True)
@@ -2799,14 +2886,17 @@ def executar_lote(args, raiz, alertas, exe, maestro, ferramentas, destino_lider,
             alertas.gravar("ERRO", agente, ids[agente], detalhe)
             return
         if texto is None:
-            tarefas = (RE_TAREFAS_AGY.search(sondar_tela(exe, agente) or "")
-                       if cli in ("agy", "antigravity") else None)
+            tela_agy = (sondar_tela(exe, agente) or "") if cli in ("agy", "antigravity") else None
+            tarefas = RE_TAREFAS_AGY.search(tela_agy) if tela_agy else None
             if tarefas and not tarefas[1].startswith("0 "):
                 detalhe = f"terminal ocupado com {tarefas[1]} em background"
             elif atual == efforts[agente]:
                 detalhe = "terminal sem prompt confirmado após fechar o menu de effort"
             else:
                 detalhe = f"EFFORT pendente {agente}: atual {atual or 'desconhecido'}, pedido {efforts[agente]}"
+                if tela_agy is not None:
+                    rodape = _linha_rodape_agy([linha.strip() for linha in tela_agy.splitlines() if linha.strip()])
+                    detalhe += f" | rodapé: {rodape or 'não encontrado'}"
             bloqueios_abertura[agente] = detalhe
             alertas.gravar("EFFORT" if detalhe.startswith("EFFORT") else "ERRO", agente, ids[agente], detalhe)
         elif not args.sem_rodape:
@@ -2850,7 +2940,7 @@ def executar_lote(args, raiz, alertas, exe, maestro, ferramentas, destino_lider,
                 continue
             registros_lideres[agente] = {"id": ids[agente], "equipe": equipe["membros"],
                                         "orcamento": equipe["orcamento"], "criado": criado}
-        erro_lideres = registrar_lideres(raiz, registros_lideres)
+        erro_lideres = registrar_lideres(raiz, registros_lideres, dono=maestro, rodada=alertas.rodada)
         if erro_lideres:
             for agente in registros_lideres:
                 bloqueios[agente] = erro_lideres
@@ -2868,6 +2958,13 @@ def executar_lote(args, raiz, alertas, exe, maestro, ferramentas, destino_lider,
             relatorios[agente] = arquivo, anterior
             if anterior is not None:
                 imprimir(f"aviso: {arquivo.name} already exists and the producer will overwrite it. Use a new ID for each round")
+    arquivo_despacho = raiz / args.arquivo
+    ref_despacho = (arquivo_despacho.relative_to(raiz).as_posix()
+                    if arquivo_despacho.is_relative_to(raiz) else arquivo_despacho.as_posix())
+    if args.arquivo == "-":
+        ref_despacho = "-"
+    for agente in prompts:
+        evento("despacho", agente, f"{ids[agente] or '-'}->{agente}", ref_despacho)
     inicio = time.time()
     alertas.marcar_envios(prompts, ids)
     canais_por_agente = {a: canal["pares"] for a, canal in canais.items()}
@@ -2946,19 +3043,24 @@ def executar_lote(args, raiz, alertas, exe, maestro, ferramentas, destino_lider,
                 aviso = " | CANAL estourou teto" if estourou else ""
                 imprimir(f"== {agente} ({ident}): CANAL {total}/{canal['max']} perguntas{aviso}")
                 falhou = falhou or estourou
+        recebido = relatorio_recebido(relatorios.get(agente), inicio)
+        ref = recebido.relative_to(raiz).as_posix() if recebido else ref_despacho
         if err and err != CONFIRMACAO_PERDIDA:
+            evento("retorno", agente, "erro de envio", ref)
             imprimir(f"== {agente} ({ident}): ERRO {err}")
             alertas.gravar("ERRO", agente, ident, err)
             falhou = True
             continue
         if agente in substituidos:
+            evento("retorno", agente, "substituído", ref)
             imprimir(f"== {agente} ({ident}): substituído por {substituidos[agente]}")
             alertas.contar("substituído")
             continue
-        if recebido := relatorio_recebido(relatorios.get(agente), inicio):
+        if recebido:
             conteudo = recebido.read_text(encoding="utf-8-sig", errors="replace")
             achado = RE_STATUS.search(conteudo[:3000])
             status = achado.group(1).lower() if achado else "sem STATUS no arquivo"
+            evento("retorno", agente, status, ref)
             alertas.contar(status)
             injetado = tem_graphify.get(agente, False) if isinstance(tem_graphify, dict) else tem_graphify
             extra = resumo_veredito(conteudo) + aviso_graphify(conteudo, injetado)
@@ -2970,12 +3072,14 @@ def executar_lote(args, raiz, alertas, exe, maestro, ferramentas, destino_lider,
                 falhou = True
             continue
         if err == CONFIRMACAO_PERDIDA:
+            evento("retorno", agente, "entrega indeterminada", ref)
             detalhe = "atividade do ID observada" if out else "entrega ainda indeterminada"
             imprimir(f"== {agente} ({ident}): PENDENTE, {err} ({detalhe}). Confira com maestri check \"{agente}\".")
             falhou = True
             continue
         if not args.sem_rodape and ids[agente] and arq.exists():
             imprimir(f"== {agente} ({ident}): o relatório existente é ANTERIOR a este despacho (use um ID novo por rodada)")
+        evento("retorno", agente, "sem relatório" if not args.sem_rodape else "terminou sem rodapé", ref)
         # O retorno do --batch pode ser de minutos atrás: para quem passou pela espera, a tela atual.
         try:
             texto_out = (sondar_tela(exe, agente) or "") if agente in sem_relatorio else (out or "")
