@@ -13,12 +13,14 @@ sem sobrescrever pasta não relacionada.
 import argparse
 import json
 import os
+import re
 import shutil
 import shlex
 import subprocess
 import sys
 import tempfile
 import uuid
+from contextlib import suppress
 from pathlib import Path
 
 AQUI = Path(__file__).resolve().parent
@@ -28,6 +30,14 @@ DEFAULTS_CLI = {
     "claude": {"modelo": "opus", "effort": "medium", "nome": "Maestro"},
     "codex": {"modelo": "gpt-6.2-sol", "effort": "medium", "nome": "Maestro GPT"},
     "agy": {"modelo": "gemini-4-neon", "effort": "medium", "nome": "Maestro Gemini"},
+}
+PRESETS_MAGI = {
+    "claude": ({"nome": "Melchior", "modelo": "opus", "effort": "medium"},),
+    "agy": ({"nome": "Balthasar", "modelo": "gemini-4-neon", "effort": "medium"},),
+    "codex": (
+        {"nome": "Casper", "modelo": "gpt-6.3-astra", "effort": "medium"},
+        {"nome": "Casper (fallback)", "modelo": "gpt-6.2-sol", "effort": "medium"},
+    ),
 }
 
 
@@ -45,27 +55,34 @@ def _hooks_para_cli(cli: str, python: str) -> dict:
             return f"& {executavel} {caminho_script} {' '.join(opcoes)}; exit $LASTEXITCODE"
         return " ".join([*(f'"{arg}"' for arg in args), *opcoes])
 
-    inicio_cmd = comando("inicio.py")
+    inicio_cmd = comando("inicio.py", "--evento", "inicio")
+    turno_cmd = comando("inicio.py", "--evento", "turno")
     guarda_cmd = comando("guarda.py")
     portao_cmd = comando("guarda.py", "--portao")
 
     if cli == "agy":
-        session_start = [{"command": inicio_cmd, "timeout": 15}]
+        hooks_inicio = {
+            "SessionStart": [{"command": inicio_cmd, "timeout": 15}],
+            "PreInvocation": [{"command": turno_cmd, "timeout": 15}],
+        }
     else:
-        session_start = [{
-            "matcher": "startup|resume|clear|compact",
-            "hooks": [{"type": "command", "command": inicio_cmd, "timeout": 15}],
-        }]
+        hooks_inicio = {
+            "SessionStart": [{
+                "matcher": "startup|resume|clear|compact",
+                "hooks": [{"type": "command", "command": inicio_cmd, "timeout": 15}],
+            }],
+            "UserPromptSubmit": [{
+                "hooks": [{"type": "command", "command": turno_cmd, "timeout": 15}],
+            }],
+        }
 
-    if cli == "codex":
-        pre_matcher, post_matcher = "*", "Bash"
-    elif cli == "agy":
+    if cli == "agy":
         pre_matcher, post_matcher = "*", "run_command"
     else:
         pre_matcher, post_matcher = "*", "Bash|PowerShell"
 
     return {"hooks": {
-        "SessionStart": session_start,
+        **hooks_inicio,
         "PreToolUse": [{
             "matcher": pre_matcher,
             "hooks": [{"type": "command", "command": portao_cmd, "timeout": 15}],
@@ -145,6 +162,73 @@ def _validar_pasta_papel_maestro(pasta_papel: Path, cli: str) -> None:
         raise ValueError(
             f"pasta de papel existente sem identificação do Maestro (recusada): {caminho(pasta_papel)}"
         )
+
+
+def _tokens_comando_hook(cmd: str) -> list[str]:
+    tokens = []
+    for bruto in re.findall(r'"([^"]+)"|\'([^\']+)\'|([^\s;&|]+)', cmd):
+        tok = next((parte for parte in bruto if parte), "")
+        if tok:
+            tokens.append(tok.replace("\\", "/"))
+    return tokens
+
+
+def _eh_hook_gerenciado(entrada: dict) -> bool:
+    cmd = entrada.get("command", "")
+    if not isinstance(cmd, str) or not cmd.strip():
+        return False
+    conhecidos = set()
+    for base in (AQUI, Path(__file__).resolve().parent):
+        for nome in ("inicio.py", "guarda.py"):
+            alvo = base / nome
+            conhecidos.add(os.path.normcase(alvo.as_posix()))
+            with suppress(OSError):
+                conhecidos.add(os.path.normcase(alvo.resolve().as_posix()))
+    for tok in _tokens_comando_hook(cmd):
+        norm = os.path.normcase(tok)
+        if norm.endswith(("/maestro-equipe/maestro/inicio.py", "/maestro-equipe/maestro/guarda.py")):
+            return True
+        if norm in conhecidos:
+            return True
+        if tok.lower().endswith(("inicio.py", "guarda.py")):
+            with suppress(OSError):
+                if os.path.normcase(Path(tok).resolve().as_posix()) in conhecidos:
+                    return True
+    return False
+
+
+def _mesclar_hooks(anterior: str | None, novos_hooks: dict) -> str:
+    try:
+        doc = json.loads(anterior) if anterior else {}
+    except json.JSONDecodeError:
+        doc = {}
+    if not isinstance(doc, dict):
+        doc = {}
+    hooks_atuais = doc.get("hooks")
+    if not isinstance(hooks_atuais, dict):
+        hooks_atuais = {}
+    mesclados = {}
+    for evento, regras in hooks_atuais.items():
+        if not isinstance(regras, list):
+            mesclados[evento] = regras
+            continue
+        limpas = []
+        for regra in regras:
+            if not isinstance(regra, dict):
+                limpas.append(regra)
+                continue
+            if isinstance(regra.get("hooks"), list):
+                restantes = [h for h in regra["hooks"] if not (isinstance(h, dict) and _eh_hook_gerenciado(h))]
+                if restantes:
+                    limpas.append({**regra, "hooks": restantes})
+            elif not _eh_hook_gerenciado(regra):
+                limpas.append(regra)
+        if limpas:
+            mesclados[evento] = limpas
+    for evento, novas_regras in novos_hooks["hooks"].items():
+        mesclados[evento] = [*mesclados.get(evento, []), *novas_regras]
+    doc["hooks"] = mesclados
+    return json.dumps(doc, indent=2, ensure_ascii=False) + "\n"
 
 
 def _gravar_texto(destino: Path, conteudo: str, *, dry_run: bool, rotulo: str,
@@ -331,7 +415,8 @@ def main() -> int:
     nome = args.nome or padrao["nome"]
 
     python = caminho(Path(sys.executable))
-    settings_json = json.dumps(_hooks_para_cli(args.cli, python), indent=2, ensure_ascii=False) + "\n"
+    novos_hooks = _hooks_para_cli(args.cli, python)
+    settings_json = json.dumps(novos_hooks, indent=2, ensure_ascii=False) + "\n"
 
     pasta_papel_bruta = (
         Path(os.path.abspath(args.pasta_papel))
@@ -352,13 +437,15 @@ def main() -> int:
     elif args.cli == "claude":
         pasta_papel = pasta_papel_bruta.resolve()
         destino = AQUI / "settings.gerado.json"
+        anterior = destino.read_text(encoding="utf-8") if (destino.exists() and not args.dry_run) else None
+        settings_json = _mesclar_hooks(anterior, novos_hooks)
         if not args.dry_run:
             bak = destino.with_suffix(".json.bak")
             if _eh_link_ou_juncao(destino) or _eh_link_ou_juncao(bak):
                 print(f"erro: destino ou backup é link/junção (recusado): {caminho(destino)}", file=sys.stderr)
                 return 2
-            if destino.exists():
-                if destino.read_text(encoding="utf-8") != settings_json:
+            if anterior is not None:
+                if anterior != settings_json:
                     shutil.copy2(destino, bak)
             destino.write_text(settings_json, encoding="utf-8")
             print(f"Gerado: {caminho(destino)}")
@@ -378,6 +465,8 @@ def main() -> int:
                 _gravar_texto(pasta_papel / ".agents" / "rules" / "maestro.md", sistema,
                               dry_run=args.dry_run, rotulo="instruções (maestro.md)", pasta_papel=pasta_papel)
                 destino = pasta_papel / ".agents" / "hooks.json"
+            anterior = destino.read_text(encoding="utf-8") if destino.exists() else None
+            settings_json = _mesclar_hooks(anterior, novos_hooks)
             _gravar_texto(destino, settings_json, dry_run=args.dry_run, rotulo="hooks", pasta_papel=pasta_papel)
         except ValueError as exc:
             print(f"erro: {exc}", file=sys.stderr)
@@ -385,20 +474,32 @@ def main() -> int:
         _disponibilizar_skill(_destino_skill(args.cli), dry_run=args.dry_run)
 
     comando = _comando_preset(args.cli, modelo, effort, destino, pasta_papel)
+    presets_alvo = [(nome, comando)]
+    if not args.nome:
+        for magi in PRESETS_MAGI[args.cli]:
+            cmd_magi = _comando_preset(
+                args.cli, args.modelo or magi["modelo"],
+                args.effort if args.effort is not None else magi["effort"],
+                destino, pasta_papel,
+            )
+            presets_alvo.append((magi["nome"], cmd_magi))
+
     print("\nComando do terminal do Maestro:")
     print(f"  {comando}")
     if arquivo_presets is not None and not args.dry_run:
         try:
-            _gravar_preset(arquivo_presets, args.cli, nome, comando, args.sufixo_backup)
+            for nome_p, cmd_p in presets_alvo:
+                _gravar_preset(arquivo_presets, args.cli, nome_p, cmd_p, args.sufixo_backup)
         except (ValueError, OSError) as exc:
             print(f"erro ao cadastrar preset: {exc}", file=sys.stderr)
             return 2
     else:
         print("\nCadastrar o preset a partir de um terminal Maestro:")
-        argumento = "'" + comando.replace("'", "''") + "'" if os.name == "nt" else shlex.quote(comando)
-        print(f'  maestri preset create "{nome}" --command {argumento} --maestro on')
-        if args.cli != "claude":
-            print(f'  maestri preset set "{nome}" --command {argumento}')
+        for nome_p, cmd_p in presets_alvo:
+            argumento = "'" + cmd_p.replace("'", "''") + "'" if os.name == "nt" else shlex.quote(cmd_p)
+            print(f'  maestri preset create "{nome_p}" --command {argumento} --maestro on')
+            if args.cli != "claude":
+                print(f'  maestri preset set "{nome_p}" --command {argumento}')
     print("\nTestar o guarda: python " + caminho(AQUI / "guarda.py") + " --teste")
     return 0
 

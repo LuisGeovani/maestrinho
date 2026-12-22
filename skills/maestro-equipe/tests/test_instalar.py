@@ -51,10 +51,16 @@ class TestInstalar(unittest.TestCase):
             self.assertTrue(dados["other"])
             shell, *maestros = dados["agentPresets"]
             self.assertEqual(shell, {"name": "Shell", "id": "shell"})
-            self.assertEqual([p["name"] for p in maestros], ["Maestro", "Maestro GPT", "Maestro Gemini"])
-            self.assertEqual(len({p["id"] for p in maestros}), 3)
+            self.assertEqual(
+                [p["name"] for p in maestros],
+                ["Maestro", "Melchior", "Maestro GPT", "Casper", "Casper (fallback)", "Maestro Gemini", "Balthasar"],
+            )
+            self.assertEqual(len({p["id"] for p in maestros}), 7)
             self.assertTrue(all(p["isActive"] and p["maestroMode"] for p in maestros))
-            self.assertEqual(maestros[2]["agentType"], "antigravity_cli")
+            self.assertEqual(maestros[3]["agentType"], "codex")
+            self.assertIn("--model gpt-6.3-astra", maestros[3]["command"])
+            self.assertIn("--model gpt-6.2-sol", maestros[4]["command"])
+            self.assertEqual(maestros[6]["agentType"], "antigravity_cli")
 
     def test_dry_run_imprime_sem_gravar_ou_chamar_subprocess(self):
         instalar = runpy.run_path(str(SCRIPT), run_name="instalar_test")
@@ -119,7 +125,7 @@ class TestInstalar(unittest.TestCase):
 
             self.assertEqual(resultados[0], resultados[1])
             hooks = json.loads(resultados[0])["hooks"]
-            self.assertEqual(set(hooks), {"PreToolUse", "PostToolUse", "SessionStart"})
+            self.assertEqual(set(hooks), {"PreToolUse", "PostToolUse", "SessionStart", "UserPromptSubmit"})
             for regras in hooks.values():
                 self.assertEqual(len(regras), 1)
                 self.assertEqual(len(regras[0]["hooks"]), 1)
@@ -128,6 +134,8 @@ class TestInstalar(unittest.TestCase):
             inicio = hooks["SessionStart"][0]
             self.assertEqual(inicio["matcher"], "startup|resume|clear|compact")
             self.assertIn("inicio.py", inicio["hooks"][0]["command"])
+            self.assertIn("--evento inicio", inicio["hooks"][0]["command"])
+            self.assertIn("--evento turno", hooks["UserPromptSubmit"][0]["hooks"][0]["command"])
             self.assertEqual(destino.with_suffix(".json.bak").read_text(encoding="utf-8"), anterior)
 
     def test_effort_explicito_aparece_no_comando(self):
@@ -171,10 +179,12 @@ class TestInstalar(unittest.TestCase):
                         self.assertIn("--enable hooks", texto)
                         self.assertNotIn("--sandbox workspace-write", texto)
                         self.assertNotIn("--ask-for-approval on-request", texto)
-                    self.assertIn(".maestri/quadro/maestro-ativo.md", texto)
-                    self.assertIn('passar_bastao.py --forcar --para "<You>" --motivo "..."', texto)
-                    self.assertIn('passar_bastao.py --iniciar --para "<You>" --motivo "..."', texto)
-                    self.assertIn('passar_bastao.py --para "<successor>" --motivo "..."', texto)
+                    self.assertNotIn("maestro-ativo.md", texto)
+                    self.assertNotIn("passar_bastao.py", texto)
+                    self.assertIn("retomar.py", texto)
+                    self.assertIn("magi_pedido.py", texto)
+                    self.assertIn("80%", texto)
+                    self.assertIn("consulta N4:", texto)
                     self.assertIn(f'maestri preset create "{preset}"', texto)
                     if cli == "agy":
                         self.assertIn("maestro-gemini", next(
@@ -281,10 +291,11 @@ class TestInstalar(unittest.TestCase):
             self.assertEqual((papel_codex / "AGENTS.md").read_text(encoding="utf-8"), sistema_txt)
             hooks_codex = json.loads((papel_codex / ".codex" / "hooks.json").read_text(encoding="utf-8"))["hooks"]
             self.assertEqual(hooks_codex["SessionStart"][0]["matcher"], "startup|resume|clear|compact")
-            self.assertIn("--cli codex", hooks_codex["SessionStart"][0]["hooks"][0]["command"])
+            self.assertIn("--cli codex --evento inicio", hooks_codex["SessionStart"][0]["hooks"][0]["command"])
+            self.assertIn("--cli codex --evento turno", hooks_codex["UserPromptSubmit"][0]["hooks"][0]["command"])
             self.assertEqual(hooks_codex["PreToolUse"][0]["matcher"], "*")
             self.assertIn("--cli codex --portao", hooks_codex["PreToolUse"][0]["hooks"][0]["command"])
-            self.assertEqual(hooks_codex["PostToolUse"][0]["matcher"], "Bash")
+            self.assertEqual(hooks_codex["PostToolUse"][0]["matcher"], "Bash|PowerShell")
             self.assertIn("--cli codex", hooks_codex["PostToolUse"][0]["hooks"][0]["command"])
             self.assertTrue((casa / ".agents" / "skills" / "maestro-equipe" / "SKILL.md").is_file())
 
@@ -307,7 +318,9 @@ class TestInstalar(unittest.TestCase):
             self.assertEqual(len(hooks_agy["SessionStart"]), 1)
             self.assertNotIn("matcher", hooks_agy["SessionStart"][0])
             self.assertNotIn("hooks", hooks_agy["SessionStart"][0])
-            self.assertIn("--cli agy", hooks_agy["SessionStart"][0]["command"])
+            self.assertIn("--cli agy --evento inicio", hooks_agy["SessionStart"][0]["command"])
+            self.assertEqual(len(hooks_agy["PreInvocation"]), 1)
+            self.assertIn("--cli agy --evento turno", hooks_agy["PreInvocation"][0]["command"])
             self.assertEqual(hooks_agy["PreToolUse"][0]["matcher"], "*")
             self.assertIn("--cli agy --portao", hooks_agy["PreToolUse"][0]["hooks"][0]["command"])
             self.assertEqual(hooks_agy["PostToolUse"][0]["matcher"], "run_command")
@@ -440,6 +453,83 @@ class TestInstalar(unittest.TestCase):
                 self.assertNotEqual(instalar["main"](), 0)
             self.assertIn("link/junção", stderr.getvalue())
             self.assertEqual(alvo_fora.read_text(encoding="utf-8"), "intacto")
+
+    def test_mescla_preserva_hooks_customizados_do_usuario_em_duas_instalacoes(self):
+        instalar = runpy.run_path(str(SCRIPT), run_name="instalar_test")
+        with tempfile.TemporaryDirectory() as temp:
+            base = Path(temp)
+            casa = base / "home"
+            raiz = base / "proj"
+            raiz.mkdir()
+
+            # Claude: settings.gerado.json com hooks customizados
+            claude_dir = base / "claude"
+            claude_dir.mkdir()
+            claude_cfg = claude_dir / "settings.gerado.json"
+            claude_cfg.write_text(json.dumps({
+                "permissions": {"allow": ["Read"]},
+                "hooks": {
+                    "Notification": [{"matcher": "*", "hooks": [{"type": "command", "command": "echo notify"}]}],
+                    "PreToolUse": [{"matcher": "Write", "hooks": [{"type": "command", "command": "echo custom-pre"}]}],
+                },
+            }), encoding="utf-8")
+            instalar["main"].__globals__["AQUI"] = claude_dir
+            try:
+                for _ in range(2):
+                    with patch.object(sys, "argv", [str(SCRIPT), "--cli", "claude"]):
+                        with redirect_stdout(io.StringIO()):
+                            self.assertEqual(instalar["main"](), 0)
+            finally:
+                instalar["main"].__globals__["AQUI"] = SCRIPT.parent
+
+            dados_claude = json.loads(claude_cfg.read_text(encoding="utf-8"))
+            self.assertEqual(dados_claude["permissions"], {"allow": ["Read"]})
+            self.assertEqual(dados_claude["hooks"]["Notification"][0]["hooks"][0]["command"], "echo notify")
+            self.assertEqual(len(dados_claude["hooks"]["PreToolUse"]), 2)
+            self.assertEqual(dados_claude["hooks"]["PreToolUse"][0]["hooks"][0]["command"], "echo custom-pre")
+
+            # Codex & agy: hooks customizados (incl. homônimos inicio.py/guarda.py do usuário) preservados em 2 instalações
+            user_inicio = f'python "{(base / "meu-hook" / "inicio.py").as_posix()}"'
+            user_guarda = f'python "{(base / "meu-hook" / "guarda.py").as_posix()}"'
+            kit_antigo_inicio = f'python "{(SCRIPT.parent / "inicio.py").as_posix()}" --cli'
+            for cli, rel_hooks, rel_instr in (
+                ("codex", ".codex/hooks.json", "AGENTS.md"),
+                ("agy", ".agents/hooks.json", ".agents/rules/maestro.md"),
+            ):
+                papel = casa / ".maestri" / f"maestro-{'gpt' if cli == 'codex' else 'gemini'}"
+                (papel / rel_hooks).parent.mkdir(parents=True, exist_ok=True)
+                (papel / rel_instr).parent.mkdir(parents=True, exist_ok=True)
+                (papel / rel_instr).write_text("# You are this team's Maestro in Maestri\n", encoding="utf-8")
+                custom = (
+                    {"SessionStart": [{"command": f"{kit_antigo_inicio} agy", "timeout": 15}, {"command": user_inicio}],
+                     "Notification": [{"command": "echo custom-agy"}],
+                     "PreInvocation": [{"command": user_guarda}]}
+                    if cli == "agy" else
+                    {"SessionStart": [{"matcher": "startup", "hooks": [{"type": "command", "command": f"{kit_antigo_inicio} codex"}, {"type": "command", "command": user_inicio}]}],
+                     "Notification": [{"matcher": "*", "hooks": [{"type": "command", "command": "echo custom-codex"}]}],
+                     "PreToolUse": [{"matcher": "Edit", "hooks": [{"type": "command", "command": user_guarda}]}]}
+                )
+                (papel / rel_hooks).write_text(json.dumps({"hooks": custom}), encoding="utf-8")
+                env = {k: v for k, v in os.environ.items() if k != "CODEX_HOME"}
+                for _ in range(2):
+                    with patch.dict(os.environ, env, clear=True), \
+                         patch.object(Path, "home", return_value=casa), \
+                         patch.object(sys, "argv", [str(SCRIPT), "--cli", cli, "--raiz", str(raiz)]), \
+                         redirect_stdout(io.StringIO()):
+                        self.assertEqual(instalar["main"](), 0)
+                lido = json.loads((papel / rel_hooks).read_text(encoding="utf-8"))["hooks"]
+                self.assertIn("Notification", lido)
+                if cli == "agy":
+                    self.assertEqual([h["command"] for h in lido["SessionStart"] if "maestro/inicio.py" not in h["command"]],
+                                     [user_inicio])
+                    self.assertEqual([h["command"] for h in lido["PreInvocation"] if "maestro/inicio.py" not in h["command"]],
+                                     [user_guarda])
+                    self.assertEqual(sum(1 for h in lido["PreInvocation"] if "maestro/inicio.py" in h["command"]), 1)
+                else:
+                    self.assertEqual(lido["SessionStart"][0]["hooks"][0]["command"], user_inicio)
+                    self.assertEqual(len(lido["PreToolUse"]), 2)
+                    self.assertEqual(lido["PreToolUse"][0]["hooks"][0]["command"], user_guarda)
+                self.assertTrue((papel / rel_hooks).with_suffix(".json.bak").is_file())
 
 
 if __name__ == "__main__":

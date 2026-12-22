@@ -229,6 +229,35 @@ class TestRetomar(unittest.TestCase):
             self.assertEqual((codigo, erro), (0, ""))
             self.assertIn(f"RAIZ: {self.raiz}", texto)
 
+    def test_orcamento_tempo_limita_roster_e_git_lento_e_mantem_pendencia(self):
+        self._evento()
+
+        def lento_roster(*_args, **_kwargs):
+            time.sleep(3)
+            return None, [], [], [], ""
+
+        def lento_rodar(*_args, **_kwargs):
+            time.sleep(3)
+            return None, "timed out"
+
+        with patch.object(retomar, "diagnosticar_equipe", side_effect=lento_roster), \
+             patch.object(retomar, "rodar", side_effect=lento_rodar):
+            t0 = time.perf_counter()
+            texto, marca = retomar.retomar(self.raiz, "Maestro GPT", "sessao-lenta", delta=True, orcamento_s=0.4)
+            decorrido = time.perf_counter() - t0
+        self.assertLess(decorrido, 1.2)
+        self.assertIn("equipe pendente", texto)
+        self.assertIsNotNone(marca)
+        seq, marcas = marca
+        self.assertNotIn("roster", marcas["equipe_sig"])
+        self.assertEqual(marcas["roster_cache_ts"], 0)
+        magi_estado.marcar_cursor(self.raiz, "Maestro GPT", "sessao-lenta", seq, **marcas)
+        magi_estado.confirmar_cursor(self.raiz, "Maestro GPT", "sessao-lenta", seq)
+        # Na chamada seguinte, roster/git pendentes voltam a ser consultados.
+        texto2, _ = retomar.retomar(self.raiz, "Maestro GPT", "sessao-lenta", delta=True, orcamento_s=1.0)
+        self.assertIn("EQUIPE:", texto2)
+        self.assertIn("0123456 Commit observado", texto2)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -14,6 +14,7 @@ import threading
 import time
 import unicodedata
 import warnings
+from contextlib import nullcontext
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -398,7 +399,8 @@ def _lock_diario(raiz, dono):
     return adquirir_lock(raiz, "diario", dono=dono, timeout=TIMEOUT_DIARIO)
 
 
-def ler_diario(raiz, apos: int = 0, *, limite: int | None = None) -> list[dict]:
+def ler_diario(raiz, apos: int = 0, *, limite: int | None = None,
+               timeout: float | None = None) -> list[dict]:
     if limite is not None and limite <= 0:
         return []
     quadro = _quadro(raiz)
@@ -409,7 +411,7 @@ def ler_diario(raiz, apos: int = 0, *, limite: int | None = None) -> list[dict]:
     except FileNotFoundError:
         return []
     try:
-        prazo = time.monotonic() + TIMEOUT_DIARIO
+        prazo = time.monotonic() + (TIMEOUT_DIARIO if timeout is None else timeout)
         while True:
             try:
                 _travar(fd)
@@ -522,12 +524,23 @@ def ler_cursor(raiz, terminal: str, sessao: str) -> dict:
     return _ler_json(_caminho_cursor(raiz, terminal, sessao), {"seq": 0, "confirmado": 0})
 
 
-def _atualizar_cursor(raiz, terminal, sessao, seq, confirmar, marcas):
+def _recurso_cursor(caminho):
+    return "cursor-" + _hash(caminho.name)[:24]
+
+
+def travar_cursor(raiz, terminal: str, sessao: str, timeout: float = 3) -> Lock:
+    """Hold one cursor across emit and mark; pass the lock back as `trava`."""
+    recurso = _recurso_cursor(_caminho_cursor(raiz, terminal, sessao))
+    return adquirir_lock(raiz, recurso, dono=terminal, timeout=timeout)
+
+
+def _atualizar_cursor(raiz, terminal, sessao, seq, confirmar, marcas, trava=None):
     if type(seq) is not int or seq < 0:
         raise ValueError("Sequência do cursor inválida.")
     caminho = _caminho_cursor(raiz, terminal, sessao)
-    recurso = "cursor-" + _hash(caminho.name)[:24]
-    with adquirir_lock(raiz, recurso, dono=terminal, timeout=3):
+    if trava is not None and (trava._fd is None or trava.recurso != _recurso_cursor(caminho)):
+        raise ValueError("Trava de outro cursor ou já liberada.")
+    with nullcontext() if trava is not None else travar_cursor(raiz, terminal, sessao):
         dados = ler_cursor(raiz, terminal, sessao)
         if confirmar:
             if seq > dados["seq"]:
@@ -540,14 +553,16 @@ def _atualizar_cursor(raiz, terminal, sessao, seq, confirmar, marcas):
         return dados
 
 
-def marcar_cursor(raiz, terminal: str, sessao: str, seq: int, **marcas) -> dict:
+def marcar_cursor(raiz, terminal: str, sessao: str, seq: int, *,
+                  trava: Lock | None = None, **marcas) -> dict:
     if set(marcas) - {"pendencias_sig", "locks_sig", "equipe_sig", "roster_cache_ts"}:
         raise ValueError("Marca de cursor inválida.")
-    return _atualizar_cursor(raiz, terminal, sessao, seq, False, marcas)
+    return _atualizar_cursor(raiz, terminal, sessao, seq, False, marcas, trava)
 
 
-def confirmar_cursor(raiz, terminal: str, sessao: str, seq: int) -> dict:
-    return _atualizar_cursor(raiz, terminal, sessao, seq, True, {})
+def confirmar_cursor(raiz, terminal: str, sessao: str, seq: int, *,
+                     trava: Lock | None = None) -> dict:
+    return _atualizar_cursor(raiz, terminal, sessao, seq, True, {}, trava)
 
 
 def ler_delta(raiz, terminal: str, sessao: str, *, limite: int | None = None) -> list[dict]:
